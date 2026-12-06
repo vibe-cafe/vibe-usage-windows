@@ -14,8 +14,9 @@ internal sealed partial class PanelWindow
 {
     private bool drawingClassic;
     private bool classicInstallerStarted;
+    private static ClassicPalette Classic => ClassicPalette.Current;
     private static SolidColorBrush ClassicBrush(uint rgb) => Theme.Solid(Theme.Hex(rgb));
-    private static TextBlock ClassicText(string value, double size = 12, uint color = 0xA1A1A1, bool bold = false) => new()
+    private static TextBlock ClassicText(string value, double size, uint color, bool bold = false) => new()
     {
         Text = value, FontSize = size, Foreground = ClassicBrush(color),
         FontWeight = new FontWeight { Weight = (ushort)(bold ? 600 : 400) },
@@ -69,14 +70,14 @@ internal sealed partial class PanelWindow
         return grid;
     }
 
-    private static Border ClassicBox(UIElement child, Thickness pad, uint fill = 0x171717, double radius = 4,
-        uint line = 0x292929, double stroke = 1) => new()
+    private static Border ClassicBox(UIElement child, Thickness pad, uint? fill = null, double radius = 4,
+        uint? line = null, double stroke = 1) => new()
     {
-        Child = child, Padding = pad, Background = ClassicBrush(fill), BorderBrush = ClassicBrush(line),
+        Child = child, Padding = pad, Background = ClassicBrush(fill ?? Classic.Card), BorderBrush = ClassicBrush(line ?? Classic.Rule),
         BorderThickness = new Thickness(stroke), CornerRadius = new CornerRadius(radius),
     };
 
-    private Button ClassicButton(string label, string key, Action action, uint color = 0x808080, uint? fill = null,
+    private Button ClassicButton(string label, string key, Action action, uint color, uint? fill = null,
         double size = 11, double radius = 4, string? tip = null)
     {
         var text = ClassicText(label, size, color);
@@ -84,7 +85,7 @@ internal sealed partial class PanelWindow
         return Bare(face, key, label, action, on => text.Opacity = on ? .8 : 1, tip);
     }
 
-    private static Border ClassicDivider() => new() { Background = ClassicBrush(0x292929), Height = 1 };
+    private static Border ClassicDivider() => new() { Background = ClassicBrush(Classic.Rule), Height = 1 };
 
     // The frozen panel keeps the last six characters visible in narrow columns.
     private static FrameworkElement ClassicName(string value, double size, uint color)
@@ -126,7 +127,7 @@ internal sealed partial class PanelWindow
         headerHost.Children.Clear();
         rowHost.Children.Clear();
         footerHost.Children.Clear();
-        root.Background = ClassicBrush(0x0A0A0A);
+        root.Background = ClassicBrush(Classic.Panel);
         scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
         cards.Padding = new Thickness(16);
         cards.Spacing = model.IsConfigured ? 14 : 16;
@@ -135,7 +136,7 @@ internal sealed partial class PanelWindow
         if (StylePreference.InviteBannerEnabled && model.Style.Invite) cards.Children.Add(StyleBanner(true));
         if (model.IsConfigured && model.ClassicError is { } error)
         {
-            var alert = ClassicText("用量刷新失败，当前显示可能是旧数据：" + error, 11, 0xFF6B6B);
+            var alert = ClassicText("用量刷新失败，当前显示可能是旧数据：" + error, 11, Classic.RefreshError);
             alert.TextWrapping = TextWrapping.Wrap;
             alert.MaxLines = 2;
             ToolTipService.SetToolTip(alert, error);
@@ -160,8 +161,8 @@ internal sealed partial class PanelWindow
         }
         else if (model.ClassicHasData == false || model.ClassicError != null)
         {
-            var empty = Vertical(10, Icons.Fluent("\uE715", 32, ClassicBrush(0x4D4D4D)),
-                ClassicText("暂无数据", 15), ClassicText("使用 AI 编程工具后数据将自动同步", 13, 0x616161));
+            var empty = Vertical(10, Icons.Fluent("\uE715", 32, ClassicBrush(Classic.EmptyIcon)),
+                ClassicText("暂无数据", 15, Classic.EmptyTitle), ClassicText("使用 AI 编程工具后数据将自动同步", 13, Classic.Caption));
             empty.HorizontalAlignment = HorizontalAlignment.Center;
             foreach (FrameworkElement child in empty.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
             empty.VerticalAlignment = VerticalAlignment.Center;
@@ -177,7 +178,8 @@ internal sealed partial class PanelWindow
         }
         if (model.IsConfigured && (model.ClassicLoading || model.ClassicHasData == null && model.ClassicError == null))
         {
-            var pill = ClassicBox(Across(8, Icons.Spinner(14), ClassicText("加载中")), new Thickness(12, 8, 12, 8), 0x282828, 16);
+            var pill = ClassicBox(Across(8, Icons.Spinner(14), ClassicText("加载中", 12, Classic.LoadingLabel)), new Thickness(12, 8, 12, 8),
+                Classic.LoadingFill, 16, Classic.LoadingBorder);
             pill.HorizontalAlignment = HorizontalAlignment.Center;
             pill.VerticalAlignment = VerticalAlignment.Top;
             pill.Margin = new Thickness(0, 90, 0, 0);
@@ -200,8 +202,8 @@ internal sealed partial class PanelWindow
 
     private Grid ClassicHeader()
     {
-        var title = Across(6, ClassicText("Vibe Usage", 15, 0xFFFFFF, true));
-        if (model.Status?.IsDev == true) title.Children.Add(ClassicMono("DEBUG", 10, 0xFB923C, 700));
+        var title = Across(6, ClassicText("Vibe Usage", 15, Classic.Text, true));
+        if (model.Status?.IsDev == true) title.Children.Add(ClassicMono("DEBUG", 10, Classic.DebugBadge, 700));
         if (model.UpdateOffer != null)
         {
             var label = classicInstallerStarted ? "正在启动安装…" :
@@ -210,19 +212,19 @@ internal sealed partial class PanelWindow
                 await model.InstallUpdateAsync();
                 classicInstallerStarted = model.UpdatePhase == UpdatePhase.Installing;
                 Render();
-            }, 0x66B3FF, 0x1D2934, 10, tip: model.UpdatePhase == UpdatePhase.Idle ? $"发现新版本 {model.UpdateOffer.Version}，点击更新" : label);
+            }, Classic.UpdateBadge, Classic.UpdateBadgeFill, 10, tip: model.UpdatePhase == UpdatePhase.Idle ? $"发现新版本 {model.UpdateOffer.Version}，点击更新" : label);
             update.IsEnabled = model.UpdatePhase != UpdatePhase.Installing;
             update.MaxWidth = 180;
             title.Children.Add(update);
         }
         Button Link(string label, string key, string page) => Bare(ClassicBox(Across(3,
-            ClassicText(label, 11, 0x808080), Icons.ArrowUpRight(ClassicBrush(0x808080))),
-            new Thickness(8, 3, 8, 3), 0x272727, 4, 0x454545, .5), key, label, () => model.OpenWeb(page));
+            ClassicText(label, 11, Classic.SecondaryText), Icons.ArrowUpRight(ClassicBrush(Classic.SecondaryText))),
+            new Thickness(8, 3, 8, 3), Classic.HeaderButton, 4, Classic.HeaderButtonBorder, .5), key, label, () => model.OpenWeb(page));
         var web = Link("详情", "web", "usage");
         var rank = Link("排行榜", "rank", "rank");
         web.IsEnabled = rank.IsEnabled = !string.IsNullOrEmpty(model.Status?.ApiUrl);
         var row = Split(title, Across(6, web, rank, ClassicButton("设置", "settings",
-            () => SettingsRequested?.Invoke(SettingsDestination.Default), fill: 0x292929)));
+            () => SettingsRequested?.Invoke(SettingsDestination.Default), Classic.SecondaryText, Classic.SettingsButton)));
         row.Padding = new Thickness(16, 12, 16, 8);
         return row;
     }
@@ -234,13 +236,13 @@ internal sealed partial class PanelWindow
         string sync = !model.IsConfigured ? "本地配额可直接使用" : busy ? "同步中..." : failed ? model.Sync.Message ?? "同步失败" :
             model.LastSuccessfulSync is { } last ? "上次同步: " + SyncLabel.Relative(last, model.Now) : "就绪";
         Button ActionButton(string label, string glyph, string key, Action action) => Bare(Across(4,
-            Icons.Fluent(glyph, 12, ClassicBrush(0x808080)), ClassicText(label, 11, 0x808080)), key, label, action);
+            Icons.Fluent(glyph, 12, ClassicBrush(Classic.SecondaryText)), ClassicText(label, 11, Classic.SecondaryText)), key, label, action);
         var refresh = ActionButton("更新数据", "\uE72C", "sync", () => {
             if (model.IsConfigured) model.TriggerSync();
             model.RefreshQuotas(null);
         });
         refresh.IsEnabled = !busy;
-        var row = Split(Across(6, Icons.ClassicSyncMark(busy, failed), ClassicText(sync, 11, 0x616161)),
+        var row = Split(Across(6, Icons.ClassicSyncMark(busy, failed, Classic), ClassicText(sync, 11, Classic.Caption)),
             Across(12, refresh, ActionButton("关闭", Icons.Power, "quit", QuitFromFooter)));
         row.Padding = new Thickness(16, 8, 16, 8);
         return row;
@@ -248,35 +250,37 @@ internal sealed partial class PanelWindow
 
     private FrameworkElement StyleBanner(bool invite)
     {
-        var body = invite ? Split(ClassicText("Vibe Usage 有新版皮肤了，要不要试试看？", 12, 0xD1D1D1),
-            Across(4, ClassicButton("先不用", "style-dismiss", () => model.ChangeStyle(s => s.Dismiss())),
-                ClassicButton("切换新版", "style-try", () => model.ChangeStyle(s => s.TryModern()), 0, 0xFFFFFF, 12, 12)))
+        var body = invite ? Split(ClassicText("Vibe Usage 有新版皮肤了，要不要试试看？", 12, Classic.NoticeText),
+            Across(4, ClassicButton("先不用", "style-dismiss", () => model.ChangeStyle(s => s.Dismiss()), Classic.ActionLabel),
+                ClassicButton("切换新版", "style-try", () => model.ChangeStyle(s => s.TryModern()), Classic.ProminentLabel, Classic.ProminentFill, 12, 12)))
             : Split(ClassicButton("想换回经典，可以在 设置 → 通用 → 界面样式 里切换", "style-settings", () => {
                 model.ChangeStyle(s => s.Dismiss());
                 SettingsRequested?.Invoke(new SettingsDestination.OnPage(SettingsPage.General));
-            }, 0xCFD1D3, size: 13), ClassicButton("×", "style-dismiss", () => model.ChangeStyle(s => s.Dismiss()), tip: "关闭"));
-        return ClassicBox(body, new Thickness(10, 6, 7, 6), invite ? 0x141414u : 0x22262Au, invite ? 4 : 10);
+            }, 0xCFD1D3, size: 13), ClassicButton("×", "style-dismiss", () => model.ChangeStyle(s => s.Dismiss()), 0x808080, tip: "关闭"));
+        // The new panel's switch-back notice (StyleBanner(false)) keeps its own colors; they are not the classic panel's.
+        return invite ? ClassicBox(body, new Thickness(10, 6, 7, 6), Classic.Inset, 4, Classic.InsetBorder)
+            : ClassicBox(body, new Thickness(10, 6, 7, 6), 0x22262A, 10, 0x292929);
     }
 
     private FrameworkElement ClassicLogin()
     {
-        var stack = Vertical(8, ClassicText("用量统计（可选）", 13, 0xFFFFFF, true),
-            ClassicText("登录 Vibe Usage 后可同步 Token 与查看统计；不影响上方订阅配额。", 11, 0x808080));
+        var stack = Vertical(8, ClassicText("用量统计（可选）", 13, Classic.SignInTitle, true),
+            ClassicText("登录 Vibe Usage 后可同步 Token 与查看统计；不影响上方订阅配额。", 11, Classic.SignInDetail));
         if (model.LinkCode != null)
         {
-            stack.Children.Add(ClassicText("请确认浏览器中显示的验证码与下方一致"));
-            stack.Children.Add(ClassicText("验证码", 10));
-            stack.Children.Add(ClassicMono(model.LinkCode, 22, 0xFFFFFF, 600));
+            stack.Children.Add(ClassicText("请确认浏览器中显示的验证码与下方一致", 12, Classic.SignInInstruction));
+            stack.Children.Add(ClassicText("验证码", 10, Classic.CodeLabel));
+            stack.Children.Add(ClassicMono(model.LinkCode, 22, Classic.Text, 600));
         }
-        if (model.LinkError != null) stack.Children.Add(ClassicText(model.LinkError, 12, 0xEF4444));
+        if (model.LinkError != null) stack.Children.Add(ClassicText(model.LinkError, 12, Classic.Error));
         var label = model.Linking ? "等待浏览器确认…" : "登录并链接数据";
-        var face = ClassicText(label, 13, 0, true);
+        var face = ClassicText(label, 13, Classic.ProminentLabel, true);
         face.HorizontalAlignment = HorizontalAlignment.Center;
-        var login = Bare(ClassicBox(face, new Thickness(8), 0xFFFFFF, 6), "link", label, () => _ = model.StartLinkAsync());
+        var login = Bare(ClassicBox(face, new Thickness(8), Classic.ProminentFill, 6), "link", label, () => _ = model.StartLinkAsync());
         login.HorizontalAlignment = HorizontalAlignment.Stretch;
         login.IsEnabled = !model.Linking;
         stack.Children.Add(login);
-        if (model.Linking) stack.Children.Add(ClassicButton("取消，重新开始", "cancel-link", () => _ = model.CancelLinkAsync()));
+        if (model.Linking) stack.Children.Add(ClassicButton("取消，重新开始", "cancel-link", () => _ = model.CancelLinkAsync(), Classic.ActionLabel));
         return ClassicBox(stack, new Thickness(12));
     }
 }

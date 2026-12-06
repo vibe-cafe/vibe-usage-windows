@@ -13,7 +13,6 @@ namespace VibeUsage.App.Panel;
 
 internal sealed partial class PanelWindow
 {
-    private static readonly uint[] SliceColors = { 0x3B82F6, 0x0FBA83, 0xF59E0B, 0xF04545, 0x8C5CF5, 0xED4D99, 0x525252 };
     private bool classicCny, classicChineseTotal, classicChineseCache;
     private int classicChartMode;
     private readonly HashSet<ClassicDimension> classicCostSlices = [];
@@ -24,7 +23,7 @@ internal sealed partial class PanelWindow
         {
             var number = ClassicText(value, 20, color, true);
             Typography.SetNumeralAlignment(number, FontNumeralAlignment.Tabular);
-            var face = ClassicBox(Vertical(6, ClassicText(label, 12), number), new Thickness(11, 13, 11, 13));
+            var face = ClassicBox(Vertical(6, ClassicText(label, 12, Classic.SectionTitle), number), new Thickness(11, 13, 11, 13));
             if (toggle == null) return face;
             var b = Bare(face, "stat-" + label, label + "，" + value, () => { toggle(); Render(); }, tooltip: hint);
             b.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -33,13 +32,13 @@ internal sealed partial class PanelWindow
         var amount = data.Total;
         string exact(long n) => n.ToString("N0", CultureInfo.InvariantCulture);
         return EqualColumns(8,
-            Stat("预估费用", RecentUsageNumber.Cost(amount.Cost, classicCny).Replace('¥','￥'), 0x33CC80,
+            Stat("预估费用", RecentUsageNumber.Cost(amount.Cost, classicCny).Replace('¥','￥'), Classic.Cost,
                 () => classicCny = !classicCny, "点击切换美元/人民币；精确值：" + RecentUsageNumber.Cost(amount.Cost)),
-            Stat("总 Token", ClassicUsage.Tokens(amount.TotalTokens, classicChineseTotal), 0xFFFFFF,
+            Stat("总 Token", ClassicUsage.Tokens(amount.TotalTokens, classicChineseTotal), Classic.Text,
                 () => classicChineseTotal = !classicChineseTotal, "点击切换国际/中文单位；精确值：" + exact(amount.TotalTokens)),
-            Stat("缓存 Token", ClassicUsage.Tokens(amount.Cached, classicChineseCache), 0xFFFFFF,
+            Stat("缓存 Token", ClassicUsage.Tokens(amount.Cached, classicChineseCache), Classic.Text,
                 () => classicChineseCache = !classicChineseCache, "点击切换国际/中文单位；精确值：" + exact(amount.Cached)),
-            Stat("活跃时长", ClassicUsage.Duration(data.ActiveSeconds), 0x6199FF));
+            Stat("活跃时长", ClassicUsage.Duration(data.ActiveSeconds), Classic.ActiveTime));
     }
 
     private FrameworkElement ClassicModes(string id, string[] labels, int selected, Action<int> pick)
@@ -49,14 +48,14 @@ internal sealed partial class PanelWindow
         {
             int index = i;
             row.Children.Add(ClassicButton(labels[i], id + i, () => { pick(index); Render(); },
-                i == selected ? 0xFFFFFFu : 0x808080u, i == selected ? 0x474747u : 0x292929u, 11, 12));
+                i == selected ? Classic.Text : Classic.SecondaryText, i == selected ? Classic.SelectedSegment : Classic.Chip, 11, 12));
         }
-        return ClassicBox(row, new Thickness(2), 0x292929, 14, stroke: 0);
+        return ClassicBox(row, new Thickness(2), Classic.Chip, 14, stroke: 0);
     }
 
     private FrameworkElement ClassicTrend(ClassicUsage data)
     {
-        var heading = Split(ClassicText(data.Hourly ? "每小时趋势" : "每日趋势", 13),
+        var heading = Split(ClassicText(data.Hourly ? "每小时趋势" : "每日趋势", 13, Classic.SectionTitle),
             ClassicModes("trend", new[] { "Token", "费用", "活跃" }, classicChartMode, i => classicChartMode = i));
         const double height = 150, plotWidth = 408;
         double Value(ClassicBar p) => classicChartMode switch { 0 => p.Amount.TotalTokens, 1 => p.Amount.Cost, _ => p.Seconds };
@@ -65,7 +64,7 @@ internal sealed partial class PanelWindow
         var axis = new Grid { Width = 44, Height = height };
         foreach (var (text, align) in new[] { (peak, VerticalAlignment.Top), ("0", VerticalAlignment.Bottom) })
         {
-            var tick = ClassicMono(text, 11, 0x616161);
+            var tick = ClassicMono(text, 11, Classic.Caption);
             tick.VerticalAlignment = align;
             tick.HorizontalAlignment = HorizontalAlignment.Right;
             axis.Children.Add(tick);
@@ -85,11 +84,11 @@ internal sealed partial class PanelWindow
             void Segment(double v, uint color) => segments.Children.Add(new Border { Height = v / max * height, Background = ClassicBrush(color) });
             if (classicChartMode == 0)
             {
-                Segment(bar.Amount.Output, 0xE8E8E8);
-                Segment(bar.Amount.Input, 0x8B8B8B);
-                Segment(bar.Amount.Cached, 0x4F4F4F);
+                Segment(bar.Amount.Output, Classic.OutputBar);
+                Segment(bar.Amount.Input, Classic.InputBar);
+                Segment(bar.Amount.Cached, Classic.CachedBar);
             }
-            else Segment(Value(bar), classicChartMode == 1 ? 0x33CC80u : 0x6199FFu);
+            else Segment(Value(bar), classicChartMode == 1 ? Classic.Cost : Classic.ActiveTime);
             cell.Children.Add(segments);
             Canvas.SetLeft(cell, step * i);
             plot.Children.Add(cell);
@@ -101,7 +100,7 @@ internal sealed partial class PanelWindow
                 1 => cost, _ => "活跃时长: " + ClassicUsage.Duration(bar.Seconds) };
             ToolTipService.SetToolTip(cell, date + "\n" + tip);
             if (i % interval != 0) continue;
-            var label = ClassicText(date, 11, 0x808080);
+            var label = ClassicText(date, 11, Classic.SecondaryText);
             label.Width = 46;
             label.TextAlignment = TextAlignment.Center;
             Canvas.SetLeft(label, Math.Clamp((i + .5) * step - 23, 0, plotWidth - 46));
@@ -117,7 +116,8 @@ internal sealed partial class PanelWindow
         FrameworkElement Card(ClassicDimension d)
         {
             bool cost = classicCostSlices.Contains(d);
-            var title = Across(5, Icons.Fluent(DimensionIcon(d), 11, ClassicBrush(0x808080)), ClassicText(DimensionLabel(d) + "分布", 13));
+            var title = Across(5, Icons.Fluent(DimensionIcon(d), 11, ClassicBrush(Classic.SecondaryText)),
+                ClassicText(DimensionLabel(d) + "分布", 13, Classic.SectionTitle));
             var stack = Vertical(10, Split(title, ClassicModes("metric-" + d, new[] { "Token", "费用" }, cost ? 1 : 0,
                 i => { if (i == 1) classicCostSlices.Add(d); else classicCostSlices.Remove(d); })));
             var slices = data.Slices(d);
@@ -125,7 +125,7 @@ internal sealed partial class PanelWindow
             var total = slices.Sum(Value);
             if (total <= 0)
             {
-                var empty = ClassicText("暂无数据", 12, 0x616161);
+                var empty = ClassicText("暂无数据", 12, Classic.Caption);
                 empty.HorizontalAlignment = HorizontalAlignment.Center;
                 stack.Children.Add(Body(80, empty));
             }
@@ -141,25 +141,25 @@ internal sealed partial class PanelWindow
                     var slice = slices[i];
                     var pct = Value(slice) / total;
                     double end = start + pct * 360;
-                    var color = ClassicBrush(SliceColors[i]);
+                    var color = ClassicBrush(Classic.SliceColor(i));
                     if (pct >= 1) canvas.Children.Add(new Ellipse { Width = 90, Height = 90, StrokeThickness = 11, Stroke = color });
                     else if (pct > 0) canvas.Children.Add(Geo.Stroke(Geo.Arc(45, 45, 39.5, start, end), color, 11, PenLineCap.Flat));
                     start = end;
-                    var name = ClassicName(slice.Label, 11, 0xB3B3B3);
+                    var name = ClassicName(slice.Label, 11, Classic.LegendLabel);
                     ToolTipService.SetToolTip(name, slice.Label);
-                    var percent = ClassicMono(pct * 100 < .1 ? "<0.1%" : FormattableString.Invariant($"{pct * 100:F1}%"), 11, 0x616161);
+                    var percent = ClassicMono(pct * 100 < .1 ? "<0.1%" : FormattableString.Invariant($"{pct * 100:F1}%"), 11, Classic.Caption);
                     percent.Width = 42;
                     percent.TextAlignment = TextAlignment.Right;
                     var row = Split(name, Across(6, ClassicMono(cost ? RecentUsageNumber.Cost(slice.Amount.Cost) :
-                        ClassicUsage.Tokens(slice.Amount.TotalTokens), 11, 0x8C8C8C), percent));
+                        ClassicUsage.Tokens(slice.Amount.TotalTokens), 11, Classic.LegendValue), percent));
                     row.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
                     Grid.SetColumn(name, 1);
                     Grid.SetColumn((FrameworkElement)row.Children[1], 2);
                     row.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = color });
                     legend.Children.Add(row);
                 }
-                var center = Vertical(1, ClassicText(cost ? "预估" : "Tokens", 9, 0x737373),
-                    ClassicMono(cost ? RecentUsageNumber.Cost(total) : ClassicUsage.Tokens((long)total, center: true), 12, 0xFFFFFF, 700));
+                var center = Vertical(1, ClassicText(cost ? "预估" : "Tokens", 9, Classic.Hint),
+                    ClassicMono(cost ? RecentUsageNumber.Cost(total) : ClassicUsage.Tokens((long)total, center: true), 12, Classic.Text, 700));
                 center.VerticalAlignment = VerticalAlignment.Center;
                 center.HorizontalAlignment = HorizontalAlignment.Center;
                 foreach (FrameworkElement item in center.Children) item.HorizontalAlignment = HorizontalAlignment.Center;

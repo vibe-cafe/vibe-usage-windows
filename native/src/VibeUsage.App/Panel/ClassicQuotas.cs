@@ -51,11 +51,11 @@ internal sealed partial class PanelWindow
             bool warning = on && reading?.Contains(p) != true && q != null && (q.Status.Kind != "ok" || paused);
             var tip = product.DisplayName + (!on ? " · 未启用" : warning ? (paused ? " · 读取已暂停" : " · 数据异常") : "");
             var mark = new Grid { Width = 30, Height = 30, Opacity = on ? 1 : .45 };
-            mark.Children.Add(Icons.Mark(DisplayMapping.Provider(p), 20, ClassicBrush(0xFFFFFF)));
+            mark.Children.Add(Icons.Mark(DisplayMapping.Provider(p), 20, ClassicBrush(Classic.ProviderIcon)));
             if (warning) mark.Children.Add(new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3),
-                Background = ClassicBrush(0xF2B840), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top });
-            var tab = Bare(ClassicBox(mark, new Thickness(0), p == active ? 0x1C1C1Cu : 0x0A0A0Au, 7,
-                p == active ? 0x444444u : 0x0A0A0Au), "classic-tab-" + p, tip, () => {
+                Background = ClassicBrush(Classic.TabWarning), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top });
+            var tab = Bare(ClassicBox(mark, new Thickness(0), p == active ? Classic.SelectedTab : Classic.Panel, 7,
+                p == active ? Classic.SelectedTabBorder : Classic.Panel), "classic-tab-" + p, tip, () => {
                 if (!on) { SettingsRequested?.Invoke(new SettingsDestination.Quotas(p)); return; }
                 quotaStrip?.ChangeView(Array.IndexOf(visible, p) * QuotaStep, null, null, true);
                 PersistLeadingTab(p);
@@ -68,7 +68,7 @@ internal sealed partial class PanelWindow
         }
         var space = new Grid { Background = Theme.Transparent };
         DropOn(space, null);
-        var gear = Bare(Icons.Fluent(Icons.Gear, 13, ClassicBrush(0xA1A1A1)), "gear", "打开订阅配额设置",
+        var gear = Bare(Icons.Fluent(Icons.Gear, 13, ClassicBrush(Classic.QuotaSettingsIcon)), "gear", "打开订阅配额设置",
             () => SettingsRequested?.Invoke(new SettingsDestination.Quotas()), tooltip: "打开订阅配额设置");
         gear.Width = gear.Height = 30;
         var top = Split(space, gear);
@@ -125,7 +125,7 @@ internal sealed partial class PanelWindow
         };
         scroll.PointerCaptureLost += (_, _) => classicPan = null;
         section.Children.Add(scroll);
-        if (model.ClassicQuotaError is { } error) section.Children.Add(ClassicText(error, 11, 0xF87171));
+        if (model.ClassicQuotaError is { } error) section.Children.Add(ClassicText(error, 11, Classic.QuotaError));
         return section;
     }
 
@@ -139,13 +139,13 @@ internal sealed partial class PanelWindow
     private FrameworkElement ClassicProvider(B.Quota raw, string name, bool reading)
     {
         var q = DisplayMapping.Quota(raw);
-        var title = Across(6, Icons.Mark(q.Provider, 18, ClassicBrush(0xFFFFFF)), ClassicText(name, 13, 0xFFFFFF, true));
-        if (q.ResetCreditsCount > 0) title.Children.Add(ClassicText($"重置券 ×{q.ResetCreditsCount}", 9, 0xF2B840));
+        var title = Across(6, Icons.Mark(q.Provider, 18, ClassicBrush(Classic.ProviderIcon)), ClassicText(name, 13, Classic.Text, true));
+        if (q.ResetCreditsCount > 0) title.Children.Add(ClassicText($"重置券 ×{q.ResetCreditsCount}", 9, Classic.ResetCredit));
         var badges = Across(3);
         if (reading) badges.Children.Add(Icons.Spinner(12));
         if (q.PlanLabel is { } plan)
         {
-            var pill = ClassicBox(ClassicName(plan, 10, 0x8C8C8C), new Thickness(7, 2, 7, 2), 0x373737, 10, stroke: 0);
+            var pill = ClassicBox(ClassicName(plan, 10, Classic.PlanLabel), new Thickness(7, 2, 7, 2), Classic.PlanFill, 10, stroke: 0);
             pill.MaxWidth = 120;
             ToolTipService.SetToolTip(pill, plan);
             badges.Children.Add(pill);
@@ -157,31 +157,32 @@ internal sealed partial class PanelWindow
             var meters = ClassicQuota.Meters(q).ToArray();
             var rows = Vertical(6);
             if (ClassicQuota.FiveHourPlaceholder(q, raw.FiveHourNotEnforced) is string info)
-                rows.Children.Add(Across(6, ClassicMono("5h", 11, 0x666666), ClassicText(info, 11)));
+                rows.Children.Add(Across(6, ClassicMono("5h", 11, Classic.EmptyWindowLabel), ClassicText(info, 11, Classic.EmptyWindowMessage)));
             bool expanded = classicExpanded.Contains(raw.Provider);
             foreach (var m in meters.Take(expanded ? meters.Length : 3)) rows.Children.Add(ClassicMeter(m));
-            if (rows.Children.Count == 0) rows.Children.Add(ClassicText("暂无订阅配额数据", 11, 0x737373));
+            if (rows.Children.Count == 0) rows.Children.Add(ClassicText("暂无订阅配额数据", 11, Classic.Hint));
             stack.Children.Add(rows);
             if (meters.Length > 3) stack.Children.Add(ClassicButton(expanded ? "收起" : $"另有 {meters.Length - 3} 项",
-                "quota-fold-" + raw.Provider, () => { if (!classicExpanded.Remove(raw.Provider)) classicExpanded.Add(raw.Provider); Render(); }));
+                "quota-fold-" + raw.Provider, () => { if (!classicExpanded.Remove(raw.Provider)) classicExpanded.Add(raw.Provider); Render(); },
+                Classic.MeterDisclosure));
         }
         else
         {
             string message = ClassicQuota.Status(q, name, reading, model.Detected?.Contains(q.Provider) == true,
                 DisplayMapping.Region(model.Settings?.ZCodeQuotaRegion ?? B.ZCodeRegion.BigModel), raw.Status.Message);
-            var text = ClassicText(message, 11, 0x808080);
+            var text = ClassicText(message, 11, Classic.SecondaryText);
             text.TextWrapping = TextWrapping.Wrap;
             stack.Children.Add(q.Status is QuotaStatus.NoData ? text : Split(text, ClassicButton("重试", "retry-" + raw.Provider,
-                () => model.RefreshQuotas(q.Provider == Provider.Codex ? q.Provider : null), 0xC7C7C7, 0x363636, radius: 12)));
+                () => model.RefreshQuotas(q.Provider == Provider.Codex ? q.Provider : null), Classic.RetryLabel, Classic.RetryFill, radius: 12)));
         }
         if (ClassicQuota.Source(q) is string note)
         {
-            var text = ClassicText(note, 10, 0xA3A3A3);
+            var text = ClassicText(note, 10, Classic.SourceNote);
             text.TextWrapping = TextWrapping.Wrap;
             stack.Children.Add(text);
         }
         if (q.Status == QuotaStatus.Ok && q.SourceLabel != null && q.DataAsOf is { } at)
-            stack.Children.Add(ClassicText("记录时间 " + at.LocalDateTime.ToString("G"), 10));
+            stack.Children.Add(ClassicText("记录时间 " + at.LocalDateTime.ToString("G"), 10, Classic.DataAsOf));
         var face = ClassicBox(stack, new Thickness(12, 11, 12, 11));
         return signIn ? Bare(face, "cursor-signin", q.SignIn == CursorSignIn.Required ? "需要登录 Cursor" : "Cursor 登录已失效",
             () => SettingsRequested?.Invoke(new SettingsDestination.Quotas(B.Provider.Cursor, SignIn: true))) : face;
@@ -194,16 +195,16 @@ internal sealed partial class PanelWindow
         var w = meter.Window;
         var mode = model.QuotaMode;
         var quotaText = ClassicQuota.PercentText(w.Utilization, mode);
-        uint color = w.Utilization < 70 ? 0xD9D9D9u : w.Utilization < 90 ? 0xF59E0Bu : 0xF04545u;
-        Border Bar(double pct, double height, uint fill)
+        uint color = Classic.QuotaColor(w.Utilization);
+        Border Bar(double pct, double height, uint fill, uint trackFill)
         {
             var inner = new Border { Background = ClassicBrush(fill), Height = height, CornerRadius = new CornerRadius(height),
                 HorizontalAlignment = HorizontalAlignment.Left };
-            var track = ClassicBox(inner, new Thickness(0), 0x373737, height, stroke: 0);
+            var track = ClassicBox(inner, new Thickness(0), trackFill, height, stroke: 0);
             track.SizeChanged += (_, _) => inner.Width = track.ActualWidth * Math.Clamp(pct, 0, 100) / 100;
             return track;
         }
-        var bars = Vertical(2, Bar(mode.Percent(w.Utilization), 6, color));
+        var bars = Vertical(2, Bar(mode.Percent(w.Utilization), 6, color, Classic.QuotaTrack));
         bars.VerticalAlignment = VerticalAlignment.Center;
         var left = (w.ResetsAt - model.Now)?.TotalSeconds;
         var remaining = left > 0 ? ClassicUsage.Duration(left.Value) : "已重置";
@@ -211,11 +212,11 @@ internal sealed partial class PanelWindow
         if (left.HasValue && w.WindowSeconds is > 0 and double seconds)
         {
             double elapsed = Math.Clamp(100 * (1 - Math.Max(0, left.Value) / seconds), 0, 100);
-            bars.Children.Add(Bar(mode.Percent(elapsed), 3, 0x7A7A7A));
+            bars.Children.Add(Bar(mode.Percent(elapsed), 3, Classic.Elapsed, Classic.ElapsedTrack));
             time = $"时间  已过去 {ElapsedPercent(elapsed)} · 剩余 {remaining}";
         }
         var row = Split(bars, ClassicMono(quotaText, 12, color, 500));
-        var label = ClassicMono(meter.Label, 11, 0x999999, 500);
+        var label = ClassicMono(meter.Label, 11, Classic.WindowLabel, 500);
         label.Width = 40;
         row.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
         Grid.SetColumn(bars, 1);
