@@ -422,30 +422,47 @@ try {
     Add-Result "Q0 开启的 Kimi 有可观察的读取：它的 CLI 经代理尝试访问测试 registry $($kimiRequests.Count) 次" ($kimiRequests.Count -gt 0)
     $panelElements = Join-Path $OutDir 'quota-controls.txt'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $app.Id -OutFile $panelElements
-    $codexName = Get-Content $panelElements -Encoding utf8 | Where-Object { $_ -match '^Button\tCodex[^\t]* · ' } | Select-Object -First 1
-    if (!$codexName) { throw 'Codex subscription button missing from the real panel' }
+    # A 订阅配额 row reads 「Codex，…」 (one row per subscription, #145 W2).
+    $codexName = Get-Content $panelElements -Encoding utf8 | Where-Object { $_ -match '^Button\tCodex，' } | Select-Object -First 1
+    if (!$codexName) { throw 'Codex row missing from the real panel' }
     $codexName = $codexName.Split("`t")[1]
     $invoke = "$PSScriptRoot/uia-invoke.ps1"
     $detailAt = Get-Date
     $detail = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $invoke -ProcessId $app.Id -WindowName 'Vibe Usage' -Name $codexName
-    # Selecting Codex reads filtered activity before the separate quota button is clicked.
+    # Picking the Codex row reads filtered activity before 「刷新额度」 is clicked.
     $deadline = (Get-Date).AddSeconds(15)
     while (-not (Read-Jsonl $fakeLog $detailAt | Where-Object path -eq '/api/usage/activity')) {
-        if ((Get-Date) -ge $deadline) { throw 'Codex detail did not request filtered activity' }
+        if ((Get-Date) -ge $deadline) { throw 'Picking the Codex row did not request filtered activity' }
         Watch-Wait 250
     }
+    New-LogLines | Out-Null
     $tQ = Get-Date
     $refresh = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $invoke -ProcessId $app.Id -WindowName 'Vibe Usage' -Name '刷新额度'
-    $finished = Wait-LogLine 'quotas: refreshing=False scope=Codex ' 40000
+    # 「刷新额度」 reads every enabled subscription whichever row is picked (Mac #258): Codex
+    # directly, Kimi through its CLI. Watch-Wait so Kimi's node is recorded while it runs.
+    $roundLines = @()
+    $deadline = (Get-Date).AddSeconds(40)
+    $finished = $false
+    while ((Get-Date) -lt $deadline -and -not $finished) {
+        Watch-Wait 500
+        $roundLines += @(New-LogLines)
+        $finished = ($roundLines -join "`n") -match '(?s)quotas: refreshing=True scope=all .*quotas: refreshing=False scope=all '
+    }
     Watch-Wait 1500
     $endQ = Get-Date
     $activity = Get-Activity $tQ $endQ
     $tls = @(Read-Jsonl $httpsLog $tQ $endQ)
     $codexOnly = @($tls | Where-Object { $_.sni -eq 'chatgpt.com' -and $_.path -eq '/backend-api/wham/usage' -and $_.authorization -and $_.account -and $_.process -match '^python' })
-    Show-Activity 'Q1 Codex 详情刷新' $activity
-    Add-Result "Q1 单家刷新：Codex 带账号请求 $($codexOnly.Count) 次，代理共 $($activity.proxy.Count) 次，假用量服务 $($activity.fake.Count) 次" (
-        $detail -eq 'invoked' -and $refresh -eq 'invoked' -and $finished -and $codexOnly.Count -eq 1 -and $tls.Count -eq 1 -and
-        $activity.proxy.Count -eq 1 -and $activity.proxy[0].host -eq 'chatgpt.com' -and $activity.proxy[0].process -eq 'vibe-usage-app.exe' -and
+    $kimiPids = @($script:NodeSeen.Values | Where-Object kimi | ForEach-Object { $_.pid })
+    $codexProxy = @($activity.proxy | Where-Object { $_.host -eq 'chatgpt.com' -and $_.process -eq 'vibe-usage-app.exe' })
+    $kimiProxy = @($activity.proxy | Where-Object { $_.host -eq 'registry.npmjs.org' -and $_.pid -in $kimiPids })
+    $otherProxy = $activity.proxy.Count - $codexProxy.Count - $kimiProxy.Count
+    Show-Rows 'Q1 外壳日志' $roundLines
+    Show-Activity 'Q1 选中 Codex 后刷新额度' $activity
+    Add-Result "Q1 选中 Codex 后刷新额度读全部已启用的订阅：Codex 带账号请求 $($codexOnly.Count) 次（经代理 $($codexProxy.Count) 次），Kimi 的 CLI 经代理 $($kimiProxy.Count) 次，其他经代理 $otherProxy 次，假用量服务 $($activity.fake.Count) 次" (
+        $detail -eq 'invoked' -and $refresh -eq 'invoked' -and $finished -and $codexOnly.Count -eq 1 -and
+        @($tls | Where-Object { $_.sni -eq 'chatgpt.com' }).Count -eq 1 -and
+        $codexProxy.Count -eq 1 -and $otherProxy -eq 0 -and
         $activity.fake.Count -eq 0 -and $activity.direct.Count -eq 0)
     Key 0x1B
     Pump 500
