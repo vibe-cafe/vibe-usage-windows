@@ -64,7 +64,7 @@ for the Rust FFI tests and real-library smoke command.
 | Workflow | Coverage |
 |---|---|
 | [ci.yml](.github/workflows/ci.yml) | Windows 2022. Tauri frontend build and tests, Rust workspace tests, external-test update isolation, version and build-path checks, native display tests, and native ABI and DLL smoke checks. |
-| [native-app.yml](.github/workflows/native-app.yml) | Windows 2025. Native shell tests, self-contained trimmed x64 publish, screenshots and UI smoke, and the real-backend chain against local test services. A macOS job renders the Mac settings baseline. |
+| [native-app.yml](.github/workflows/native-app.yml) | Windows 2025. Native shell tests, self-contained trimmed x64 publish, screenshots and UI smoke, and the real-backend chain against local test services. macOS jobs render the Mac settings and panel baselines, and the Windows panel screenshots are paired with the Mac scene of the same number. |
 | [native-installer.yml](.github/workflows/native-installer.yml) | Builds native NSIS installers on Windows 2025 and runs install, upgrade, failure, and uninstall scenarios on Windows 2022. |
 | [release.yml](.github/workflows/release.yml) | `vX.Y.Z` publishes Latest with identical stable and preview manifests. With the native shell enabled, `preview-X.Y.Z` publishes a prerelease and updates only Latest's preview manifest after public readback. Manual candidates, external tests, fallback builds and rehearsals produce Actions artifacts. See [Releasing](docs/RELEASING.md) for tag routing, reruns and the separately authorized fallback release. |
 

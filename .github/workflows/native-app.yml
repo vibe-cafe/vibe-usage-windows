@@ -18,6 +18,15 @@
 #   mac-settings — the Mac new-style Settings rendered off screen by
 #           vibe-usage-app's own SettingsRenderTests (fixtures only) at the
 #           commit the native shell is checked against;
+#   mac-reference — the Mac panels at that commit, off screen, by the Mac's own
+#           renderers on fixtures (no network, no account, no credentials):
+#           every new-style scene (PanelSnapshotTests, 01–64) and the classic
+#           panel (ClassicPanelSnapshotTests), dark and light, and the light
+#           Settings (SettingsRenderTests). Nothing waits on it but
+#           panel-compare, so a failure here leaves every other job's result
+#           as it is;
+#   panel-compare — each Windows panel screenshot from quota, usage and ui
+#           beside the Mac scene of the same number (native/ci/panel-compare.ps1);
 #   settings — every state of the settings window (State/DemoSettings.cs) at
 #           100 % and 150 %, the whole window and its client area beside the
 #           Mac render of the same state, and at 100 % the window driven by
@@ -296,8 +305,9 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: vibe-cafe/vibe-usage-app
-          ref: 7645d4401f8133bc1b1d08b5363afc4ceb9db924
+          ref: b54b499bb684e707a00e82b3b09320297af5dbdf
           path: mac
+          persist-credentials: false
       - name: Render every Settings page and state (fixtures only, no network, no account)
         working-directory: mac
         run: |
@@ -310,6 +320,64 @@ jobs:
         with:
           name: mac-settings-reference
           path: ${{ runner.temp }}/mac-settings/modern-*.png
+          retention-days: 14
+
+  mac-reference:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: vibe-cafe/vibe-usage-app
+          ref: b54b499bb684e707a00e82b3b09320297af5dbdf
+          path: mac
+          persist-credentials: false
+      - name: Build the Mac app and its tests
+        id: build
+        working-directory: mac
+        run: swift build --build-tests
+      # Each renderer is its own step, so a failure names the one that broke;
+      # the others still run. The renderers write the light set under 浅色/.
+      - name: New-style panel, every scene, dark and light (fixtures only, no network, no account)
+        if: always() && steps.build.outcome == 'success'
+        working-directory: mac
+        run: |
+          out="$RUNNER_TEMP/mac-reference"
+          VIBE_USAGE_RENDER_PANEL=1 VIBE_USAGE_RENDER_PANEL_LIGHT=1 VIBE_USAGE_SNAPSHOT_DIR="$out/panel-dark" \
+            swift test --filter 'PanelSnapshotTests/renderScenes'
+          mv "$out/panel-dark/浅色" "$out/panel-light"
+          dark=$(ls "$out/panel-dark" | grep -c '\.png$' || true)
+          light=$(ls "$out/panel-light" | grep -c '\.png$' || true)
+          echo "new-style panel renders: $dark dark, $light light"
+          test "$dark" -gt 0 && test "$dark" -eq "$light"
+      - name: Classic panel, dark and light (fixtures only, no network, no account)
+        if: always() && steps.build.outcome == 'success'
+        working-directory: mac
+        run: |
+          out="$RUNNER_TEMP/mac-reference"
+          VIBE_USAGE_RENDER_CLASSIC=1 VIBE_USAGE_RENDER_CLASSIC_LIGHT=1 VIBE_USAGE_SNAPSHOT_DIR="$out/classic-dark" \
+            swift test --filter 'ClassicPanelSnapshotTests/renderScenes'
+          mv "$out/classic-dark/浅色" "$out/classic-light"
+          dark=$(ls "$out/classic-dark" | grep -c '\.png$' || true)
+          light=$(ls "$out/classic-light" | grep -c '\.png$' || true)
+          echo "classic panel renders: $dark dark, $light light"
+          test "$dark" -gt 0 && test "$dark" -eq "$light"
+      - name: Light Settings, new style (fixtures only, no network, no account)
+        if: always() && steps.build.outcome == 'success'
+        working-directory: mac
+        run: |
+          out="$RUNNER_TEMP/mac-reference/settings-light"
+          VIBE_USAGE_RENDER_SETTINGS_LIGHT="$out" swift test --filter 'SettingsRenderTests/renderLightSettings'
+          count=$(ls "$out" | grep -c '\.png$' || true)
+          echo "light Settings renders: $count (the dark ones are mac-settings-reference)"
+          test "$count" -gt 0
+      - uses: actions/upload-artifact@v7
+        if: always() && steps.build.outcome == 'success'
+        with:
+          name: mac-reference
+          path: ${{ runner.temp }}/mac-reference/
           retention-days: 14
 
   settings:
@@ -356,5 +424,61 @@ jobs:
         if: always()
         with:
           name: native-settings-${{ matrix.percent }}
+          path: C:\vu\out\
+          retention-days: 14
+
+  panel-compare:
+    needs: [build, ui, quota, usage, mac-reference]
+    if: always() && needs.build.result == 'success'
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: mac-reference
+          path: C:\vu\mac
+      # Each into C:\vu\win\<artifact name>.
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: native-quota-*
+          path: C:\vu\win
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: native-usage-*
+          path: C:\vu\win
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: native-ui-results
+          path: C:\vu\win\native-ui-results
+      - name: Windows panels beside the Mac scene of the same number, 100 % and 150 %
+        shell: pwsh
+        run: |
+          "### Windows beside Mac (new style, dark)" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          $failed = 0
+          foreach ($tag in 100, 150) {
+            $dirs = @("C:\vu\win\native-quota-$tag\quota-$tag", "C:\vu\win\native-usage-$tag\usage-$tag", "C:\vu\win\native-ui-results\actions-$tag")
+            # A runner that refused 150 % leaves no screenshots at that scale.
+            if ($tag -ne 100 -and -not ($dirs | Where-Object { Test-Path -LiteralPath $_ })) {
+              Write-Host "::warning::no Windows screenshots at $tag %, skipped"
+              "- $tag %: no Windows screenshots (the runner refused this scale), skipped" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+              continue
+            }
+            try {
+              ./native/ci/panel-compare.ps1 -WinDir $dirs -MacDir C:\vu\mac\panel-dark -OutDir "C:\vu\out\panel-compare-$tag" -Tag $tag
+              if ($LASTEXITCODE -ne 0) { $failed++ }
+            } catch { Write-Host "::error::$tag %: $_"; $failed++ }
+          }
+          if ($failed -gt 0) { exit 1 }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-panel-compare
           path: C:\vu\out\
           retention-days: 14

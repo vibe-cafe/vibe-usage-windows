@@ -32,7 +32,7 @@
     <Compile Include="../../src/VibeUsage.App/Panel/Palette.cs" Link="App/Palette.cs" />
     <Compile Include="../../src/VibeUsage.App/State/DisplayMapping.cs" Link="App/DisplayMapping.cs" />
     <Compile Include="../../src/VibeUsage.App/State/DemoBackend.cs" Link="App/DemoBackend.cs" />
-    <Compile Include="../../src/VibeUsage.App/State/DemoScenes.cs" Link="App/DemoScenes.cs" />
+    <Compile Include="../../src/VibeUsage.App/State/DemoScenes*.cs" Link="App/%(Filename)%(Extension)" />
     <Compile Include="../../src/VibeUsage.App/State/SubscriptionOrder.cs" Link="App/SubscriptionOrder.cs" />
     <Compile Include="../../src/VibeUsage.App/State/QuotaRefresh.cs" Link="App/QuotaRefresh.cs" />
     <Compile Include="../../src/VibeUsage.App/State/DemoUsage.cs" Link="App/DemoUsage.cs" />
