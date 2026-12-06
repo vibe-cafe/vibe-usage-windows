@@ -59,6 +59,7 @@ internal sealed class DemoData
     private string recentUsageMetric = "cost";
     private string updateChannel = "stable";
     private string quotaDisplayMode;
+    private bool showQuotaSection;
     private bool autoCheckUpdates = true, hasUpdate;
     private string region = "bigModel", egress = "auto";
     private bool bigModelKey, zAiKey;
@@ -85,8 +86,9 @@ internal sealed class DemoData
     {
         scene = DemoScenes.For(scenario);
         quotaDisplayMode = scene.QuotaDisplayMode;
+        showQuotaSection = scene.ShowQuotaSection;
         hasUpdate = scene.Id == "136b";
-        if (scenario.Id == "classic")
+        if (scenario.Classic)
         {
             using var stream = typeof(DemoData).Assembly.GetManifestResourceStream("classic-fixture.json")!;
             classicFixture = JsonNode.Parse(stream)!.AsObject();
@@ -341,6 +343,7 @@ internal sealed class DemoData
                     order = list.EnumerateArray().Select(e => e.GetString() ?? "").Where(e => e.Length > 0).ToArray();
                 if (change.TryGetProperty("quotaSelectedTabId", out var tab)) selectedTab = tab.GetString();
                 if (change.TryGetProperty("quotaDisplayMode", out var display)) quotaDisplayMode = display.GetString()!;
+                if (change.TryGetProperty("showQuotaSection", out var shown)) showQuotaSection = shown.GetBoolean();
                 if (change.TryGetProperty("recentUsageMetric", out var metric)) recentUsageMetric = metric.GetString()!;
                 if (change.TryGetProperty("showCostInTray", out var cost)) showCost = cost.GetBoolean();
                 if (change.TryGetProperty("showTokensInTray", out var tokens)) showTokens = tokens.GetBoolean();
@@ -414,6 +417,7 @@ internal sealed class DemoData
                 ["quotaProductOrder"] = Strings(order),
                 ["quotaSelectedTabId"] = selectedTab,
                 ["quotaDisplayMode"] = quotaDisplayMode,
+                ["showQuotaSection"] = showQuotaSection,
                 ["recentUsageMetric"] = recentUsageMetric,
                 ["quotaSelectionInitialized"] = true,
                 ["zCodeQuotaRegion"] = region,

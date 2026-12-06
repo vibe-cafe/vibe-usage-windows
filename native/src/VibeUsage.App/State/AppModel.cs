@@ -108,6 +108,14 @@ internal sealed partial class AppModel : IDisposable
                     UpdateCheckMessage = null;
                 }
                 Settings = s;
+                // Hiding the card drops the subscription picked on it (Mac #177), here only:
+                // a setting sends no request. Forgetting the active-time request keeps
+                // UpdateActivityFilters quiet; the next open reads the wider view.
+                if (!ShowQuotaSection && Panel.SelectedSubscription != null)
+                {
+                    Panel.SelectedSubscription = null;
+                    requestedActivity = pendingActivity = null;
+                }
                 UpdateActivityFilters();
             })));
         watches.Add(await backend.WatchAsync(backend.CachedUsageAsync,
@@ -182,6 +190,9 @@ internal sealed partial class AppModel : IDisposable
                 .ToArray();
         }
     }
+
+    /// <summary>「显示订阅配额」: both panels draw the 订阅配额 card (quotas are read either way). On until the settings say otherwise.</summary>
+    public bool ShowQuotaSection => Settings?.ShowQuotaSection ?? true;
 
     public Display.QuotaDisplayMode QuotaMode => Settings?.QuotaDisplayMode == VibeUsage.Backend.QuotaDisplayMode.Remaining
         ? Display.QuotaDisplayMode.Remaining : Display.QuotaDisplayMode.Used;

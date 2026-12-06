@@ -9,6 +9,7 @@
     "quotaProductOrder": [],
     "quotaSelectedTabId": null,
     "quotaDisplayMode": "used",
+    "showQuotaSection": true,
     "recentUsageMetric": "cost",
     "quotaSelectionInitialized": false,
     "zCodeQuotaRegion": "bigModel",

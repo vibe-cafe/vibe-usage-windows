@@ -24,7 +24,7 @@ namespace VibeUsage.App.Settings;
 
 /// <summary>
 /// The settings window: the Mac new-style Settings (<c>SettingsView</c> with
-/// <c>SettingsTheme.modern</c>, drawings 138–143) — a 180 DIP sidebar of five
+/// <c>SettingsTheme.modern</c>, drawings 138–143) — a 180 DIP sidebar of six
 /// pages, the chosen page in a 520 DIP column, dark only — in a normal
 /// Windows window: native caption buttons in the window's colour, in the taskbar
 /// and Alt+Tab, closing only hides it. 700 DIP wide, at least 460 tall,
@@ -267,6 +267,7 @@ internal sealed partial class SettingsWindow : Window
         switch (model.Page)
         {
             case SettingsPage.General: GeneralPage(); break;
+            case SettingsPage.Appearance: AppearancePage(); break;
             case SettingsPage.Quotas: QuotasPage(); break;
             case SettingsPage.Sync: SyncPage(); break;
             case SettingsPage.Directories: DirectoriesPage(); break;
@@ -368,10 +369,11 @@ internal sealed partial class SettingsWindow : Window
         return b;
     }
 
-    /// <summary>The five SF Symbols of the Mac settings sidebar, in 14-DIP slots.</summary>
+    /// <summary>The six SF Symbols of the Mac settings sidebar, in 14-DIP slots.</summary>
     private static FrameworkElement PageIcon(SettingsPage p, Brush brush) => p switch
     {
         SettingsPage.General => Icons.MenuBar(brush),
+        SettingsPage.Appearance => Icons.HalfFilledCircle(brush),
         SettingsPage.Quotas => Icons.Gauge(brush),
         SettingsPage.Sync => QuotaIcons.Refresh(brush),
         SettingsPage.Directories => Icons.Folder(brush),

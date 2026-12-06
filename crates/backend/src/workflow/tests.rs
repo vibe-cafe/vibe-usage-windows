@@ -1229,6 +1229,21 @@ async fn quota_display_mode_is_local_and_survives_restart() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn hiding_the_quota_section_is_local_and_survives_restart() {
+    let f = Fixture::new(false, true, vec![Cursor]);
+    settle().await;
+    f.net.take();
+    let settings = || serde_json::to_value(commands::get_settings(f.app.clone())).unwrap();
+    assert_eq!(settings()["showQuotaSection"], true);
+    let change = serde_json::from_value(serde_json::json!({"showQuotaSection":false})).unwrap();
+    commands::update_setting(f.app.clone(), change).unwrap();
+    assert_eq!(settings()["showQuotaSection"], false);
+    assert!(!f.reload().settings.lock().unwrap().show_quota_section);
+    settle().await;
+    assert!(f.net.take().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 #[cfg(not(feature = "external-test-diagnostics"))]
 async fn disabling_background_updates_survives_switching_channels_and_restart() {
     let f = Fixture::new(false, false, vec![]);

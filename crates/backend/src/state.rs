@@ -37,6 +37,10 @@ pub struct AppSettings {
     pub quota_selected_tab_id: Option<RateLimitProvider>,
     #[serde(deserialize_with = "stored_quota_display_mode")]
     pub quota_display_mode: QuotaDisplayMode,
+    /// 「显示订阅配额」: off hides the 订阅配额 card in both panels; quotas
+    /// are still read (Mac `AppState.showQuotaSection`).
+    #[serde(deserialize_with = "stored_show_quota_section")]
+    pub show_quota_section: bool,
     #[serde(deserialize_with = "stored_recent_usage_metric")]
     pub recent_usage_metric: RecentUsageMetric,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -58,6 +62,7 @@ impl Default for AppSettings {
             quota_product_order: Vec::new(),
             quota_selected_tab_id: None,
             quota_display_mode: QuotaDisplayMode::Used,
+            show_quota_section: true,
             recent_usage_metric: RecentUsageMetric::default(),
             last_successful_sync_at: None,
             quota_selection_initialized: false,
@@ -80,6 +85,14 @@ fn stored_quota_display_mode<'de, D: serde::Deserializer<'de>>(
 ) -> Result<QuotaDisplayMode, D::Error> {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// Anything but a boolean shows the card, like a missing value.
+fn stored_show_quota_section<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<bool, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(value.as_bool().unwrap_or(true))
 }
 
 /// An unknown or null metric (written by a newer build) falls back to cost
@@ -586,6 +599,40 @@ mod tests {
             .unwrap();
             assert_eq!(settings.quota_display_mode, QuotaDisplayMode::Used);
             assert_eq!(settings.recent_usage_metric, RecentUsageMetric::Token);
+            assert!(settings.show_tokens_in_tray);
+        }
+    }
+
+    #[test]
+    fn quota_section_shows_unless_stored_off() {
+        // A file from an older build or the frozen Tauri app has no such key.
+        let older: AppSettings =
+            serde_json::from_value(serde_json::json!({"showTokensInTray": true})).unwrap();
+        assert!(older.show_quota_section);
+        let mut hidden = older.clone();
+        hidden.show_quota_section = false;
+        let stored = serde_json::to_value(&hidden).unwrap();
+        assert_eq!(stored["showQuotaSection"], false);
+        let read: AppSettings = serde_json::from_value(stored).unwrap();
+        assert!(!read.show_quota_section);
+        assert!(read.show_tokens_in_tray);
+    }
+
+    #[test]
+    fn unknown_show_quota_section_preserves_other_preferences() {
+        for invalid in [
+            serde_json::json!("no"),
+            serde_json::json!(0),
+            serde_json::Value::Null,
+        ] {
+            let settings: AppSettings = serde_json::from_value(serde_json::json!({
+                "showQuotaSection": invalid,
+                "quotaDisplayMode": "remaining",
+                "showTokensInTray": true
+            }))
+            .unwrap();
+            assert!(settings.show_quota_section);
+            assert_eq!(settings.quota_display_mode, QuotaDisplayMode::Remaining);
             assert!(settings.show_tokens_in_tray);
         }
     }

@@ -398,6 +398,7 @@ pub enum Setting {
     QuotaProductOrder(Vec<RateLimitProvider>),
     QuotaSelectedTabId(Option<RateLimitProvider>),
     QuotaDisplayMode(crate::state::QuotaDisplayMode),
+    ShowQuotaSection(bool),
     RecentUsageMetric(RecentUsageMetric),
     UpdateChannel(UpdateChannel),
     AutoCheckUpdates(bool),
@@ -428,6 +429,9 @@ pub fn update_setting(app: Backend, change: Setting) -> Result<SettingsSnapshot,
             ctx.update_settings(|s| s.quota_selected_tab_id = provider)?
         }
         Setting::QuotaDisplayMode(mode) => ctx.update_settings(|s| s.quota_display_mode = mode)?,
+        Setting::ShowQuotaSection(value) => {
+            ctx.update_settings(|s| s.show_quota_section = value)?
+        }
         Setting::RecentUsageMetric(metric) => {
             ctx.update_settings(|s| s.recent_usage_metric = metric)?
         }

@@ -149,12 +149,24 @@ internal sealed partial class PanelWindow : Window
         return Math.Ceiling(height);
     }
 
-    // Render creates a new header and two main cards. Their hosts keep the
+    // Render creates a new header and the main cards. Their hosts keep the
     // previous open's size, so check the current children after arrangement.
-    // Even a usage-only refresh replaces the second card, so it identifies
-    // the version of the tree that passed this layout check.
-    public UIElement? ArrangedOpeningCard => headerHost.Children[0].ActualSize.Y > 0
-        && cards.Children.Count >= 2 && cards.Children[0].ActualSize.Y > 0 && cards.Children[1].ActualSize.Y > 0 ? cards.Children[1] : null;
+    // Even a usage-only refresh replaces the 近期消耗 card (the first after
+    // the fixed ones), so it identifies the version of the tree that passed
+    // this layout check. With 「显示订阅配额」 off there may be no card
+    // before it. The classic panel rebuilds every card each time: its
+    // second (or only) card.
+    public UIElement? ArrangedOpeningCard
+    {
+        get
+        {
+            int index = model.Classic ? Math.Min(1, cards.Children.Count - 1) : fixedCards;
+            if (headerHost.Children[0].ActualSize.Y <= 0 || index < 0 || index >= cards.Children.Count) return null;
+            for (int i = 0; i <= index; i++)
+                if (cards.Children[i].ActualSize.Y <= 0) return null;
+            return cards.Children[index];
+        }
+    }
 
     /// <summary>
     /// Called on every real open, after the model reset the navigation. The

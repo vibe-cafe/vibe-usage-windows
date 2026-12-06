@@ -17,6 +17,9 @@ public sealed record DemoScenario(string Id)
     /// <summary>One subscription: no 概览 row, the card opens on it (Mac 132g).</summary>
     public static readonly DemoScenario Single = new("132g");
 
+    /// <summary>The classic panel on the frozen panel's fixture: 「classic」, or one of its variants (「classic-…」).</summary>
+    public bool Classic => Id == "classic" || Id.StartsWith("classic-", StringComparison.Ordinal);
+
     public static DemoScenario Parse(string value) => value switch
     {
         "single" => Single,

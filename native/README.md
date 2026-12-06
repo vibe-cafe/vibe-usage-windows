@@ -31,7 +31,7 @@ DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_HOME="$(pwd)/.display-c
 
 新版按终端、工具、模型筛选。切换模型时用该周期缓存的用量桶重建 `UsageDisplaySnapshot`。活跃时长由服务端单独汇总，`LoadedActivity.For` 只接受与当前条件相符的结果。打开面板后的快捷周期预取至少间隔 60 秒，每次最多 8 个请求，预取的结果在 5 分钟内复用。
 
-经典沿用 Tauri 的 24H 默认周期和四维筛选，项目分布来自用量桶，活跃时长来自同一回复的会话。两种样式沿用 Windows 的 Claude 桌面端记录来源和时间、凭据管理器错误及 ZCode 区域文案。样式可在「设置 → 通用」切换。CI 的 `--test-demo=classic` 与冻结前端共用 `native/ci/classic-fixture.json`。
+经典沿用 Tauri 的 24H 默认周期和四维筛选，项目分布来自用量桶，活跃时长来自同一回复的会话。两种样式沿用 Windows 的 Claude 桌面端记录来源和时间、凭据管理器错误及 ZCode 区域文案。样式可在「设置 → 外观」切换。CI 的 `--test-demo=classic` 与冻结前端共用 `native/ci/classic-fixture.json`。
 
 ## 原生外壳
 

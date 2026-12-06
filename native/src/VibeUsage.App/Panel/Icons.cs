@@ -145,6 +145,11 @@ internal static class Icons
     public static Canvas Info(Brush brush) => Box(14, 14,
         Geo.Stroke(Geo.FromMarkup(Circle + " M6 6.4 H7.2 V10 M5.9 10 H8.5"), brush, 1.15), Dot(7, 4.35, .8, brush));
 
+    /// <summary>SF "circle.lefthalf.filled": the ring, its left half solid (the settings sidebar's 外观).</summary>
+    public static Canvas HalfFilledCircle(Brush brush) => Box(14, 14,
+        new Path { Data = Geo.FromMarkup("M7 1 A6 6 0 0 0 7 13 Z"), Fill = brush },
+        Geo.Stroke(Geo.FromMarkup(Circle), brush, 1.15));
+
     /// <summary>SF "globe", for the website link.</summary>
     public static Canvas Globe(Brush brush) => Box(14, 14,
         Geo.Stroke(Geo.FromMarkup(Circle + " M7 1 A3 6 0 0 1 7 13 A3 6 0 0 1 7 1 Z M7 1 V13 M1 7 H13 M2.5 3.1 Q7 5.2 11.5 3.1 M2.5 10.9 Q7 8.8 11.5 10.9"), brush, 1.1));

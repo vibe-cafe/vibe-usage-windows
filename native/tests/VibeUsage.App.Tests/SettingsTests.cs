@@ -198,7 +198,7 @@ public class SettingsRulesTests
     [Fact]
     public void PagesHaveTheMacOrderAndNames()
     {
-        Assert.Equal(["通用", "订阅配额", "数据同步", "数据目录", "关于"], SettingsRules.Pages.Select(SettingsRules.Title));
+        Assert.Equal(["通用", "外观", "订阅配额", "数据同步", "数据目录", "关于"], SettingsRules.Pages.Select(SettingsRules.Title));
         foreach (var p in SettingsRules.Pages) Assert.Equal(p, SettingsRules.ParsePage(SettingsRules.Key(p)));
         Assert.Null(SettingsRules.ParsePage("nope"));
     }
@@ -270,6 +270,45 @@ public class SettingsModelTests
         codex = app.QuotaDisplay(app.Now).Buttons.Single(s => s.Provider == Display.Provider.Codex);
         Assert.Equal(12, codex.ButtonPercent);
         Assert.Equal(new[] { "update_setting" }, sent.ToArray());
+    }
+
+    [Fact]
+    public void HidingTheQuotaSectionWritesOneSettingAndDropsThePickedSubscription()
+    {
+        var (app, settings, sent) = Start("appearance");
+        Assert.True(app.ShowQuotaSection);
+        // An open panel with Codex picked: its active time is read for Codex alone.
+        app.PanelOpening();
+        WaitFor(() => sent.Contains("panel_opened"));
+        app.Select(Display.Provider.Codex);
+        WaitFor(() => sent.Contains("change_filters"));
+        Assert.Equal(Display.Provider.Codex, app.Panel.SelectedSubscription);
+        Thread.Sleep(50);
+        while (sent.TryDequeue(out _)) { }
+        settings.SetShowQuotaSection(false);
+        WaitFor(() => !app.ShowQuotaSection);
+        Assert.Null(app.Panel.SelectedSubscription);
+        Thread.Sleep(50);
+        // The setting alone: no active-time read for the wider view, no extra quota read.
+        Assert.Equal(new[] { "update_setting" }, sent.ToArray());
+        // Nor on the next setting event.
+        settings.SetShowQuotaSection(true);
+        WaitFor(() => app.ShowQuotaSection);
+        Thread.Sleep(50);
+        Assert.Equal(new[] { "update_setting", "update_setting" }, sent.ToArray());
+        // The next open reads it.
+        app.PanelOpening();
+        WaitFor(() => sent.Contains("panel_opened"));
+    }
+
+    [Fact]
+    public void TheAppearancePageReadsNothing()
+    {
+        var (_, settings, sent) = Start("appearance");
+        settings.Shown(new SettingsDestination.OnPage(SettingsPage.Appearance));
+        Assert.Equal(SettingsPage.Appearance, settings.Page);
+        Thread.Sleep(50);
+        Assert.All(sent, name => Assert.Contains(name, Local));
     }
 
     [Fact]

@@ -41,7 +41,7 @@
 | `BarChartView` | `components/TrendChart.tsx`（自绘 div 堆叠条） |
 | `DistributionChartsView` | `components/DistributionGrid.tsx`（自绘 SVG donut） |
 | 长名字 `.truncationMode(.middle)` + `.help()`（分布图例/筛选选项，同前缀项目名区分信息在尾部） | `components/MiddleTruncateLabel.tsx`（head 截断 + tail 6 字符不收缩 + `title` 悬浮全名；两段都 `whitespace-pre`，否则拆分处的空格会被 flex 子元素吞掉，显示成「Gemini 4Carbon」） |
-| `SettingsView`（NSWindow 700×460，宽度固定、可以拉高，深色，左侧边栏五页：通用 / 订阅配额 / 数据同步 / 数据目录（高级）/ 关于） | `SettingsApp`（独立 WebView 窗口，默认 460×620、可调整；仍是改版前的单页竖排：数据同步 → 订阅配额 → 隐私保护 → 常规 → 数据目录（高级）→ 测试诊断（仅测试构建）→ 关于 → 危险操作。Tauri 版冻结，不跟进；原生外壳的五页见「原生外壳」一节） |
+| `SettingsView`（NSWindow 700×460，宽度固定、可以拉高，深色，左侧边栏六页：通用 / 外观 / 订阅配额 / 数据同步 / 数据目录（高级）/ 关于） | `SettingsApp`（独立 WebView 窗口，默认 460×620、可调整；仍是改版前的单页竖排：数据同步 → 订阅配额 → 隐私保护 → 常规 → 数据目录（高级）→ 测试诊断（仅测试构建）→ 关于 → 危险操作。Tauri 版冻结，不跟进；原生外壳的六页见「原生外壳」一节） |
 | `SettingsQuotaStatus.status` / `AppState.quotaWarningSnapshot` | `SettingsApp` + `lib/quotaProducts.ts:quotaProductStatusText`。启用且刷新结束后显示读取原因短词。有数但暂停时也显示「已暂停」。设置窗口只读面板内存快照，监听 `rate-limits-updated`。ZCode 行保留按区域的 Key 配置状态。 |
 | `AppState`（面板和设置共用一份内存状态） | `state/AppStateContext.tsx` + Rust `AppCtx`。面板和设置是两个 WebView，各存一份设置，靠 `settings-updated` 事件跟上对方；设置窗口改开关时在最新那份上改，不会把面板刚拖好的图标顺序冲掉（#53） |
 | `APIClient` | `services/api_client.rs` |
@@ -125,13 +125,15 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 
 ## 原生外壳（开发中，#92）
 
-`native/src/VibeUsage.App` 的新版面板和设置窗口以 Mac 为基准，经典面板以冻结的 Windows Tauri 面板为基准。两种样式共用原生托盘窗口。已有样式选择时沿用该选择。首次选择样式时，正式版检测到旧版设置或 WebView 数据后默认经典，其余情况和外测构建默认新版。「先不用」关闭升级提醒；点「切换新版」后可从提醒直达通用设置。样式和提醒一起保存在漫游配置目录的 `interface-style.txt`。 2026-12-01 起和 Mac 一样暂停经典面板的升级提醒（`StylePreference.InviteBannerEnabled` 返回 false，只隐藏横幅，保存的待提醒状态保留）。
+`native/src/VibeUsage.App` 的新版面板和设置窗口以 Mac 为基准，经典面板以冻结的 Windows Tauri 面板为基准。两种样式共用原生托盘窗口。已有样式选择时沿用该选择。首次选择样式时，正式版检测到旧版设置或 WebView 数据后默认经典，其余情况和外测构建默认新版。「先不用」关闭升级提醒；点「切换新版」后可从提醒直达「外观」设置。样式和提醒一起保存在漫游配置目录的 `interface-style.txt`。 2026-12-01 起和 Mac 一样暂停经典面板的升级提醒（`StylePreference.InviteBannerEnabled` 返回 false，只隐藏横幅，保存的待提醒状态保留）。
 
 经典面板画的颜色都集中在 `Panel/ClassicPalette.cs`，名字照 Mac `ClassicPalette`（vibe-usage-app #271），数值仍取冻结面板。Mac 没有对应、或冻结面板单独配色的部件列在文件末尾，并注明对应的 Mac 颜色。目前只有深色。
 
 和 Mac `AppState` 一样，切到新版回到「今天」，切到经典回到「24H」。终端、工具和模型的手动选择在两种样式间共用，切换后按当前样式计算用量。项目选择在经典面板保留，回到经典时继续生效。
 
-与 Mac 0.9.3（#178）一致，「通用」的「界面样式」卡内可切换「订阅额度显示」。新装、Tauri 升级和外测均默认「已用」。两种面板共用原生应用 `settings.json` 中的 `quotaDisplayMode`（`used` / `remaining`），缺失或未知值按「已用」。切换后立即重绘数字、填充、时间标记和标签。最紧窗口、排序、告警和用完预测仍取实际额度。
+与 Mac 0.9.3（#178）一致，可切换「订阅额度显示」；和 Mac 0.10.0 一样放在「外观」页的「面板」卡里，同一张卡还有「样式」（新版 / 经典）和「显示订阅配额」。新装、Tauri 升级和外测均默认「已用」。两种面板共用原生应用 `settings.json` 中的 `quotaDisplayMode`（`used` / `remaining`），缺失或未知值按「已用」。切换后立即重绘数字、填充、时间标记和标签。最紧窗口、排序、告警和用完预测仍取实际额度。
+
+「显示订阅配额」照 Mac（#177）：关掉后两种面板都不画订阅配额（新版连概览行一起不画，经典连配额区下面的分隔线一起不画，登录说明不再提「上方订阅配额」），已选的订阅随之取消，额度照常读取，不增减任何请求。存在原生 `settings.json` 的 `showQuotaSection`，缺省或不是布尔值时按显示。冻结的 Tauri 版读设置时忽略这一项；回滚后只有在 Tauri 版里改过设置、重写了文件，这一项才会丢，再升级回原生版时恢复为显示（和 `quotaDisplayMode` 一样）。CI 的 `win-quotas-hidden`、`classic-quotas-hidden` 两个场景截两种面板关掉后的样子。
 
 已用达到 99.5% 且尚未用完时，两种面板都显示「>99%」。新版将不足 1% 的剩余额度写成「<1%」，经典保留一位小数，正值不足 0.05% 时写成「<0.1%」。经典的时间条和额度条同方向，悬停分项始终显示用量，在「剩余」模式下前缀为「已使用」。CI 用同一份 Codex 数据截取新版的 `131b`（已用）和 `131b-remaining`（剩余）。`132c-agy` 与 Mac 同名场景一样使用「已用」。
 
@@ -145,15 +147,15 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 | `ModernRecentUsage`（近期消耗：大数字和小数字、曲线、悬停、读取中灰块、换周期变淡、「—」、「暂无数据」）、`ModernUsageFilters`（标题行胶囊、筛选菜单、自定义日期）、`ModernDetailsCards`（四张分布卡、72 刻度环、「其余 N 个」列表） | `Panel/RecentUsage.cs`、`Panel/UsageMenu.cs`、`Panel/DetailsCards.cs`：尺寸、字号和画法照抄；数字、曲线点、刻度和坐标、悬停内容、排名、份额、格式、筛选胶囊和模型家族全部取自展示库（`UsageDisplaySnapshot`、`RecentUsageChart`、`UsageFiguresKeeper` 等）。打开面板用 `panel_opened`、切换周期用 `select_period`，均传入当前周期和生效的工具、终端。后端分别缓存完整用量桶和服务端时长，时长以 `activity-updated` 事件交付。`change_filters` 只重读对应时长，切换模型在本地筛选。面板开着跨过午夜时重读所选周期。打开时先核对账号（`get_app_status`，本地），核对完之前卡片画加载块；换账号或服务器时清掉终端筛选。CI 场景 134、135 用 Mac 同编号和同一组样例数（`State/DemoUsage.cs`，时钟固定在今天 15:42） |
 | `AppState.panelWillOpen`、`ModernPanelState.hero`（macOS 0.9.3，#180） | 每次真正打开时 `UsagePanelState.PanelDidOpen()` 回到概览并收起详情，保留近期消耗主指标。点选费用、Token 或活跃时写入原生 `settings.json` 的 `recentUsageMetric`，重启后恢复，缺省为费用。时间范围、手动筛选和单位仍随会话保留，经典面板使用自己的趋势指标。预热不算打开，也不触发读取 |
 | `MenuBarController`（菜单栏面板的开合） | `Shell/FlyoutController.cs`、`Shell/TrayIcon.cs`，行为照 Windows，见下 |
-| `SettingsView` + `SettingsTheme.modern`（700 宽、180 侧边栏五页、520 页面列；卡片、36 行、组标题、30×18 开关、24 胶囊按钮、区域胶囊、24 输入框、6 点状态、菜单） | `Settings/SettingsWindow*.cs`：数值照抄；页面规则（状态列短词、告警快照、表格顺序和拖放、同步行和十条记录、Cursor 一行的字和按钮、版本、链接）在 `Settings/SettingsRules.cs`，窗口自己的状态和动作在 `Settings/SettingsModel.cs`，都能在 macOS 上单测。读取跟着页面走：默认打开「通用」，「数据同步」（同步记录 `get_sync_history`）和「关于」也只读本机状态；进入「订阅配额」时发 `settings_shown`（后端让 CLI 看支不支持 Cursor 登录），进入「数据目录」时用本机 CLI 读隔离目录。目录读取失败会显示原因，下次进页再试。成功后切页或重开窗口都复用结果。增删目录成功后立即重读，重置配置成功后等下次进页再读。收集诊断、检查更新、打开链接都等点击。CI 的 `settings` 作业把每个状态（`State/DemoSettings.cs`，和 Mac `SettingsRenderTests` 同名）和 Mac 离屏渲染并排；`chain` 作业在真后端上断言打开通用设置、同步记录和关于不发请求 |
+| `SettingsView` + `SettingsTheme.modern`（700 宽、180 侧边栏六页、520 页面列；卡片、36 行、组标题、30×18 开关、24 胶囊按钮、区域胶囊、24 输入框、6 点状态、菜单） | `Settings/SettingsWindow*.cs`：数值照抄；页面规则（状态列短词、告警快照、表格顺序和拖放、同步行和十条记录、Cursor 一行的字和按钮、版本、链接）在 `Settings/SettingsRules.cs`，窗口自己的状态和动作在 `Settings/SettingsModel.cs`，都能在 macOS 上单测。读取跟着页面走：默认打开「通用」，「外观」什么都不读，「数据同步」（同步记录 `get_sync_history`）和「关于」也只读本机状态；进入「订阅配额」时发 `settings_shown`（后端让 CLI 看支不支持 Cursor 登录），进入「数据目录」时用本机 CLI 读隔离目录。目录读取失败会显示原因，下次进页再试。成功后切页或重开窗口都复用结果。增删目录成功后立即重读，重置配置成功后等下次进页再读。收集诊断、检查更新、打开链接都等点击。CI 的 `settings` 作业把每个状态（`State/DemoSettings.cs`，和 Mac `SettingsRenderTests` 同名）和 Mac 离屏渲染并排；`chain` 作业在真后端上断言打开通用设置、同步记录和关于不发请求 |
 
-原生设置与 Mac 按 2026-12-01 的约定对齐。面板和托盘的「设置」在窗口关闭后从「通用」打开，窗口已经开着时只前置并保留当前页。配额齿轮、经典面板的灰色产品标签和配额卡入口直达「订阅配额」；「想换回经典」提示直达「通用」。Cursor 卡片的登录入口滚到 Cursor 行并短暂高亮，未登录时等 CLI 确认支持后展开登录。
+原生设置与 Mac 按 2026-12-01 的约定对齐。面板和托盘的「设置」在窗口关闭后从「通用」打开，窗口已经开着时只前置并保留当前页。配额齿轮、经典面板的灰色产品标签和配额卡入口直达「订阅配额」；「想换回经典」提示直达「外观」，路径写「设置 → 外观 → 样式」。Cursor 卡片的登录入口滚到 Cursor 行并短暂高亮，未登录时等 CLI 确认支持后展开登录。
 
 Windows CI 的托盘冒烟 M3b–M3d 等待实际的「设置」菜单项可点击，再用鼠标选择，验证「关于」前置且保留、关闭隐藏、重开回到「通用」。
 
 新版的筛选胶囊、菜单当前值和选项同 Mac `ModernUsageFilters` 一样从中间省略长名称，沿用经典面板保留尾部的布局。悬停可查看全名。
 
-设置窗口的五个侧边栏图标按 Mac 的 SF Symbols 绘制。通用页图标的横线在顶部，订阅配额用开口朝下、指向约 33% 的仪表盘。数据同步和「重新检测」共用双箭头，关于页的网站链接用地球，复制诊断用双方框。
+设置窗口的六个侧边栏图标按 Mac 的 SF Symbols 绘制。通用页图标的横线在顶部，外观用左半实心的圆，订阅配额用开口朝下、指向约 33% 的仪表盘。数据同步和「重新检测」共用双箭头，关于页的网站链接用地球，复制诊断用双方框。
 
 **登录、更新与托盘（#97 界面部分）**
 
@@ -181,7 +183,7 @@ Windows CI 的托盘冒烟 M3b–M3d 等待实际的「设置」菜单项可点�
 设置窗口和 Mac 有意不同的地方：
 
 1. 支持标题栏自定义时，WinUI `TitleBar` 在同一行居中显示图标和标题，并使用系统窗口按钮。其他系统沿用深色系统标题栏。侧边栏从标题栏下面开始，设置内容区为 700×460 DIP，宽度固定、只能拉高。Mac 的内容伸到透明标题栏下，侧边栏留 52 给红绿灯。
-2. 「通用」提供托盘悬停显示费用和 Token、开机自启动、界面样式和订阅额度显示。两种面板样式使用同一套设置页。
+2. 「通用」提供托盘悬停显示费用和 Token、开机自启动。「外观」没有皮肤，所以不分「原生面板 | 自定义皮肤」页签，一张「面板」卡放样式、订阅额度显示和显示订阅配额；浅色、深色、跟随系统还没做。两种面板样式使用同一套设置页。
 3. 「数据目录」只有「隔离运行时目录」：后端没有 Mac 的「额外 Codex Home」设置（Tauri 版同样没有，缺口 G20），隔离目录能覆盖同样的需要。路径是完整的 Windows 路径，中间省略，悬停看全文。
 4. 「关于」的更新照 Windows 自己的更新流程（平台差异 5）：「检查更新…」的结果写在版本下面，查到新版多一个「安装更新」；外测版不自己更新，版本后写「· 外测」、没有按钮。「更新通道」分为稳定版和预览版。新装和旧设置升级默认稳定，切换只清掉旧提示。下载期间锁定通道，切回稳定后保留已装版本。「自动检查更新」默认开启，关闭后仍可手动查。链接是 vibe-usage、vibe-usage-windows 和 VibeCafé。诊断是原生版报告（「Vibe Usage 原生版诊断报告」），点一次收集一次，预览和剪贴板是同一份。
 5. 「没检测到代理时」的菜单是 Windows 的弹出层（点外面、Esc 收起，↑ ↓ 回车选），长相照 Mac 新版菜单。确认「重置配置」和「退出 Cursor 登录」用 Windows 的对话框。

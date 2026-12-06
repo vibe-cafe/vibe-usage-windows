@@ -142,15 +142,17 @@ internal sealed partial class PanelWindow
             ToolTipService.SetToolTip(alert, error);
             cards.Children.Add(alert);
         }
-        cards.Children.Add(ClassicQuotas());
+        // 「显示订阅配额」 off: no quota section and no rule under it (Mac PopoverView.rateLimitSection).
+        bool quotas = model.ShowQuotaSection;
+        if (quotas) cards.Children.Add(ClassicQuotas());
         if (!model.IsConfigured)
         {
-            cards.Children.Add(ClassicDivider());
+            if (quotas) cards.Children.Add(ClassicDivider());
             cards.Children.Add(ClassicLogin());
         }
         else if (model.ClassicHasData == true)
         {
-            cards.Children.Add(ClassicDivider());
+            if (quotas) cards.Children.Add(ClassicDivider());
             cards.Children.Add(ClassicControls());
             var data = model.ClassicFigures(editingClassicDates && classicFrom is { } from && classicTo is { } to ? new UsageRange(from, to) : null);
             cards.Children.Add(ClassicSummary(data));
@@ -170,7 +172,7 @@ internal sealed partial class PanelWindow
         }
         else
         {
-            cards.Children.Add(ClassicDivider());
+            if (quotas) cards.Children.Add(ClassicDivider());
             Border Block(double h) => ClassicBox(new Grid { Height = h - 2 }, new Thickness(0));
             cards.Children.Add(EqualColumns(8, Block(70), Block(70), Block(70), Block(70)));
             cards.Children.Add(Block(238));
@@ -253,9 +255,9 @@ internal sealed partial class PanelWindow
         var body = invite ? Split(ClassicText("Vibe Usage 有新版皮肤了，要不要试试看？", 12, Classic.NoticeText),
             Across(4, ClassicButton("先不用", "style-dismiss", () => model.ChangeStyle(s => s.Dismiss()), Classic.ActionLabel),
                 ClassicButton("切换新版", "style-try", () => model.ChangeStyle(s => s.TryModern()), Classic.ProminentLabel, Classic.ProminentFill, 12, 12)))
-            : Split(ClassicButton("想换回经典，可以在 设置 → 通用 → 界面样式 里切换", "style-settings", () => {
+            : Split(ClassicButton("想换回经典，可以在 设置 → 外观 → 样式 里切换", "style-settings", () => {
                 model.ChangeStyle(s => s.Dismiss());
-                SettingsRequested?.Invoke(new SettingsDestination.OnPage(SettingsPage.General));
+                SettingsRequested?.Invoke(new SettingsDestination.OnPage(SettingsPage.Appearance));
             }, 0xCFD1D3, size: 13), ClassicButton("×", "style-dismiss", () => model.ChangeStyle(s => s.Dismiss()), 0x808080, tip: "关闭"));
         // The new panel's switch-back notice (StyleBanner(false)) keeps its own colors; they are not the classic panel's.
         return invite ? ClassicBox(body, new Thickness(10, 6, 7, 6), Classic.Inset, 4, Classic.InsetBorder)
@@ -265,7 +267,8 @@ internal sealed partial class PanelWindow
     private FrameworkElement ClassicLogin()
     {
         var stack = Vertical(8, ClassicText("用量统计（可选）", 13, Classic.SignInTitle, true),
-            ClassicText("登录 Vibe Usage 后可同步 Token 与查看统计；不影响上方订阅配额。", 11, Classic.SignInDetail));
+            ClassicText(model.ShowQuotaSection ? "登录 Vibe Usage 后可同步 Token 与查看统计；不影响上方订阅配额。" : "登录 Vibe Usage 后可同步 Token 与查看统计。",
+                11, Classic.SignInDetail));
         if (model.LinkCode != null)
         {
             stack.Children.Add(ClassicText("请确认浏览器中显示的验证码与下方一致", 12, Classic.SignInInstruction));

@@ -12,7 +12,7 @@ namespace VibeUsage.App.Settings;
 public enum UpdatePhase { Idle, Installing, Failed }
 
 /// <summary>
-/// Everything the five pages edit, kept for the window's life so switching
+/// Everything the six pages edit, kept for the window's life so switching
 /// pages never drops a re-link, a half-typed key or a copy result (Mac
 /// <c>SettingsModel</c> + <c>SettingsNavigation</c>). The shared state —
 /// account, settings, quotas, sync — is the app's (<see cref="AppModel"/>,
@@ -275,6 +275,8 @@ internal sealed class SettingsModel : IDisposable
     public void SetShowTokensInTray(bool value) => Update(SettingChange.ShowTokensInTray(value), "change tokens in tray");
 
     public void SetQuotaDisplayMode(QuotaDisplayMode mode) => Update(SettingChange.QuotaDisplayMode(mode), "change quota display mode");
+
+    public void SetShowQuotaSection(bool value) => Update(SettingChange.ShowQuotaSection(value), "change quota section shown");
 
     public void SetEgressMode(EgressMode mode) => Update(SettingChange.EgressMode(mode), "change egress mode");
 
