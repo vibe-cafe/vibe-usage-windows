@@ -221,6 +221,13 @@ internal sealed partial class AppModel : IDisposable
         ReadOnOpen();
     }
 
+    public void Select(DisplayProvider? provider)
+    {
+        Panel.SelectedSubscription = provider;
+        UpdateActivityFilters();
+        NotifyChanged();
+    }
+
     /// <summary>
     /// A click on a 订阅配额 row: 近期消耗 counts only that subscription, a
     /// second click shows everything again (Mac <c>toggleSubscription</c>).
