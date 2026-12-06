@@ -44,6 +44,7 @@ internal static class DisplayMapping
     public static D.Hero Hero(B.RecentUsageMetric metric) => metric switch
     {
         B.RecentUsageMetric.Token => D.Hero.Token,
+        B.RecentUsageMetric.Cached => D.Hero.Cached,
         B.RecentUsageMetric.ActiveTime => D.Hero.ActiveTime,
         _ => D.Hero.Cost,
     };
@@ -51,6 +52,7 @@ internal static class DisplayMapping
     public static B.RecentUsageMetric Backend(D.Hero hero) => hero switch
     {
         D.Hero.Token => B.RecentUsageMetric.Token,
+        D.Hero.Cached => B.RecentUsageMetric.Cached,
         D.Hero.ActiveTime => B.RecentUsageMetric.ActiveTime,
         _ => B.RecentUsageMetric.Cost,
     };

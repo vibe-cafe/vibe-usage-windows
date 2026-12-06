@@ -3,7 +3,8 @@ using System.Globalization;
 
 namespace VibeUsage.Display;
 
-public enum Hero { Cost, Token, ActiveTime }
+/// <summary>The curve 近期消耗 draws, in strip order (Mac <c>RecentUsageMetric</c>); saved as <c>recentUsageMetric</c>.</summary>
+public enum Hero { Cost, Token, Cached, ActiveTime }
 public enum Metric { Tokens, Cost }
 public enum Dimension { Model, Terminal, Tool }
 
@@ -39,7 +40,8 @@ public sealed class UsagePanelState
     public int Presentation { get; private set; }
     public bool UsesCny { get; private set; }
     public bool UsesChineseTokens { get; private set; }
-    public UsageRange Range { get; set; } = UsageRange.Today;
+    /// <summary>Both styles start on the rolling 24 hours (Mac 12-04).</summary>
+    public UsageRange Range { get; set; } = new(Period.RollingDay);
     public UsageFilters Filters { get; set; } = new();
     private readonly Dictionary<Dimension, Metric> metrics = [];
     public Metric this[Dimension card]

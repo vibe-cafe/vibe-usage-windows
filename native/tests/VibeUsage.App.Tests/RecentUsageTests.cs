@@ -63,7 +63,8 @@ public class DemoUsageTests
         Assert.Equal("65.5M", RecentUsageNumber.Tokens(snapshot.Total.TotalTokens));
         var activity = demo.Activity(UsageRange.Today, new UsageFilters()).Report!;
         var figures = new RecentUsageFigures(snapshot.Total, activity.Summary, new UsagePanelState());
-        Assert.Equal(("3h 12m", "4h 28m"), (figures.Text(RecentRow.ActiveTime), figures.Text(RecentRow.WorkTime)));
+        Assert.Equal(("$41.2", "65.5M"), (figures.Text(Hero.Cost), figures.Text(Hero.Token)));
+        Assert.Equal(("3.2h", "3h 12m", "4.5h"), (figures.Text(Hero.ActiveTime), figures.ExactActive, figures.WorkTimeText));
         var chart = new RecentUsageChart(snapshot, Hero.Cost, new UsagePanelState(), activity);
         Assert.Equal(("$9.4", "9:00", "现在"), (chart.PeakLabel, chart.StartLabel, chart.EndLabel));
         Assert.Equal(["Claude", "GPT", "Gemini"], DisplayMapping.Names(data.Names)!.FilterGroups(snapshot.Grid.Slots.Count > 0 ? DisplayMapping.Buckets(data) : []).Select(g => g.Label).ToArray());
@@ -116,6 +117,7 @@ public class AppModelUsageTests
     [Theory]
     [InlineData(Hero.Cost, RecentUsageMetric.Cost)]
     [InlineData(Hero.Token, RecentUsageMetric.Token)]
+    [InlineData(Hero.Cached, RecentUsageMetric.Cached)]
     [InlineData(Hero.ActiveTime, RecentUsageMetric.ActiveTime)]
     public async Task RecentMetricSurvivesReopeningAndRestart(Hero hero, RecentUsageMetric metric)
     {
@@ -319,9 +321,9 @@ public class AppModelUsageTests
             if (!watch.IsRunning || firstDraw != null || model.Panel.Range != range) return;
             var figures = model.Figures(now);
             var shown = new RecentUsageFigures(figures.Snapshot?.Total, model.Activity().Report?.Summary, model.Panel);
-            if (figures.State != FiguresState.Current || shown.Text(RecentRow.Cost) != "$15619.00" || shown.Text(RecentRow.ActiveTime) != "2h") return;
+            if (figures.State != FiguresState.Current || shown.Text(Hero.Cost) != "$15619.0" || shown.Text(Hero.ActiveTime) != "2.0h") return;
             allDrawnBeforeCommand &= !selected;
-            firstDraw = [shown.Text(RecentRow.Cost), shown.Text(RecentRow.Token), shown.Text(RecentRow.ActiveTime)];
+            firstDraw = [shown.Text(Hero.Cost), shown.Text(Hero.Token), shown.Text(Hero.ActiveTime)];
             numberMs = watch.Elapsed.TotalMilliseconds;
         };
         backend.Respond = (name, args) =>
@@ -345,7 +347,7 @@ public class AppModelUsageTests
             model.SelectPeriod(range);
             watch.Stop();
             Assert.NotNull(firstDraw);
-            Assert.Equal(["$15619.00", "38B", "2h"], firstDraw);
+            Assert.Equal(["$15619.0", "38.0B", "2.0h"], firstDraw);
             Assert.True(selected);
             Console.WriteLine($"30D sample {i}: click-to-figures={numberMs:F3}ms reply-ready={replyMs:F3}ms activity-event={activityMs:F3}ms handler={watch.Elapsed.TotalMilliseconds:F3}ms");
             model.SelectPeriod(UsageRange.Today);
@@ -586,12 +588,13 @@ public class AppModelUsageTests
             Assert.EndsWith("同步中…", model.TrayTooltip());
             backend.Publish(new BackendEvent.SyncChanged(new SyncState("idle")));
         }
-        Assert.Equal(AppIdentity.Product + " · $7.50", model.TrayTooltip());
+        // The panel starts on 24H, which the cached read answers: both buckets.
+        Assert.Equal(AppIdentity.Product + " · $106.50", model.TrayTooltip());
         var settings = model.Settings!;
         backend.Publish(new BackendEvent.SettingsChanged(settings with { ShowCostInTray = false, ShowTokensInTray = true }));
-        Assert.Equal(AppIdentity.Product + " · 20 tokens", model.TrayTooltip());
+        Assert.Equal(AppIdentity.Product + " · 40 tokens", model.TrayTooltip());
         backend.Publish(new BackendEvent.SettingsChanged(settings with { ShowTokensInTray = true }));
-        Assert.Equal(AppIdentity.Product + " · $7.50 · 20 tokens", model.TrayTooltip());
+        Assert.Equal(AppIdentity.Product + " · $106.50 · 40 tokens", model.TrayTooltip());
         backend.Publish(new BackendEvent.SettingsChanged(settings with { ShowCostInTray = false }));
         backend.Publish(new BackendEvent.SyncChanged(new SyncState("syncing")));
         Assert.Equal(AppIdentity.Product + " · 同步中…", model.TrayTooltip());
@@ -621,6 +624,7 @@ public class AppModelUsageTests
         var script = new Script { Usage = _ => Usage(Local(28, 22, 0), 30) };
         var (model, backend) = Start(script, () => now);
         using var close = model;
+        model.Panel.Range = UsageRange.Today;
         model.PanelOpening();
         Assert.Contains("$30.00", model.TrayTooltip());
         var lastQuery = script.Recent!.Value.Query;

@@ -192,7 +192,7 @@ public sealed class InterfaceStyleTests : IDisposable
         app.ClassicFilters[ClassicDimension.Model].Add("Sonnet");
 
         app.ChangeStyle(s => s.TryModern());
-        Assert.Equal(Period.Today, app.Panel.Range.Period);
+        Assert.Equal(Period.RollingDay, app.Panel.Range.Period);
         Assert.Equal("claude-code", Assert.Single(app.Panel.Filters.Sources));
         Assert.Equal("Laptop", Assert.Single(app.Panel.Filters.Hostnames));
         Assert.Equal("Sonnet", Assert.Single(app.Panel.Filters.Models));

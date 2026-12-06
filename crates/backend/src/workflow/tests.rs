@@ -1143,7 +1143,7 @@ async fn recent_usage_metric_defaults_for_legacy_settings_and_survives_restart()
     let mut app = f.restart(&f.app);
     let read = |app| serde_json::to_value(commands::get_settings(app)).unwrap();
     assert_eq!(read(app.clone())["recentUsageMetric"], "cost");
-    for metric in ["token", "activeTime", "cost"] {
+    for metric in ["token", "cached", "activeTime", "cost"] {
         let change = serde_json::from_value(serde_json::json!({"recentUsageMetric": metric}))
             .unwrap();
         commands::update_setting(app.clone(), change).unwrap();

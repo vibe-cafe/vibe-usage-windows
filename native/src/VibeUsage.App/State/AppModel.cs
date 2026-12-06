@@ -55,7 +55,6 @@ internal sealed partial class AppModel : IDisposable
     {
         this.backend = backend;
         Style = style ?? new();
-        if (Classic) Panel.Range = new(Period.RollingDay);
         waitingForStartupUsage = autostart;
         // The demo clock and report are fixed for reproducible screenshots.
         if (DemoBackend.Find(backend) is { } demo)
@@ -214,7 +213,7 @@ internal sealed partial class AppModel : IDisposable
     /// <summary>
     /// A real open of the panel: back to 概览 and collapsed (Mac
     /// <c>panelWillOpen</c>), then tell the backend, which reads the selected
-    /// period (kept for the session, 今天 at first).
+    /// period (kept for the session, 24H at first).
     /// </summary>
     public void PanelOpening()
     {
@@ -320,7 +319,8 @@ internal sealed partial class AppModel : IDisposable
                 Panel.Filters = new(ClassicFilters[ClassicDimension.Tool], ClassicFilters[ClassicDimension.Model],
                     ClassicFilters[ClassicDimension.Terminal]);
             }
-            Panel.Range = Classic ? new(Period.RollingDay) : UsageRange.Today;
+            // Both styles start on the rolling 24 hours (Mac 12-04).
+            Panel.Range = new(Period.RollingDay);
             shownKey = null;
             pendingRead = null;
             requestedActivity = pendingActivity = null;

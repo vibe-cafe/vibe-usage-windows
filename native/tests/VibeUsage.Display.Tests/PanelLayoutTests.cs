@@ -56,7 +56,7 @@ public class PanelLayoutTests
     {
         var label = new RectangleF(0, 2, 24, 12);
         var size = new SizeF(104, 22);
-        PointF Origin(float x, float y) => PanelLayout.CostTooltip(new(x, y), size, 304, label);
+        PointF Origin(float x, float y) => PanelLayout.LineTooltip(new(x, y), size, 304, label);
         float y = PanelLayout.CurveY(60, 67, 128);
         Assert.Equal(y + 10, Origin(25, y).Y);
         Assert.False(new RectangleF(Origin(25, y), size).IntersectsWith(label));

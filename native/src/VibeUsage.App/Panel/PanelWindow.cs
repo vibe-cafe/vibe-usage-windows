@@ -179,6 +179,8 @@ internal sealed partial class PanelWindow : Window
         focusKey = null;
         hoveredOverviewRow = null;
         hoveredDetailRow = null;
+        hoveredFigure = null;
+        hoveredSlot = null;
         quotaExpanded = false;
         quotaShownDetail = null;
         bool scrollEnd = false;
@@ -197,8 +199,7 @@ internal sealed partial class PanelWindow : Window
                 quotaExpanded = scene.Expanded;
                 model.Panel.Hero = scene.Hero;
                 hoveredSlot = scene.HoveredSlot;
-                heroHovered = scene.HeroHovered;
-                activityHovered = scene.ActivityHovered;
+                hoveredFigure = scene.ActivityHovered ? VibeUsage.Display.Hero.ActiveTime : scene.HeroHovered ? scene.Hero : (VibeUsage.Display.Hero?)null;
                 if (scene.DetailsExpanded) model.Panel.DetailsExpanded = true;
                 foreach (var card in scene.CostCards) model.Panel[card] = VibeUsage.Display.Metric.Cost;
                 openRemainder = scene.OpenRemainder;

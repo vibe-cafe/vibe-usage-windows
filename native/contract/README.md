@@ -51,7 +51,7 @@ C# 外壳共用一个 `IBackend`。创建 `NativeBackend` 时传入界面线程�
 
 设置快照包含两种面板共用的 `showQuotaSection`（布尔值，「显示订阅配额」）。缺省为 `true`，存的不是布尔值也按 `true`。`{"change":{"showQuotaSection":false}}` 只修改 `settings.json` 中的这项设置；关掉只隐藏配额卡，额度照常读取。
 
-设置快照包含新版面板的 `recentUsageMetric`（`cost`、`token`、`activeTime`）。缺省为 `cost`。`{"change":{"recentUsageMetric":"token"}}` 只修改 `settings.json` 中的这项设置。
+设置快照包含新版面板的 `recentUsageMetric`（`cost`、`token`、`cached`、`activeTime`）。缺省为 `cost`。旧版读到不认识的值退回 `cost`，其他设置照常读取。`{"change":{"recentUsageMetric":"token"}}` 只修改 `settings.json` 中的这项设置。
 
 `WatchUpdatesAsync` 同时处理发现新版和撤回，`WatchQuotasAsync` 同时处理额度快照和刷新状态。两者先挂事件再读当前值；读回之前已交付了新事件，就丢弃旧快照。其他状态共用 `WatchAsync`，传入当前值读取方法和对应的事件选择器。
 

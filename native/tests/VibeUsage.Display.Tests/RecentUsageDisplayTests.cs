@@ -37,34 +37,40 @@ public class RecentUsageDisplayTests
     public void figuresFollowThePanelUnitsAndTheYuanSignAsDrawn()
     {
         var units = new UsagePanelState();
-        var f = new RecentUsageFigures(new(65500000, 0, 0, 41.2037), null, units);
-        Assert.Equal("$41.20", f.Text(RecentRow.Cost));
+        var f = new RecentUsageFigures(new(13100000, 0, 52400000, 41.2037), null, units);
+        Assert.Equal("$41.2", f.Text(Hero.Cost));
         Assert.Equal("$41.2037", f.ExactText(Hero.Cost));
         Assert.Equal("点一下换成人民币", f.UnitHint(Hero.Cost));
-        Assert.Equal("65.5M", f.Text(RecentRow.Token));
+        Assert.Equal("65.5M", f.Text(Hero.Token));
         Assert.Equal("65,500,000", f.ExactText(Hero.Token));
-        Assert.Equal("—", f.Text(RecentRow.ActiveTime));
-        Assert.Equal("—", f.Text(RecentRow.WorkTime));
+        Assert.Equal("52.4M", f.Text(Hero.Cached));
+        Assert.Equal("52,400,000", f.ExactText(Hero.Cached));
+        Assert.Null(f.UnitHint(Hero.Cached));
+        Assert.Equal("—", f.Text(Hero.ActiveTime));
+        Assert.Null(f.ExactActive);
+        Assert.Equal("—", f.WorkTimeText);
         units.ToggleHeroUnit();
         f = f with { Activity = new(11520, 16128, 1.4) };
-        Assert.Equal("¥288.43", f.Text(RecentRow.Cost));
+        Assert.Equal("¥288.4", f.Text(Hero.Cost));
         Assert.Equal("¥288.4259", f.ExactText(Hero.Cost));
         Assert.Equal("点一下换成美元", f.UnitHint(Hero.Cost));
-        Assert.Equal("3h 12m", f.Text(RecentRow.ActiveTime));
-        Assert.Equal("4h 28m", f.Text(RecentRow.WorkTime));
-        Assert.Equal([RecentRow.Token, RecentRow.ActiveTime, RecentRow.WorkTime], RecentUsageFigures.Rows(Hero.Cost));
-        Assert.Equal([RecentRow.Cost, RecentRow.ActiveTime, RecentRow.WorkTime], RecentUsageFigures.Rows(Hero.Token));
-        Assert.Equal([RecentRow.Cost, RecentRow.Token, RecentRow.WorkTime], RecentUsageFigures.Rows(Hero.ActiveTime));
-        Assert.Equal("AI 工时", RecentUsageFigures.RowLabel(RecentRow.WorkTime));
-        Assert.Equal("0m", (f with { Activity = new(0, 0, null) }).Text(RecentRow.WorkTime));
+        Assert.Equal(("3.2h", "3h 12m"), (f.Text(Hero.ActiveTime), f.ExactActive));
+        Assert.Equal("4.5h", f.WorkTimeText);
+        Assert.Null(f.ExactText(Hero.ActiveTime));
+        Assert.Equal(["费用", "Token", "缓存", "活跃"], Enum.GetValues<Hero>().Select(RecentUsageFigures.Label));
+        Assert.Equal(["预估费用", "总 Token", "缓存 Token", "活跃时长"], Enum.GetValues<Hero>().Select(RecentUsageFigures.SpokenName));
+        // A recorded period without any: the big number 「0.0h」 (#257), AI 工时 「0m」.
+        var idle = f with { Activity = new(0, 0, null) };
+        Assert.Equal(("0.0h", "0m"), (idle.Text(Hero.ActiveTime), idle.WorkTimeText));
     }
 
     [Fact]
-    public void tokensUseThreeSignificantDigitsAndDurationsPadMinutes()
+    public void tokensUseThreeSignificantDigitsAndDurationHoverPreservesMinutes()
     {
         long[] counts = [1040000000, 421000000, 93100000, 210000, 65500000, 12000000, 999950, 999449999, 1234, 950, 0, 999949999];
         Assert.Equal(["1.04B", "421M", "93.1M", "210K", "65.5M", "12M", "1M", "999M", "1.23K", "950", "0", "1B"], counts.Select(n => RecentUsageNumber.Tokens(n)));
-        Assert.Equal(["0m", "30s", "48m", "3h 12m", "19h 05m", "47h"], new long[] { 0, 30, 2880, 11520, 68700, 169200 }.Select(RecentUsageNumber.Duration));
+        Assert.Equal(["0m", "30s", "48m", "3h 12m", "19h 05m", "47h"], new long[] { 0, 30, 2880, 11520, 68700, 169200 }.Select(RecentUsageNumber.ExactDuration));
+        Assert.Equal(["0m", "48m", "1h", "3.2h", "19.1h", "47h", "73h", "102h"], new long[] { 0, 2880, 3600, 11520, 68700, 169200, 262800, 367200 }.Select(RecentUsageNumber.Duration));
     }
 
     [Fact]
@@ -137,7 +143,7 @@ public class RecentUsageDisplayTests
         var chart = new RecentUsageChart(s, Hero.ActiveTime, new(), r);
         Assert.Equal("50m", chart.PeakLabel);
         Assert.Equal("—", chart.Tooltips[0].Value);
-        Assert.Equal([new("活跃", "20m"), new("AI 工时", "30m"), new("平均同时", "1.5 个")], chart.Tooltips[2].Rows);
+        Assert.Equal([new("活跃", "20m"), new("AI 工时", "30m"), new("平均并行", "1.5 个")], chart.Tooltips[2].Rows);
         Assert.Equal(chart.HoverPoints[1], chart.Curve[0]);
         Assert.False(chart.HoverPoints[0].IsKnown);
         Assert.Equal(6, chart.Curve.Count);
