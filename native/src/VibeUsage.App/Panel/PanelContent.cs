@@ -86,6 +86,7 @@ internal sealed partial class PanelWindow
             bool quotas = model.ShowQuotaSection;
             cards.Children.Clear();
             var quotaCard = quotas ? QuotaCard(quota) : null;
+            if (quotaCard == null) ForgetQuotaCard();
             if (model.Style.SwitchBack)
                 cards.Children.Add(quotaCard != null ? Vertical(Theme.CardSpacing, StyleBanner(false), quotaCard) : StyleBanner(false));
             else if (quotaCard != null) cards.Children.Add(quotaCard);

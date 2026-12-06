@@ -63,6 +63,16 @@ internal sealed partial class PanelWindow
         return CardFrame("订阅配额", body, quota.IsEmpty ? null : RefreshButton(quota), quotaUnderlay);
     }
 
+    /// <summary>「显示订阅配额」 is off: no card, so no rows to light, focus or hang a popover on.</summary>
+    private void ForgetQuotaCard()
+    {
+        shownQuota = null;
+        quotaRows.Clear();
+        quotaFoldAnchor = quotaFoldRow = null;
+        hoveredQuotaRow = null;
+        HideTooltip();
+    }
+
     /// <summary>「刷新额度」 reads every enabled subscription; it spins while any of them reads and waits for the backend to be idle.</summary>
     private Button RefreshButton(QuotaPanelDisplay quota)
     {
