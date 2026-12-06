@@ -98,8 +98,6 @@ internal sealed partial class PanelWindow
 
     // -- ring ----------------------------------------------------------------------------------
 
-    private static readonly Color RingOff = Theme.InkC(0.13), RingGap = Theme.InkC(0.07);
-
     /// <summary>
     /// 72 radial ticks around the total: each share has its run clockwise from
     /// the top in rank order, the last tick of every run left dark as the gap;
@@ -116,7 +114,7 @@ internal sealed partial class PanelWindow
         {
             double a = (i + 0.5) / 72 * 2 * Math.PI;
             double dx = Math.Sin(a), dy = -Math.Cos(a);
-            var color = owners[i] is int owner && owner < colors.Length ? colors[owner] : figures == null ? RingOff : RingGap;
+            var color = owners[i] is int owner && owner < colors.Length ? colors[owner] : figures == null ? Theme.InkOff : Theme.RingGap;
             c.Children.Add(new Line
             {
                 X1 = size / 2 + dx * inner, Y1 = size / 2 + dy * inner, X2 = size / 2 + dx * outer, Y2 = size / 2 + dy * outer,

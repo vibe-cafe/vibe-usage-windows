@@ -362,7 +362,7 @@ internal sealed partial class SettingsWindow
             CornerRadius = new CornerRadius(9),
             Background = Theme.VerticalGradient(Theme.BlockTop, Theme.BlockBottom),
             BorderThickness = new Thickness(1),
-            BorderBrush = Theme.Solid(Theme.Hex(0x000000, 0.45)),
+            BorderBrush = Theme.Solid(Theme.BlockRim),
             Padding = new Thickness(16, 0, 14, 0),
             Child = inside,
             Opacity = 0.96,
@@ -512,7 +512,7 @@ internal sealed partial class SettingsWindow
             var dialog = new ContentDialog
             {
                 XamlRoot = root.XamlRoot,
-                RequestedTheme = ElementTheme.Dark,
+                RequestedTheme = Theme.ElementTheme,
                 Title = SettingsRules.CursorLogoutTitle,
                 Content = SettingsRules.CursorLogoutMessage,
                 PrimaryButtonText = "退出",
@@ -626,7 +626,7 @@ internal sealed partial class SettingsWindow
     {
         var style = new Style(typeof(FlyoutPresenter));
         style.Setters.Add(new Setter(Control.BackgroundProperty, Theme.VerticalGradient(Theme.BlockTop, Theme.BlockBottom)));
-        style.Setters.Add(new Setter(Control.BorderBrushProperty, Theme.Solid(Theme.Hex(0x000000, 0.45))));
+        style.Setters.Add(new Setter(Control.BorderBrushProperty, Theme.Solid(Theme.BlockRim)));
         style.Setters.Add(new Setter(Control.BorderThicknessProperty, new Thickness(1)));
         style.Setters.Add(new Setter(Control.PaddingProperty, new Thickness(5)));
         style.Setters.Add(new Setter(Control.CornerRadiusProperty, new CornerRadius(10)));

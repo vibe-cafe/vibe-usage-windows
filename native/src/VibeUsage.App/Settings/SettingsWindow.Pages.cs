@@ -155,7 +155,7 @@ internal sealed partial class SettingsWindow
         var dialog = new ContentDialog
         {
             XamlRoot = root.XamlRoot,
-            RequestedTheme = ElementTheme.Dark,
+            RequestedTheme = Theme.ElementTheme,
             Title = "确定要重置配置吗？",
             Content = "这将清除 API Key 并停止自动同步。",
             PrimaryButtonText = "重置",

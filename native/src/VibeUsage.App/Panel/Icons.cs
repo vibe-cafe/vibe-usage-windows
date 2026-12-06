@@ -285,7 +285,7 @@ internal static class Icons
         g.Children.Add(new Ellipse
         {
             Width = 11, Height = 11,
-            Stroke = Theme.AbsoluteVerticalGradient(Theme.Hex(0x000000, 0.8), Theme.Hex(0x000000, 0), 0, 6),
+            Stroke = Theme.AbsoluteVerticalGradient(Theme.LampShade, Theme.Clear(Theme.LampShade), 0, 6),
             StrokeThickness = 1.5,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,

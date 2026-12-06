@@ -710,9 +710,9 @@ internal sealed partial class PanelWindow
         g.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-            BorderBrush = Theme.AbsoluteVerticalGradient(Theme.Hex(0xFFFFFF, 0.08), Theme.Hex(0xFFFFFF, 0), 0, 8),
+            BorderBrush = Theme.AbsoluteVerticalGradient(Theme.BlockHighlight, Theme.Clear(Theme.BlockHighlight), 0, 8),
         });
-        g.Children.Add(new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), BorderBrush = Theme.Solid(Theme.Hex(0x000000, 0.45)) });
+        g.Children.Add(new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), BorderBrush = Theme.Solid(Theme.BlockRim) });
 
         g.Children.Add(Theme.At(Theme.AtBaseline(Theme.T(tip.Title, 11, Face.Text, Wt.Medium, Theme.Text),
             7 + Theme.BaselineIn(16, (11, Face.Text))), 10, 0));

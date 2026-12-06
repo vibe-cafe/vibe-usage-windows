@@ -256,7 +256,7 @@ internal sealed partial class PanelWindow
     private static TextBlock BigNumber(IReadOnlyList<NumberPart> parts, bool muted = false)
     {
         var tb = Theme.Block();
-        Brush Tone(Brush b) => muted ? Theme.Solid(Theme.TextC(0.3)) : b;
+        Brush Tone(Brush b) => muted ? Theme.MutedFigure : b;
         for (int i = 0; i < parts.Count; i++)
         {
             var part = parts[i];
@@ -348,9 +348,9 @@ internal sealed partial class PanelWindow
         g.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(1),
-            BorderBrush = Theme.AbsoluteVerticalGradient(Theme.Hex(0xFFFFFF, 0.08), Theme.Hex(0xFFFFFF, 0), 0, radius),
+            BorderBrush = Theme.AbsoluteVerticalGradient(Theme.BlockHighlight, Theme.Clear(Theme.BlockHighlight), 0, radius),
         });
-        g.Children.Add(new Border { CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(1), BorderBrush = Theme.Solid(Theme.Hex(0x000000, 0.45)) });
+        g.Children.Add(new Border { CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(1), BorderBrush = Theme.Solid(Theme.BlockRim) });
         var inner = new Border { Padding = padding, Child = content };
         g.Children.Add(inner);
         Gauges.DropShadow(shadowHost, bg, 22, 8, 0.5f);

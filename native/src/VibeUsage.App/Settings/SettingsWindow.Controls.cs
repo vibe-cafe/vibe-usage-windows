@@ -23,8 +23,8 @@ namespace VibeUsage.App.Settings;
 /// </summary>
 internal sealed partial class SettingsWindow
 {
-    private static readonly SolidColorBrush Inset = Theme.Solid(Theme.TextC(0.08));
-    private static readonly SolidColorBrush StrongLine = Theme.Solid(Theme.TextC(0.45));
+    private static SolidColorBrush Inset => Theme.Solid(Theme.TextC(0.08));
+    private static SolidColorBrush StrongLine => Theme.Solid(Theme.TextC(0.45));
 
     // -- text ---------------------------------------------------------------------------------------
 
@@ -246,7 +246,7 @@ internal sealed partial class SettingsWindow
     {
         bool primary = kind == PillKind.Primary;
         var rest = primary ? Theme.Text : Theme.Chip;
-        var label = Theme.T(title, 13, Face.Text, primary ? Wt.SemiBold : Wt.Medium, primary ? Theme.Solid(Theme.Hex(0x16191C)) : Theme.Text);
+        var label = Theme.T(title, 13, Face.Text, primary ? Wt.SemiBold : Wt.Medium, primary ? Theme.ProminentLabel : Theme.Text);
         var inside = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, VerticalAlignment = VerticalAlignment.Center };
         if (icon != null) inside.Children.Add(icon);
         inside.Children.Add(TextLine(label, (13, Face.Text)));

@@ -108,7 +108,7 @@ internal static class Gauges
         for (int i = 0; i < OverviewTicks; i++)
         {
             double p = (i + 0.5) / OverviewTicks;
-            var color = outer is { Fraction: > 0 } o && p <= o.Fraction ? Lit(o.Tone, p / o.Fraction) : Theme.InkC(0.13);
+            var color = outer is { Fraction: > 0 } o && p <= o.Fraction ? Lit(o.Tone, p / o.Fraction) : Theme.InkOff;
             c.Children.Add(Fill(new RectangleGeometry { Rect = new Rect(i * step, 5, 1.5, 5) }, color));
         }
         if (outer?.Expected is double expected)
@@ -137,7 +137,7 @@ internal static class Gauges
     public const double RingSize = Theme.CardBodyHeight;
 
     /// <summary>The card surface behind the ring's middle (the card gradient about halfway down), for blending the arc.</summary>
-    private static readonly Color RingSurface = Theme.Lerp(Theme.CardTop, Theme.CardBottom, 0.57);
+    private static Color RingSurface => Theme.Lerp(Theme.CardTop, Theme.CardBottom, 0.57);
 
     /// <summary>
     /// The 148 DIP ring of one subscription: 96 ticks for the longer window, a
@@ -153,7 +153,7 @@ internal static class Gauges
         for (int i = 0; i < 96; i++)
         {
             double p = (i + 0.5) / 96;
-            var color = outer is { Fraction: > 0 } o && p <= o.Fraction ? Lit(o.Tone, p / o.Fraction) : Theme.InkC(0.13);
+            var color = outer is { Fraction: > 0 } o && p <= o.Fraction ? Lit(o.Tone, p / o.Fraction) : Theme.InkOff;
             c.Children.Add(Fill(Turned(c0, c0, p, -0.75, -67, 1.5, 6), color));
         }
         if (outer?.Expected is double expected)

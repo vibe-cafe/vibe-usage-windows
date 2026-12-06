@@ -71,7 +71,7 @@ internal sealed partial class SettingsWindow : Window
         this.options = options;
         Title = AppIdentity.Product + " 设置";
 
-        root = new Grid { RequestedTheme = ElementTheme.Dark, Background = new SolidColorBrush(Theme.Panel), Language = "zh-CN" };
+        root = new Grid { RequestedTheme = Theme.ElementTheme, Background = new SolidColorBrush(Theme.Panel), Language = "zh-CN" };
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SidebarWidth - 1) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -110,7 +110,7 @@ internal sealed partial class SettingsWindow : Window
         AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "SettingsIcon.ico"));
         // Windows 10 keeps its dark title bar; Windows 11 paints it in the window's colour, so the
         // sidebar and the page run up to it like the Mac window's full-size content.
-        Win32.SetDwmInt(Hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, 1);
+        Win32.SetDwmInt(Hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, Theme.Palette.IsDark ? 1 : 0);
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
             // Both pieces of caption ink now use the same DPI-aware WinUI row.
@@ -126,7 +126,7 @@ internal sealed partial class SettingsWindow : Window
             caption.Resources["TitleBarLeftHeaderPaddingWidth"] = 6d;
             // The title's visible glyphs sit about 1.5 DIP below the center of its line box.
             caption.Resources["TitleBarIconMargin"] = new Thickness(0, 3, 7, 0);
-            var frame = new Grid { RequestedTheme = ElementTheme.Dark, Background = root.Background, Language = root.Language };
+            var frame = new Grid { RequestedTheme = Theme.ElementTheme, Background = root.Background, Language = root.Language };
             frame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(CaptionHeight) });
             frame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             frame.Children.Add(caption);
