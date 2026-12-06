@@ -363,12 +363,18 @@ $pass = (Any $l 'details expanded') -and -not (Any $l 'hide reason=') -and
 Add-Result "X 点面板里的「展开详情」：不收起，底边不动往上长（$($before -join ',') → $($after -join ',')）" $pass $l
 Save-Screen (Join-Path $OutDir "$Tag-7-expanded-in-place.png")
 
-# W: the wheel scrolls the middle of the non-activated panel.
-Move-Cursor ($after[0] + [int]($after[2] / 2)) ($after[1] + [int]($after[3] / 2))
-Pump 300
-Wheel -5
-Pump 1200
-Check 'W 不激活时滚轮能滚动中间区' (New-LogLines) 'panel scroll offset='
+# W: the wheel scrolls the middle of the non-activated panel. Since the 订阅配额 rows (#145 W2)
+# the expanded panel can fit on a 1080-line screen at 100 %: then there is nothing to scroll.
+$work = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+if ($after[1] -gt $work.Top + [Math]::Ceiling(8 * $s) + 2) {
+    Add-Result "W 展开后面板放得下（顶边 $($after[1])，工作区顶边 $($work.Top)），中间不用滚动，这个缩放下不验证滚轮" $true
+} else {
+    Move-Cursor ($after[0] + [int]($after[2] / 2)) ($after[1] + [int]($after[3] / 2))
+    Pump 300
+    Wheel -5
+    Pump 1200
+    Check 'W 不激活时滚轮能滚动中间区' (New-LogLines) 'panel scroll offset='
+}
 # Clicking its buttons leaves the keyboard where it was (the taskbar): Esc still does nothing,
 # which is also what keeps the input method's 中/英 as it was.
 Key 0x1B
@@ -525,12 +531,14 @@ Key 0x1B
 Pump 1000
 Check "K' 键盘打开后按 Esc：面板收起" (New-LogLines) 'hide reason=esc'
 
-# The header's last button precedes the first 订阅配额 row in the tab order.
+# The header's last button comes two Shift+Tabs before the first 订阅配额 row: 刷新额度 sits between.
 foreach ($key in 0x20, 0x0D) {
     Focus-Form
     [VuNative]::AllowSetForegroundWindow([uint32]$appPid) | Out-Null
     [VuNative]::PostMessageW($trayHost, 0x8001, $wp, $lp) | Out-Null
     Pump 1500
+    Key 0x09 @(0x10)
+    Pump 300
     Key 0x09 @(0x10)
     Pump 300
     Check-OpenFocus "dismiss-key-$key" '收起面板'
