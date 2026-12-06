@@ -92,7 +92,7 @@ internal sealed record ClassicPalette
     public uint InputBar { get; init; } = 0x8B8B8B;
     public uint OutputBar { get; init; } = 0xE8E8E8;
     public uint CachedBar { get; init; } = 0x4F4F4F;
-    public IReadOnlyList<uint> Distribution { get; init; } = [0x3B82F6, 0x0FBA83, 0xF59E0B, 0xF04545, 0x8C5CF5, 0xED4D99];
+    public IReadOnlyList<uint> Distribution { get; init; } = new uint[] { 0x3B82F6, 0x0FBA83, 0xF59E0B, 0xF04545, 0x8C5CF5, 0xED4D99 };
     public uint OtherSlice { get; init; } = 0x525252;
     public uint LegendLabel { get; init; } = 0xB3B3B3;
     public uint LegendValue { get; init; } = 0x8C8C8C;
