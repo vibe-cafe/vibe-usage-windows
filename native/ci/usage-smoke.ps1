@@ -58,8 +58,8 @@ function Start-Scene([string]$Scene) {
     return $p
 }
 
-# --- 134a: today ----------------------------------------------------------------------------
-$proc = Start-Scene '134a'
+# --- win-usage-today: today ----------------------------------------------------------------
+$proc = Start-Scene 'win-usage-today'
 $ui = Elements $proc.Id
 $ui | Where-Object { $_.Type -eq 'Button' } | ForEach-Object { Write-Host ("  {0}  ({1},{2} {3}x{4}) enabled={5}" -f $_.Name, $_.X, $_.Y, $_.W, $_.H, $_.Enabled) }
 $names = @('^预估费用 \$41\.2$', '^总 Token 65\.5M$', '^缓存 Token 62\.5M$', '^活跃时长 3\.2h$', '^今天$', '^24H$', '^7D$', '^30D$', '^90D$', '^筛选$', '^展开详情$')
@@ -167,7 +167,7 @@ $l = New-LogLines
 Add-Result 'U13 点列表以外：列表收起，这一下照常落到下面' (Any $l 'remainder Model closed \(outside\)') $l
 
 # --- The subscription chip: 「Codex ×」 beside the title, × back to all --------------------------
-$proc = Start-Scene '134-subscription-active-row'
+$proc = Start-Scene 'win-usage-subscription-active'
 $ui = Elements $proc.Id
 $clear = FindButton $ui '^取消只看Codex$'
 Shot 'subscription-chip'
@@ -188,7 +188,7 @@ Add-Result 'U14 点进 Codex：工具一行锁在 Codex，点不了' ([bool]$too
 Shot 'locked-tool'
 
 # The text in all three surfaces keeps the end of a long terminal name.
-$proc = Start-Scene '134-long-terminal'
+$proc = Start-Scene 'win-usage-long-terminal'
 $hostName = 'build-server-shanghai-02.internal'
 $hostPattern = [regex]::Escape($hostName)
 $ui = Elements $proc.Id
@@ -208,6 +208,6 @@ Add-Result 'U16 终端长名称：菜单选项、当前值和胶囊都保留尾�
 Stop-App
 $all = if (Test-Path $log) { @(Get-Content $log -Encoding utf8) } else { @() }
 $bad = @($all | Where-Object { $_ -match 'unhandled|launch failed|backend: native' })
-Add-Result 'U15 整个过程走假后端、没有未处理的异常' ($bad.Count -eq 0 -and [bool]($all | Where-Object { $_ -match 'backend: fake \(134a\)' })) $bad
+Add-Result 'U15 整个过程走假后端、没有未处理的异常' ($bad.Count -eq 0 -and [bool]($all | Where-Object { $_ -match 'backend: fake \(win-usage-today\)' })) $bad
 Write-Summary (Join-Path $OutDir 'usage-smoke-results.json')
 if ($script:Results | Where-Object { -not $_.Pass }) { exit 1 }

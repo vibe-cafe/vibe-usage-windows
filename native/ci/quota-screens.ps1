@@ -1,7 +1,7 @@
-# Saves the panel at original size (PrintWindow) for every scene in
-# src/VibeUsage.App/State/DemoScenes*.cs that -Match takes: the Mac panel
-# renderer's scenes under the same ids (订阅配额 131–133 and its special
-# states, 近期消耗 134, 展开详情 135) plus the Windows-only states (win-*).
+# Saves the panel at original size (PrintWindow) for every scene in the
+# src/VibeUsage.App/State/DemoScenes*.cs files -Files names (one file per
+# card) that -Match takes: the Mac panel renderer's scenes under the same
+# numbers plus the Windows-only states (win-*).
 # One app start per scene, on the in-memory fake backend: no network, no
 # credentials, no user data.
 # Runner only (see common.ps1).
@@ -10,7 +10,10 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [string]$Tag = '100',
     [string]$Only = '',
-    # Scene ids to take (regex) and to leave out: the 订阅配额 job takes all but 134/135, the usage job only those.
+    # The scene files to read (comma-separated names in State/): the 订阅配额 job takes
+    # DemoScenes.Quota.cs, the usage job DemoScenes.Usage.cs and DemoScenes.Details.cs.
+    [string]$Files = 'DemoScenes*.cs',
+    # Scene ids to take (regex) and to leave out, within those files.
     [string]$Match = '.',
     [string]$Skip = '^$',
     [string]$Name = 'quota'
@@ -26,8 +29,8 @@ Set-Resolution @('1920x1200', '1920x1080')
 Set-DarkTheme
 Write-Host "os: $([Environment]::OSVersion.VersionString)"
 
-# The scene list is the app's own: ids and titles from DemoScenes*.cs (one file per card).
-$source = Join-Path $PSScriptRoot '../src/VibeUsage.App/State/DemoScenes*.cs'
+# The scene list is the app's own: ids and titles from the card's DemoScenes*.cs.
+$source = @($Files.Split(',') | ForEach-Object { Join-Path $PSScriptRoot "../src/VibeUsage.App/State/$($_.Trim())" })
 $scenes = @(Select-String -Path $source -Encoding utf8 -Pattern '^\s*(?:new|State)\("([^"]+)", "([^"]+)"' | ForEach-Object {
     [pscustomobject]@{ Id = $_.Matches[0].Groups[1].Value; Title = $_.Matches[0].Groups[2].Value }
 })

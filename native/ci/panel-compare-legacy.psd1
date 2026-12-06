@@ -22,14 +22,7 @@
     'state-readfailed-overview'   = '44'  # 读取超时且无数字
     'state-loading-overview'      = '46'  # 首次读取额度中
 
-    # 近期消耗 (usage job)
-    '134l'                        = '14'  # 曲线是 Token
-    '134m'                        = '15'  # 曲线是活跃
-    '134p'                        = '18'  # 指着曲线画的那个数字
-    '134b'                        = '19'  # 指着曲线
-    '134-active-row'              = '20'  # 指着活跃
-    '134r'                        = '21'  # 换周期，旧的变淡
-    '134-peak-left'               = '59'  # 峰值标签贴左边
+    # 近期消耗 (usage job): renamed to the Mac numbers (#145 W3), nothing left here.
 
     # 展开详情 (usage job)
     '135a'                        = '11'  # 点开详情

@@ -45,7 +45,7 @@ public class DemoUsageTests
     [Fact]
     public void TheClockIsTodayAtFifteenFortyTwo()
     {
-        var (backend, demo) = Start("134a");
+        var (backend, demo) = Start("win-usage-today");
         using var _ = backend;
         var local = TimeZoneInfo.ConvertTime(demo.Now, TimeZoneInfo.Local);
         Assert.Equal((15, 42), (local.Hour, local.Minute));
@@ -54,7 +54,7 @@ public class DemoUsageTests
     [Fact]
     public async Task TodayMatchesTheMacRender()
     {
-        var (backend, demo) = Start("134a");
+        var (backend, demo) = Start("win-usage-today");
         using var _ = backend;
         var query = UsageQueries.For(UsageRange.Today, demo.Now, TimeZoneInfo.Local);
         var data = await backend.FetchUsageAsync(query);
@@ -71,9 +71,33 @@ public class DemoUsageTests
     }
 
     [Fact]
+    public async Task MacNumberedScenesKeepTheirFixtureOptions()
+    {
+        // 54: today's active time only at 10:00 (48m at 1.4×).
+        var (onlyTen, onlyTenDemo) = Start("54");
+        using var _a = onlyTen;
+        var report = onlyTenDemo.Activity(UsageRange.Today, new UsageFilters()).Report!;
+        Assert.Equal((2880L, 1.4), (report.Summary!.ActiveSeconds, report.Summary.Parallel));
+        // 63: the 30-day read has Token but no cost; the other periods keep theirs.
+        var (zero, zeroDemo) = Start("63");
+        using var _b = zero;
+        foreach (var (period, free) in new[] { (Period.ThirtyDays, true), (Period.SevenDays, false) })
+        {
+            var range = new UsageRange(period);
+            var data = await zero.FetchUsageAsync(UsageQueries.For(range, zeroDemo.Now, TimeZoneInfo.Local));
+            var snapshot = new UsageDisplaySnapshot(DisplayMapping.Buckets(data), range, zeroDemo.Now, TimeZoneInfo.Local);
+            Assert.True(snapshot.Total.TotalTokens > 0);
+            Assert.Equal(free, snapshot.Total.Cost == 0);
+        }
+        // Ids go on the command line (--test-demo=<id>): no spaces; the Mac numbers pair by their two digits.
+        Assert.All(DemoScenes.UsageScenes, s => Assert.Matches(@"^(\d{2}|win-usage-[a-z0-9-]+)$", s.Id));
+        Assert.Equal(Period.RollingDay, new DemoScene("x", "y").Period);
+    }
+
+    [Fact]
     public async Task NinetyDaysAreDrawnByTheWeek()
     {
-        var (backend, demo) = Start("134-90d");
+        var (backend, demo) = Start("52");
         using var _ = backend;
         var range = new UsageRange(Period.NinetyDays);
         var data = await backend.FetchUsageAsync(UsageQueries.For(range, demo.Now, TimeZoneInfo.Local));
@@ -84,12 +108,12 @@ public class DemoUsageTests
     [Fact]
     public async Task HeldAndFailedReads()
     {
-        var (held, heldDemo) = Start("134q");
+        var (held, heldDemo) = Start("22");
         using var _h = held;
         var read = held.FetchUsageAsync(UsageQueries.For(UsageRange.Today, heldDemo.Now, TimeZoneInfo.Local));
         await Task.Delay(100);
         Assert.False(read.IsCompleted);
-        var (failed, failedDemo) = Start("134-unavailable");
+        var (failed, failedDemo) = Start("24");
         using var _f = failed;
         await Assert.ThrowsAsync<BackendException>(() => failed.FetchUsageAsync(UsageQueries.For(UsageRange.Today, failedDemo.Now, TimeZoneInfo.Local)));
     }
@@ -97,7 +121,7 @@ public class DemoUsageTests
     [Fact]
     public async Task EveryUsageSceneAnswersThroughTheContract()
     {
-        foreach (var scene in DemoScenes.All.Where(s => s.Id.StartsWith("134") || s.Id.StartsWith("135")))
+        foreach (var scene in DemoScenes.UsageScenes.Concat(DemoScenes.All.Where(s => s.Id.StartsWith("135"))))
         {
             if (scene.UsageHangs || scene.UsageFails) continue;
             var (backend, demo) = Start(scene.Id);
@@ -122,7 +146,7 @@ public class AppModelUsageTests
     public async Task RecentMetricSurvivesReopeningAndRestart(Hero hero, RecentUsageMetric metric)
     {
         ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
-        using var backend = DemoBackend.Create(new DemoScenario("134a"), new Inline());
+        using var backend = DemoBackend.Create(new DemoScenario("win-usage-today"), new Inline());
         using var model = new AppModel(backend);
         await model.StartAsync();
         Assert.Equal(Hero.Cost, model.Panel.Hero);
@@ -147,7 +171,7 @@ public class AppModelUsageTests
     public async Task RapidMetricSelectionsSaveTheLastClick()
     {
         ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
-        using var backend = DemoBackend.Create(new DemoScenario("134a"), new Inline());
+        using var backend = DemoBackend.Create(new DemoScenario("win-usage-today"), new Inline());
         using var model = new AppModel(backend);
         await model.StartAsync();
         var respond = backend.Respond!;
