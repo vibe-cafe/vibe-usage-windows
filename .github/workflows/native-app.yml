@@ -464,6 +464,12 @@ jobs:
           $failed = 0
           foreach ($tag in 100, 150) {
             $dirs = @("C:\vu\win\native-quota-$tag\quota-$tag", "C:\vu\win\native-usage-$tag\usage-$tag", "C:\vu\win\native-ui-results\actions-$tag")
+            # A runner that refused 150 % leaves no screenshots at that scale.
+            if ($tag -ne 100 -and -not ($dirs | Where-Object { Test-Path -LiteralPath $_ })) {
+              Write-Host "::warning::no Windows screenshots at $tag %, skipped"
+              "- $tag %: no Windows screenshots (the runner refused this scale), skipped" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+              continue
+            }
             try {
               ./native/ci/panel-compare.ps1 -WinDir $dirs -MacDir C:\vu\mac\panel-dark -OutDir "C:\vu\out\panel-compare-$tag" -Tag $tag
               if ($LASTEXITCODE -ne 0) { $failed++ }

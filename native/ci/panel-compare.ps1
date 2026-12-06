@@ -90,6 +90,7 @@ $found = 0
 foreach ($dir in $WinDir) {
     if (-not (Test-Path -LiteralPath $dir)) { Write-Host "::warning::no Windows screenshots at $dir"; continue }
     $found++
+    $before = $pairs.Count
     $titles = @{}
     $manifest = Join-Path $dir 'scenes.json'
     if (Test-Path -LiteralPath $manifest) {
@@ -113,6 +114,7 @@ foreach ($dir in $WinDir) {
             $failed++
         }
     }
+    if ($pairs.Count -eq $before) { Write-Host "::warning::nothing in $dir pairs with a Mac scene" }
 }
 if ($found -eq 0) { Write-Host "::error::none of the Windows screenshot folders exist"; exit 1 }
 
