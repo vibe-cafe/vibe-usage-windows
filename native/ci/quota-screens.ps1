@@ -1,5 +1,5 @@
 # Saves the panel at original size (PrintWindow) for every scene in
-# src/VibeUsage.App/State/DemoScenes.cs that -Match takes: the Mac panel
+# src/VibeUsage.App/State/DemoScenes*.cs that -Match takes: the Mac panel
 # renderer's scenes under the same ids (订阅配额 131–133 and its special
 # states, 近期消耗 134, 展开详情 135) plus the Windows-only states (win-*).
 # One app start per scene, on the in-memory fake backend: no network, no
@@ -26,8 +26,8 @@ Set-Resolution @('1920x1200', '1920x1080')
 Set-DarkTheme
 Write-Host "os: $([Environment]::OSVersion.VersionString)"
 
-# The scene list is the app's own: ids and titles from DemoScenes.cs.
-$source = Join-Path $PSScriptRoot '../src/VibeUsage.App/State/DemoScenes.cs'
+# The scene list is the app's own: ids and titles from DemoScenes*.cs (one file per card).
+$source = Join-Path $PSScriptRoot '../src/VibeUsage.App/State/DemoScenes*.cs'
 $scenes = @(Select-String -Path $source -Encoding utf8 -Pattern '^\s*(?:new|State)\("([^"]+)", "([^"]+)"' | ForEach-Object {
     [pscustomobject]@{ Id = $_.Matches[0].Groups[1].Value; Title = $_.Matches[0].Groups[2].Value }
 })
