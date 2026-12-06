@@ -276,6 +276,8 @@ internal sealed class SettingsModel : IDisposable
 
     public void SetQuotaDisplayMode(QuotaDisplayMode mode) => Update(SettingChange.QuotaDisplayMode(mode), "change quota display mode");
 
+    public void SetShowQuotaSection(bool value) => Update(SettingChange.ShowQuotaSection(value), "change quota section shown");
+
     public void SetEgressMode(EgressMode mode) => Update(SettingChange.EgressMode(mode), "change egress mode");
 
     private async void Update(SettingChange change, string what)

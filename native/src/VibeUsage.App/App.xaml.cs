@@ -69,7 +69,7 @@ public partial class ShellApp : Application
 
         var context = SynchronizationContext.Current ?? new DispatcherQueueSynchronizationContext(dispatcher);
         var (roaming, local) = options.DataFolders(AppIdentity.RoamingConfig, AppIdentity.LocalData);
-        var style = options.FakeBackend ? new StylePreference(options.Demo.Id == "classic") : new StylePreference(roaming, local);
+        var style = options.FakeBackend ? new StylePreference(options.Demo.Classic) : new StylePreference(roaming, local);
         model = new AppModel(BackendHost.Create(options, context, style.Style == InterfaceStyle.Classic), options.Autostart, style);
         void RefreshTip() => tray.SetTooltip(model.TrayTooltip());
         model.Changed += RefreshTip;

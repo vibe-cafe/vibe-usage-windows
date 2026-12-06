@@ -198,7 +198,7 @@ public class SettingsRulesTests
     [Fact]
     public void PagesHaveTheMacOrderAndNames()
     {
-        Assert.Equal(["通用", "订阅配额", "数据同步", "数据目录", "关于"], SettingsRules.Pages.Select(SettingsRules.Title));
+        Assert.Equal(["通用", "外观", "订阅配额", "数据同步", "数据目录", "关于"], SettingsRules.Pages.Select(SettingsRules.Title));
         foreach (var p in SettingsRules.Pages) Assert.Equal(p, SettingsRules.ParsePage(SettingsRules.Key(p)));
         Assert.Null(SettingsRules.ParsePage("nope"));
     }
@@ -270,6 +270,35 @@ public class SettingsModelTests
         codex = app.QuotaDisplay(app.Now).Buttons.Single(s => s.Provider == Display.Provider.Codex);
         Assert.Equal(12, codex.ButtonPercent);
         Assert.Equal(new[] { "update_setting" }, sent.ToArray());
+    }
+
+    [Fact]
+    public void HidingTheQuotaSectionWritesOneSettingAndDropsThePickedSubscription()
+    {
+        var (app, settings, sent) = Start("appearance");
+        Assert.True(app.ShowQuotaSection);
+        app.Select(Display.Provider.Codex);
+        Assert.Equal(Display.Provider.Codex, app.Panel.SelectedSubscription);
+        while (sent.TryDequeue(out _)) { }
+        settings.SetShowQuotaSection(false);
+        WaitFor(() => !app.ShowQuotaSection);
+        Assert.Null(app.Panel.SelectedSubscription);
+        Assert.Contains("update_setting", sent);
+        // Quotas are still read the usual way: hiding them asks for nothing more.
+        Assert.DoesNotContain("get_rate_limits", sent);
+        Assert.DoesNotContain("refresh_quota", sent);
+        settings.SetShowQuotaSection(true);
+        WaitFor(() => app.ShowQuotaSection);
+    }
+
+    [Fact]
+    public void TheAppearancePageReadsNothing()
+    {
+        var (_, settings, sent) = Start("appearance");
+        settings.Shown(new SettingsDestination.OnPage(SettingsPage.Appearance));
+        Assert.Equal(SettingsPage.Appearance, settings.Page);
+        Thread.Sleep(50);
+        Assert.All(sent, name => Assert.Contains(name, Local));
     }
 
     [Fact]

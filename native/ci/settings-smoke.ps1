@@ -1,7 +1,7 @@
 # Drives the settings window with real (injected) pointer and keyboard input
 # on the fake backend and judges each step from the app's log and UI
 # Automation (the names Narrator reads): every page's names and keyboard
-# focus, ↑ ↓ between pages, a card switch moving its row, the 「没检测到代理时」
+# focus, ↑ ↓ between pages, 显示订阅配额 on 外观, a card switch moving its row, the 「没检测到代理时」
 # menu by keyboard and Esc, ZCode's key saved and removed, the Cursor sign-in
 # started and cancelled, dragging a row, the reset confirmation, 复制诊断信息
 # (the clipboard holds what the preview shows), 检查更新…, and the panel's
@@ -77,10 +77,10 @@ function Show-Ui($Ui) {
 $proc = Start-Settings 'quotas'
 $ui = Elements $proc.Id
 Show-Ui $ui
-$names = @('^通用$', '^订阅配额$', '^数据同步$', '^数据目录$', '^关于$', '^重新检测$', '^Claude 面板卡片$', '^Codex 面板卡片$', '^Cursor 面板卡片$',
+$names = @('^通用$', '^外观$', '^订阅配额$', '^数据同步$', '^数据目录$', '^关于$', '^重新检测$', '^Claude 面板卡片$', '^Codex 面板卡片$', '^Cursor 面板卡片$',
     '^Grok 面板卡片$', '^ZCode 面板卡片$', '^OpenCode Go 面板卡片$', '^展开 Cursor$', '^展开 ZCode$', '^没检测到代理时，自动判断（推荐）$')
 $missing = @($names | Where-Object { -not (Find $ui $_) })
-Add-Result "S1 讲述人名字：五个页面、重新检测、每家的面板卡片开关、ZCode 和 Cursor 的展开、没检测到代理时，缺 $($missing.Count) 个" ($missing.Count -eq 0) $missing
+Add-Result "S1 讲述人名字：六个页面、重新检测、每家的面板卡片开关、ZCode 和 Cursor 的展开、没检测到代理时，缺 $($missing.Count) 个" ($missing.Count -eq 0) $missing
 $unfocusable = @($names | ForEach-Object { Ctl $ui $_ } | Where-Object { -not $_ -or -not $_.Focusable } | ForEach-Object { if ($_) { $_.Name } else { '(not a control)' } })
 Add-Result 'S2 这些控件都能用键盘聚焦' ($unfocusable.Count -eq 0) $unfocusable
 $texts = @($ui | Where-Object { $_.Type -eq 'Text' } | ForEach-Object { $_.Name })
@@ -163,6 +163,18 @@ $l1 = New-LogLines
 Key 0x26; Pump 800
 $l2 = New-LogLines
 Add-Result 'S12 侧边栏：点数据同步，↓ 到数据目录，↑ 回来' ((Any $l1 'settings page sync') -and (Any $l1 'settings page directories') -and (Any $l2 'settings page sync')) ($l1 + $l2)
+
+# --- 外观: 样式, 订阅额度显示 and 显示订阅配额 in one card -------------------------------------------
+$proc = Start-Settings 'appearance'
+$ui = Elements $proc.Id
+Show-Ui $ui
+$names = @('^新版$', '^经典$', '^已用$', '^剩余$', '^显示订阅配额$')
+$missing = @($names | Where-Object { -not (Ctl $ui $_) })
+Add-Result "S12a 外观：样式和订阅额度显示的四个选项、显示订阅配额开关都是控件，缺 $($missing.Count) 个" ($missing.Count -eq 0) $missing
+Tap (Ctl $ui '^显示订阅配额$')
+$l = New-LogLines
+Add-Result 'S12b 关掉显示订阅配额：写进设置' (Any $l 'settings: change quota section shown') $l
+Shot 'appearance-quotas-off'
 
 # --- 数据同步: reset asks first ------------------------------------------------------------
 $proc = Start-Settings 'sync'

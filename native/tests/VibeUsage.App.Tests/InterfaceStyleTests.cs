@@ -151,6 +151,25 @@ public sealed class InterfaceStyleTests : IDisposable
         Assert.Equal("Atlas", Assert.Single(filtered.Slices(ClassicDimension.Project)).Label);
     }
 
+    [Theory]
+    [InlineData("classic", true)]
+    [InlineData("classic-quotas-hidden", true)]
+    [InlineData("131a", false)]
+    [InlineData("classical", false)]
+    public void ClassicDemoScenesAreTheClassicFixtureAndItsVariants(string id, bool classic) =>
+        Assert.Equal(classic, new DemoScenario(id).Classic);
+
+    [Fact]
+    public async Task TheClassicQuotasHiddenSceneIsTheClassicFixtureWithTheSectionOff()
+    {
+        ShellLog.UseDirectory(Path.Combine(Path.GetTempPath(), "vu-app-tests"));
+        using var app = new AppModel(DemoBackend.Create(new DemoScenario("classic-quotas-hidden"), new Inline()), style: new(true));
+        await app.StartAsync();
+        Assert.False(app.ShowQuotaSection);
+        Assert.True(app.ClassicHasData);
+        Assert.Equal(909500, app.ClassicFigures().Total.TotalTokens);
+    }
+
     [Fact]
     public async Task SwitchingStylesSharesUsageFiltersAndRestoresTheClassicProject()
     {

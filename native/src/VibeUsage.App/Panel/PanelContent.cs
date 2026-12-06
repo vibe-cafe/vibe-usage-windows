@@ -34,6 +34,8 @@ internal sealed partial class PanelWindow
     private bool focusByKeyboard;
     private bool showFocusVisuals;
     private string? lastSyncKind;
+    /// <summary>Cards a usage-only redraw keeps at the top: the switch-back banner and the 订阅配额 card, when shown.</summary>
+    private int fixedCards;
 
     private void Render(bool usageOnly = false)
     {
@@ -85,15 +87,20 @@ internal sealed partial class PanelWindow
             headerHost.Children.Add(Header());
             rowHost.Children.Clear();
             // One subscription opens straight on it and none has nothing to choose: no 概览 row (132f, 132g).
-            rowHost.Children.Add(quota.Buttons.Count > 1 ? SubscriptionRow(quota) : new Grid { Height = 4 });
+            // 「显示订阅配额」 off hides the row and the card alike.
+            bool quotas = model.ShowQuotaSection;
+            rowHost.Children.Add(quotas && quota.Buttons.Count > 1 ? SubscriptionRow(quota) : new Grid { Height = 4 });
             cards.Children.Clear();
-            var quotaCard = QuotaCard(quota);
-            cards.Children.Add(model.Style.SwitchBack ? Vertical(Theme.CardSpacing, StyleBanner(false), quotaCard) : quotaCard);
+            var quotaCard = quotas ? QuotaCard(quota) : null;
+            if (model.Style.SwitchBack)
+                cards.Children.Add(quotaCard != null ? Vertical(Theme.CardSpacing, StyleBanner(false), quotaCard) : StyleBanner(false));
+            else if (quotaCard != null) cards.Children.Add(quotaCard);
+            fixedCards = cards.Children.Count;
             buildingFixedControls = false;
         }
         else
         {
-            while (cards.Children.Count > 1) cards.Children.RemoveAt(cards.Children.Count - 1);
+            while (cards.Children.Count > fixedCards) cards.Children.RemoveAt(cards.Children.Count - 1);
         }
         cards.Children.Add(UsageCard(now));
         if (model.IsConfigured && model.Panel.DetailsExpanded)

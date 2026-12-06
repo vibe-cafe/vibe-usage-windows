@@ -87,5 +87,6 @@ public sealed class SettingChange
     public static SettingChange QuotaProductOrder(Provider[] value) => new("quotaProductOrder", Wire.Element(value));
     public static SettingChange QuotaSelectedTabId(Provider? value) => new("quotaSelectedTabId", Wire.Element(value));
     public static SettingChange QuotaDisplayMode(QuotaDisplayMode value) => new("quotaDisplayMode", Wire.Element(value));
+    public static SettingChange ShowQuotaSection(bool value) => new("showQuotaSection", Wire.Element(value));
     public static SettingChange RecentUsageMetric(RecentUsageMetric value) => new("recentUsageMetric", Wire.Element(value));
 }

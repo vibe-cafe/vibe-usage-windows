@@ -24,6 +24,8 @@ public sealed partial record DemoScene
 {
     public DemoQuotas Quotas { get; init; } = DemoQuotas.Design;
     public string QuotaDisplayMode { get; init; } = "used";
+    /// <summary>「显示订阅配额」 in Settings → 外观.</summary>
+    public bool ShowQuotaSection { get; init; } = true;
     /// <summary>For <see cref="DemoQuotas.Custom"/>: the provider shown and its reading.</summary>
     public (string Provider, Func<DemoReadings, JsonObject> Read)? Reading { get; init; }
     public string[] Refreshing { get; init; } = [];
@@ -128,6 +130,9 @@ public static partial class DemoScenes
             // Sign-in start, waiting for the proxy: refreshing without providers.
             new("win-starting", "开机等代理：每家都写正在读取，刷新不可点") { StartupWait = true, Quotas = DemoQuotas.NeverRead },
             new("win-starting-detail", "开机等代理：点进 Codex，环中间转圈") { StartupWait = true, Quotas = DemoQuotas.NeverRead, Selected = Provider.Codex },
+            // Settings → 外观 → 显示订阅配额 off: neither panel draws the 订阅配额 card, the new one no 概览 row either.
+            new("win-quotas-hidden", "显示订阅配额关闭：没有概览行和订阅配额卡") { ShowQuotaSection = false },
+            new("classic-quotas-hidden", "经典：显示订阅配额关闭") { Subscriptions = ["codex", "claudeCode"], ShowQuotaSection = false },
 
             // docs/SUBSCRIPTION_QUOTAS.md 「空态判定（不猜）」, row by row.
             State("win-empty-nowindow", "没有生效的额度窗口", "codex", b => b.Empty("codex", reason: "noWindow")),
