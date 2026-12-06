@@ -108,8 +108,14 @@ internal sealed partial class AppModel : IDisposable
                     UpdateCheckMessage = null;
                 }
                 Settings = s;
-                // Hiding the card drops the subscription picked on it (Mac #177).
-                if (!ShowQuotaSection) Panel.SelectedSubscription = null;
+                // Hiding the card drops the subscription picked on it (Mac #177), here only:
+                // a setting sends no request. Forgetting the active-time request keeps
+                // UpdateActivityFilters quiet; the next open reads the wider view.
+                if (!ShowQuotaSection && Panel.SelectedSubscription != null)
+                {
+                    Panel.SelectedSubscription = null;
+                    requestedActivity = pendingActivity = null;
+                }
                 UpdateActivityFilters();
             })));
         watches.Add(await backend.WatchAsync(backend.CachedUsageAsync,

@@ -12,7 +12,7 @@ namespace VibeUsage.App.Settings;
 public enum UpdatePhase { Idle, Installing, Failed }
 
 /// <summary>
-/// Everything the five pages edit, kept for the window's life so switching
+/// Everything the six pages edit, kept for the window's life so switching
 /// pages never drops a re-link, a half-typed key or a copy result (Mac
 /// <c>SettingsModel</c> + <c>SettingsNavigation</c>). The shared state —
 /// account, settings, quotas, sync — is the app's (<see cref="AppModel"/>,

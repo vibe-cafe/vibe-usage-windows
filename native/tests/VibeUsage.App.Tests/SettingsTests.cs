@@ -277,18 +277,28 @@ public class SettingsModelTests
     {
         var (app, settings, sent) = Start("appearance");
         Assert.True(app.ShowQuotaSection);
+        // An open panel with Codex picked: its active time is read for Codex alone.
+        app.PanelOpening();
+        WaitFor(() => sent.Contains("panel_opened"));
         app.Select(Display.Provider.Codex);
+        WaitFor(() => sent.Contains("change_filters"));
         Assert.Equal(Display.Provider.Codex, app.Panel.SelectedSubscription);
+        Thread.Sleep(50);
         while (sent.TryDequeue(out _)) { }
         settings.SetShowQuotaSection(false);
         WaitFor(() => !app.ShowQuotaSection);
         Assert.Null(app.Panel.SelectedSubscription);
-        Assert.Contains("update_setting", sent);
-        // Quotas are still read the usual way: hiding them asks for nothing more.
-        Assert.DoesNotContain("get_rate_limits", sent);
-        Assert.DoesNotContain("refresh_quota", sent);
+        Thread.Sleep(50);
+        // The setting alone: no active-time read for the wider view, no extra quota read.
+        Assert.Equal(new[] { "update_setting" }, sent.ToArray());
+        // Nor on the next setting event.
         settings.SetShowQuotaSection(true);
         WaitFor(() => app.ShowQuotaSection);
+        Thread.Sleep(50);
+        Assert.Equal(new[] { "update_setting", "update_setting" }, sent.ToArray());
+        // The next open reads it.
+        app.PanelOpening();
+        WaitFor(() => sent.Contains("panel_opened"));
     }
 
     [Fact]

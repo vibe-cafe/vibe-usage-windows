@@ -41,7 +41,7 @@
 | `BarChartView` | `components/TrendChart.tsx`（自绘 div 堆叠条） |
 | `DistributionChartsView` | `components/DistributionGrid.tsx`（自绘 SVG donut） |
 | 长名字 `.truncationMode(.middle)` + `.help()`（分布图例/筛选选项，同前缀项目名区分信息在尾部） | `components/MiddleTruncateLabel.tsx`（head 截断 + tail 6 字符不收缩 + `title` 悬浮全名；两段都 `whitespace-pre`，否则拆分处的空格会被 flex 子元素吞掉，显示成「Gemini 4Carbon」） |
-| `SettingsView`（NSWindow 700×460，宽度固定、可以拉高，深色，左侧边栏五页：通用 / 订阅配额 / 数据同步 / 数据目录（高级）/ 关于） | `SettingsApp`（独立 WebView 窗口，默认 460×620、可调整；仍是改版前的单页竖排：数据同步 → 订阅配额 → 隐私保护 → 常规 → 数据目录（高级）→ 测试诊断（仅测试构建）→ 关于 → 危险操作。Tauri 版冻结，不跟进；原生外壳的五页见「原生外壳」一节） |
+| `SettingsView`（NSWindow 700×460，宽度固定、可以拉高，深色，左侧边栏六页：通用 / 外观 / 订阅配额 / 数据同步 / 数据目录（高级）/ 关于） | `SettingsApp`（独立 WebView 窗口，默认 460×620、可调整；仍是改版前的单页竖排：数据同步 → 订阅配额 → 隐私保护 → 常规 → 数据目录（高级）→ 测试诊断（仅测试构建）→ 关于 → 危险操作。Tauri 版冻结，不跟进；原生外壳的六页见「原生外壳」一节） |
 | `SettingsQuotaStatus.status` / `AppState.quotaWarningSnapshot` | `SettingsApp` + `lib/quotaProducts.ts:quotaProductStatusText`。启用且刷新结束后显示读取原因短词。有数但暂停时也显示「已暂停」。设置窗口只读面板内存快照，监听 `rate-limits-updated`。ZCode 行保留按区域的 Key 配置状态。 |
 | `AppState`（面板和设置共用一份内存状态） | `state/AppStateContext.tsx` + Rust `AppCtx`。面板和设置是两个 WebView，各存一份设置，靠 `settings-updated` 事件跟上对方；设置窗口改开关时在最新那份上改，不会把面板刚拖好的图标顺序冲掉（#53） |
 | `APIClient` | `services/api_client.rs` |
@@ -155,7 +155,7 @@ Windows CI 的托盘冒烟 M3b–M3d 等待实际的「设置」菜单项可点�
 
 新版的筛选胶囊、菜单当前值和选项同 Mac `ModernUsageFilters` 一样从中间省略长名称，沿用经典面板保留尾部的布局。悬停可查看全名。
 
-设置窗口的五个侧边栏图标按 Mac 的 SF Symbols 绘制。通用页图标的横线在顶部，订阅配额用开口朝下、指向约 33% 的仪表盘。数据同步和「重新检测」共用双箭头，关于页的网站链接用地球，复制诊断用双方框。
+设置窗口的六个侧边栏图标按 Mac 的 SF Symbols 绘制。通用页图标的横线在顶部，外观用左半实心的圆，订阅配额用开口朝下、指向约 33% 的仪表盘。数据同步和「重新检测」共用双箭头，关于页的网站链接用地球，复制诊断用双方框。
 
 **登录、更新与托盘（#97 界面部分）**
 

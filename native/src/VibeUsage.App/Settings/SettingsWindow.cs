@@ -24,7 +24,7 @@ namespace VibeUsage.App.Settings;
 
 /// <summary>
 /// The settings window: the Mac new-style Settings (<c>SettingsView</c> with
-/// <c>SettingsTheme.modern</c>, drawings 138–143) — a 180 DIP sidebar of five
+/// <c>SettingsTheme.modern</c>, drawings 138–143) — a 180 DIP sidebar of six
 /// pages, the chosen page in a 520 DIP column, dark only — in a normal
 /// Windows window: native caption buttons in the window's colour, in the taskbar
 /// and Alt+Tab, closing only hides it. 700 DIP wide, at least 460 tall,
