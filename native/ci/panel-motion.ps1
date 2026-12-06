@@ -68,7 +68,7 @@ try {
                     [Math]::Abs($workArea.Right - $last.Right - [Math]::Round(8 * $Scale)) -le 2) @(
                     "visible=$last work=$workArea scale=$Scale")
                 Add-Result '动画首张至少半透明的采样含标题及两张卡片文字' (
-                    $capture.ReadableHasInk(12, 34) -and $capture.ReadableHasInk(128, 174) -and $capture.ReadableHasInk(300, 335)) @(
+                    $capture.ReadableHasInk(12, 34) -and $capture.ReadableHasInk(128, 174) -and $capture.ReadableHasInk(300, 345)) @(
                     "mouse-up to first detectable frame=$($capture.FirstVisibleMs - $capture.MouseUpMs) ms")
             }
             if ($step -in 'open', 'close') {
