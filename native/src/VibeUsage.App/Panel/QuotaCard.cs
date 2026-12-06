@@ -492,8 +492,7 @@ internal sealed partial class PanelWindow
             Render();
         }, on =>
         {
-            count.Foreground = on ? Theme.Text : Theme.Secondary;
-            QuotaIcons.Paint(chevron, on ? Theme.Text : Theme.Secondary);
+            // A plain button on the Mac: the words keep their colour; pointing shows what is folded.
             if (on) Show(false);
             else if (Live() && Showing() && !quotaHoverByKeyboard) HideTooltip();
         });

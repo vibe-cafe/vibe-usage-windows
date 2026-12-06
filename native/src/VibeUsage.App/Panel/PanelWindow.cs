@@ -262,7 +262,7 @@ internal sealed partial class PanelWindow : Window
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             // The first 订阅配额 row, so Shift+Tab reaches the header's last button; else the header.
-            string? row = !model.Classic && shownQuota?.Overview.Rows.FirstOrDefault() is { } first ? "row-" + first.Provider : null;
+            string? row = !model.Classic && shownQuota?.Overview.Rows is { Count: > 0 } rows ? "row-" + rows[0].Provider : null;
             string? key = row != null && focusables.ContainsKey(row) ? row : focusables.ContainsKey("web") ? "web" : null;
             if (key == null) return;
             bool ok = focusables[key].Focus(ring ? FocusState.Keyboard : FocusState.Pointer);
