@@ -288,6 +288,11 @@ async fn settle() {
     }
 }
 
+/// The period both styles start on (24H): the start-up read is the one the panel opens with.
+fn start() -> UsageQuery {
+    UsageQuery::Days { days: 1 }
+}
+
 fn today() -> UsageQuery {
     use chrono::{Local, SecondsFormat, TimeZone};
     let midnight = Local
@@ -329,7 +334,7 @@ async fn switching_away_from_an_open_still_delivers_both_completed_reads_to_the_
         .panel_opened_for_host(week.clone(), Default::default(), Some(42), false);
     settle().await;
     f.app
-        .select_period(today(), Default::default())
+        .select_period(start(), Default::default())
         .await
         .unwrap();
     f.host.dashboard_events.lock().unwrap().clear();
@@ -346,8 +351,7 @@ async fn switching_away_from_an_open_still_delivers_both_completed_reads_to_the_
     // The open's normal prefetch reuses the just-finished week.
     let calls = f.net.take();
     assert_eq!(calls.len(), 6);
-    for days in [1, 30, 90] {
-        let query = UsageQuery::Days { days };
+    for query in [today(), UsageQuery::Days { days: 30 }, UsageQuery::Days { days: 90 }] {
         assert!(calls.contains(&Call::Usage(query.clone())));
         assert!(calls.contains(&Call::Activity(query, Default::default())));
     }
@@ -359,7 +363,7 @@ async fn prefetched_shortcut_is_delivered_before_selection_and_only_new_usage_cr
     settle().await;
     f.net.take();
     f.app
-        .panel_opened_for_host(today(), Default::default(), Some(42), false);
+        .panel_opened_for_host(start(), Default::default(), Some(42), false);
     settle().await;
     assert_eq!(f.net.take().len(), 8);
     let thirty = UsageQuery::Days { days: 30 };
@@ -415,11 +419,10 @@ async fn prefetch_shares_both_legs_with_the_foreground_and_keys_only_activity_by
     f.net.take();
     let seven = UsageQuery::Days { days: 7 };
     *f.net.hold_query.lock().unwrap() = Some(seven.clone());
-    f.app.panel_opened(today(), Default::default());
+    f.app.panel_opened(start(), Default::default());
     settle().await;
     let calls = f.net.take();
-    for days in [1, 7, 30, 90] {
-        let query = UsageQuery::Days { days };
+    for query in std::iter::once(today()).chain([7, 30, 90].map(|days| UsageQuery::Days { days })) {
         assert!(calls.contains(&Call::Usage(query.clone())));
         assert!(calls.contains(&Call::Activity(query, Default::default())));
     }
@@ -463,24 +466,24 @@ async fn failed_open_keeps_usage_and_debounces_without_prefetch_until_healthy() 
     settle().await;
     f.net.take();
     f.advance(61).await;
-    *f.net.fail_query.lock().unwrap() = Some(today());
-    f.app.panel_opened(today(), Default::default());
+    *f.net.fail_query.lock().unwrap() = Some(start());
+    f.app.panel_opened(start(), Default::default());
     settle().await;
     assert_eq!(
         f.net.take(),
         [
-            Call::Usage(today()),
-            Call::Activity(today(), Default::default())
+            Call::Usage(start()),
+            Call::Activity(start(), Default::default())
         ]
     );
     assert!(f.app.cached_usage().is_some());
     *f.net.fail_query.lock().unwrap() = None;
     f.advance(59).await;
-    f.app.panel_opened(today(), Default::default());
+    f.app.panel_opened(start(), Default::default());
     settle().await;
     assert!(f.net.take().is_empty());
     f.advance(2).await;
-    f.app.panel_opened(today(), Default::default());
+    f.app.panel_opened(start(), Default::default());
     settle().await;
     assert_eq!(f.net.take().len(), 10);
 }
@@ -492,16 +495,16 @@ async fn activity_failure_preserves_current_usage_and_prefetches_shortcuts() {
     f.net.take();
     f.advance(61).await;
     f.net.fail_activity.store(true, Ordering::SeqCst);
-    f.app.panel_opened(today(), Default::default());
+    f.app.panel_opened(start(), Default::default());
     settle().await;
     let calls = f.net.take();
     assert_eq!(calls.len(), 10);
-    let shortcuts = [1, 7, 30, 90].map(|days| UsageQuery::Days { days });
-    for query in std::iter::once(today()).chain(shortcuts) {
+    let shortcuts = [7, 30, 90].map(|days| UsageQuery::Days { days });
+    for query in [start(), today()].into_iter().chain(shortcuts) {
         assert!(calls.contains(&Call::Usage(query.clone())));
         assert!(calls.contains(&Call::Activity(query, Default::default())));
     }
-    assert_eq!(f.app.cached_usage().unwrap().query, today());
+    assert_eq!(f.app.cached_usage().unwrap().query, start());
     let events = f.host.dashboard_events.lock().unwrap();
     let (_, activity) = events
         .iter()
@@ -520,9 +523,9 @@ async fn successful_sync_refreshes_other_activity_filters_only_when_reselected()
         sources: ["codex".into()].into(),
         ..Default::default()
     };
-    f.app.change_filters(today(), filters.clone());
+    f.app.change_filters(start(), filters.clone());
     settle().await;
-    assert_eq!(f.net.take(), [Call::Activity(today(), filters.clone())]);
+    assert_eq!(f.net.take(), [Call::Activity(start(), filters.clone())]);
 
     f.net.success.store(true, Ordering::SeqCst);
     commands::trigger_sync(f.app.clone());
@@ -531,15 +534,15 @@ async fn successful_sync_refreshes_other_activity_filters_only_when_reselected()
         f.net.take(),
         [
             Call::Sync,
-            Call::Usage(today()),
-            Call::Activity(today(), filters.clone())
+            Call::Usage(start()),
+            Call::Activity(start(), filters.clone())
         ]
     );
 
-    f.app.change_filters(today(), Default::default());
+    f.app.change_filters(start(), Default::default());
     settle().await;
-    assert_eq!(f.net.take(), [Call::Activity(today(), Default::default())]);
-    f.app.change_filters(today(), filters);
+    assert_eq!(f.net.take(), [Call::Activity(start(), Default::default())]);
+    f.app.change_filters(start(), filters);
     settle().await;
     assert!(f.net.take().is_empty());
 }
@@ -908,23 +911,23 @@ async fn startup_reads_once_and_only_panel_opening_checks_product_intervals() {
     let mut calls = f.net.take();
     calls.retain(|c| !matches!(c, Call::Update(_)));
     assert_eq!(calls.len(), 4);
-    assert!(calls.contains(&Call::Sync) && calls.contains(&Call::Usage(today())));
+    assert!(calls.contains(&Call::Sync) && calls.contains(&Call::Usage(start())));
     assert!(calls.contains(&Call::Quotas(vec![Cursor, Grok])));
-    f.app.panel_opened(today(), Default::default());
+    f.app.panel_opened(start(), Default::default());
     settle().await;
     assert_eq!(f.net.take().len(), 8);
     f.advance(61).await;
     assert!(f.net.take().is_empty());
-    f.app.panel_opened(today(), Default::default());
+    f.app.panel_opened(start(), Default::default());
     settle().await;
     let calls = f.net.take();
     assert_eq!(calls.len(), 3);
-    assert!(calls.contains(&Call::Usage(today())) && calls.contains(&Call::Quotas(vec![Cursor])));
+    assert!(calls.contains(&Call::Usage(start())) && calls.contains(&Call::Quotas(vec![Cursor])));
     f.advance(1738).await;
     assert!(f.net.take().is_empty());
     f.advance(1).await;
     assert_eq!(f.net.take(), [Call::Sync]);
-    f.app.panel_opened(today(), Default::default());
+    f.app.panel_opened(start(), Default::default());
     settle().await;
     assert!(f.net.take().contains(&Call::Quotas(vec![Cursor, Grok])));
 }
@@ -1054,8 +1057,8 @@ async fn success_rereads_usage_only_and_survives_restart_until_reset() {
         f.net.take(),
         [
             Call::Sync,
-            Call::Usage(today()),
-            Call::Activity(today(), Default::default())
+            Call::Usage(start()),
+            Call::Activity(start(), Default::default())
         ]
     );
     let last = commands::get_sync_state(f.app.clone())
@@ -1093,8 +1096,8 @@ async fn manual_sync_across_a_scheduled_tick_does_not_queue_another_upload() {
     assert_eq!(
         f.net.take(),
         [
-            Call::Usage(today()),
-            Call::Activity(today(), Default::default())
+            Call::Usage(start()),
+            Call::Activity(start(), Default::default())
         ]
     );
 }

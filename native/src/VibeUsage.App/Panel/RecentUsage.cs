@@ -119,7 +119,10 @@ internal sealed partial class PanelWindow
                 break;
             }
         }
-        var body = new Grid { Width = RecentUsageStrip.Width, Height = RecentUsageStrip.BodyHeight, HorizontalAlignment = HorizontalAlignment.Left };
+        // The Mac body is 209.5; its 14.5 gap to the 详情 row (#145 W4) makes the card whole again.
+        // Until that row is here, round up: a half-DIP card height shifts the bottom-anchored
+        // panel's controls off whole pixels at 150 % (the header's × measured 47 px, not 48).
+        var body = new Grid { Width = RecentUsageStrip.Width, Height = Math.Ceiling(RecentUsageStrip.BodyHeight), HorizontalAlignment = HorizontalAlignment.Left };
         body.Children.Add(Theme.At(plot, 0, RecentUsageStrip.Top + PlotTop));
         body.Children.Add(Theme.At(strip, 0, RecentUsageStrip.Top));
         var chip = SubscriptionChip();
