@@ -16,7 +16,7 @@ namespace VibeUsage.App.Panel;
 
 /// <summary>
 /// The tray panel window: the Mac new panel's container (<c>ModernPanelView</c>):
-/// header and 概览 row on top and the footer stay put, the cards between them
+/// the header on top and the footer stay put, the cards between them
 /// take their natural height and scroll when the screen is too short; 520 DIP
 /// wide; dark only. Window behaviour (where, when it opens and closes) is in
 /// <see cref="FlyoutController"/>; this class only draws and reports.
@@ -85,7 +85,7 @@ internal sealed partial class PanelWindow : Window
         root.Children.Add(rowHost);
         root.Children.Add(scroller);
         root.Children.Add(footerHost);
-        // Above every card and the scroller: the allowance tooltip and the dragged round button.
+        // Above every card and the scroller: the quota popover and the usage hover blocks.
         Grid.SetRowSpan(overlay, 4);
         root.Children.Add(overlay);
         // The filter menu and the details' 「其余 N 个」 list, which take clicks.
@@ -95,6 +95,7 @@ internal sealed partial class PanelWindow : Window
         root.Children.Add(popups);
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => DismissRemainder(e.GetCurrentPoint(root).Position)), true);
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => DismissClassicFilter(e.OriginalSource as DependencyObject)), true);
+        root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => TrackQuotaHover(e.GetCurrentPoint(root).Position)), true);
         Content = CreateSurface();
 
         root.PreviewKeyDown += (_, _) => SetFocusVisuals(true);
@@ -177,12 +178,12 @@ internal sealed partial class PanelWindow : Window
         notedThisOpen.Clear();
         CloseMenu(redraw: false);
         focusKey = null;
-        hoveredOverviewRow = null;
-        hoveredDetailRow = null;
+        hoveredQuotaRow = null;
+        quotaFloat = null;
+        quotaHoverByKeyboard = false;
+        quotaFoldOpen = false;
         hoveredFigure = null;
         hoveredSlot = null;
-        quotaExpanded = false;
-        quotaShownDetail = null;
         bool scrollEnd = false;
         if (firstOpen)
         {
@@ -193,10 +194,9 @@ internal sealed partial class PanelWindow : Window
             if (options.FakeBackend && DemoScenes.Find(options.Demo) is { } scene)
             {
                 model.Panel.SelectedSubscription = scene.Selected;
-                quotaShownDetail = scene.Selected;
-                hoveredOverviewRow = scene.HoveredOverviewRow;
-                hoveredDetailRow = scene.HoveredDetailRow;
-                quotaExpanded = scene.Expanded;
+                hoveredQuotaRow = scene.HoveredRow;
+                quotaFloat = scene.HoveredBadge;
+                quotaFoldOpen = scene.FoldOpen;
                 model.Panel.Hero = scene.Hero;
                 hoveredSlot = scene.HoveredSlot;
                 hoveredFigure = scene.ActivityHovered ? VibeUsage.Display.Hero.ActiveTime : scene.HeroHovered ? scene.Hero : (VibeUsage.Display.Hero?)null;
@@ -229,7 +229,6 @@ internal sealed partial class PanelWindow : Window
         CompositionTarget.Rendered -= OnDetailRendered;
         frameClip.Reset();
         clock?.Stop();
-        if (drag != null) EndDrag();
         HideTooltip();
     }
 
@@ -262,7 +261,9 @@ internal sealed partial class PanelWindow : Window
     {
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
-            string? key = focusables.ContainsKey("overview") ? "overview" : focusables.ContainsKey("web") ? "web" : null;
+            // The first 订阅配额 row, so Shift+Tab reaches the header's last button; else the header.
+            string? row = !model.Classic && shownQuota?.Overview.Rows.FirstOrDefault() is { } first ? "row-" + first.Provider : null;
+            string? key = row != null && focusables.ContainsKey(row) ? row : focusables.ContainsKey("web") ? "web" : null;
             if (key == null) return;
             bool ok = focusables[key].Focus(ring ? FocusState.Keyboard : FocusState.Pointer);
             ShellLog.Write($"focus {key} ring={ring} ok={ok}");

@@ -66,8 +66,9 @@ function Check-OpenFocus([string]$Shot, [string]$Focused = '') {
     $bmp = [System.Drawing.Bitmap]::new($path)
     $screen = [System.Windows.Forms.SystemInformation]::VirtualScreen
     try {
-        foreach ($name in '网页版', '收起面板', '概览') {
-            $row = Get-Content $elements -Encoding utf8 | Where-Object { $_.StartsWith("Button`t$name`t") } | Select-Object -First 1
+        # The first 订阅配额 row reads 「Claude，Max，…」: match it by that start.
+        foreach ($name in '网页版', '收起面板', 'Claude，Max') {
+            $row = Get-Content $elements -Encoding utf8 | Where-Object { $_.StartsWith("Button`t$name`t") -or $_.StartsWith("Button`t$name，") } | Select-Object -First 1
             if (-not $row) { Add-Result "$Shot 找不到「$name」按钮" $false; continue }
             $f = $row.Split("`t")
             $x = [int]$f[2] - $screen.Left
@@ -449,7 +450,7 @@ Pump 1200
 Key 0x28; Key 0x0D
 Pump 1500
 $l = New-LogLines
-Add-Result 'M2k 键盘打开的菜单「打开面板」：面板拿到键盘，焦点框落在第一个控件' ((Any $l 'tray menu requested keyboard=True') -and (Any $l 'show source=MenuKeyboard.*activate=True.*isForeground=True') -and (Any $l 'focus \w+ ring=True ok=True')) $l
+Add-Result 'M2k 键盘打开的菜单「打开面板」：面板拿到键盘，焦点框落在第一个控件' ((Any $l 'tray menu requested keyboard=True') -and (Any $l 'show source=MenuKeyboard.*activate=True.*isForeground=True') -and (Any $l 'focus \S+ ring=True ok=True')) $l
 Key 0x1B
 Pump 1000
 Check "M2k' 键盘菜单打开后按 Esc：面板收起" (New-LogLines) 'hide reason=esc'
@@ -516,15 +517,15 @@ $lp = [IntPtr]((1 -shl 16) -bor 0x401)
 [VuNative]::PostMessageW($trayHost, 0x8001, $wp, $lp) | Out-Null
 Pump 1500
 $l = New-LogLines
-Add-Result 'K 键盘选中托盘图标回车：面板拿到键盘，焦点框落在第一个控件' ((Any $l 'show source=TrayKeyboard.*activate=True.*isForeground=True') -and (Any $l 'focus \w+ ring=True ok=True')) $l
-Check-OpenFocus '10-keyboard-open' '概览'
+Add-Result 'K 键盘选中托盘图标回车：面板拿到键盘，焦点框落在第一个控件' ((Any $l 'show source=TrayKeyboard.*activate=True.*isForeground=True') -and (Any $l 'focus \S+ ring=True ok=True')) $l
+Check-OpenFocus '10-keyboard-open' 'Claude，Max'
 Key 0x09
 Pump 300
 Key 0x1B
 Pump 1000
 Check "K' 键盘打开后按 Esc：面板收起" (New-LogLines) 'hide reason=esc'
 
-# The header's last button precedes 概览 in the tab order.
+# The header's last button precedes the first 订阅配额 row in the tab order.
 foreach ($key in 0x20, 0x0D) {
     Focus-Form
     [VuNative]::AllowSetForegroundWindow([uint32]$appPid) | Out-Null

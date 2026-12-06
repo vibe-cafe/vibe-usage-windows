@@ -263,12 +263,12 @@ public class SettingsModelTests
     public void ChangingQuotaDisplayReusesTheVisibleReadings()
     {
         var (app, settings, sent) = Start();
-        var codex = app.QuotaDisplay(app.Now).Buttons.Single(s => s.Provider == Display.Provider.Codex);
-        Assert.Equal(88, codex.ButtonPercent);
+        var codex = app.QuotaDisplay(app.Now).Subscriptions.Single(s => s.Provider == Display.Provider.Codex);
+        Assert.Equal(88, codex.RowWindows[0].Percent(codex.Mode));
         settings.SetQuotaDisplayMode(QuotaDisplayMode.Remaining);
         WaitFor(() => app.QuotaMode == Display.QuotaDisplayMode.Remaining);
-        codex = app.QuotaDisplay(app.Now).Buttons.Single(s => s.Provider == Display.Provider.Codex);
-        Assert.Equal(12, codex.ButtonPercent);
+        codex = app.QuotaDisplay(app.Now).Subscriptions.Single(s => s.Provider == Display.Provider.Codex);
+        Assert.Equal(12, codex.RowWindows[0].Percent(codex.Mode));
         Assert.Equal(new[] { "update_setting" }, sent.ToArray());
     }
 

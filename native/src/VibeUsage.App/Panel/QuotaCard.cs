@@ -1,7 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
-using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -15,49 +15,55 @@ using Windows.Foundation;
 namespace VibeUsage.App.Panel;
 
 /// <summary>
-/// The 订阅配额 card (Mac <c>ModernQuotaCard.swift</c>, design 131–133): the
-/// overview of every enabled subscription, one subscription's detail, the
-/// empty state, 「刷新额度」 and the round buttons of the 概览 row. What to
-/// draw — counts, tones, comments, the tightest allowance, the rings, the
-/// row order, every state's words — comes from <see cref="QuotaPanelDisplay"/>;
-/// this file lays it out at the Mac's sizes and formats numbers.
-/// Hover, the unfolded list and dragging are view state.
+/// The 订阅配额 card (Mac <c>ModernQuotaCard.swift</c>, <c>ModernQuotaRows.swift</c>):
+/// one row per enabled subscription in the order Settings keeps, the first
+/// three and 「› 其余 N 个」 from five on, the empty state and 「刷新额度」.
+/// A row is its icon (with a corner badge when it needs a look), its name and
+/// its 5h and 7d bars; pointing at a row hangs its popover below the icon,
+/// a click filters 近期消耗 to it. Every word, number and rule comes from
+/// <see cref="QuotaPanelDisplay"/>; this file lays it out at the Mac's sizes.
+/// Hover and the open fold are view state.
 /// </summary>
 internal sealed partial class PanelWindow
 {
-    private Provider? hoveredOverviewRow;
-    private string? hoveredDetailRow;
-    private bool quotaExpanded;
-    private Provider? quotaShownDetail;
+    private const double RowNameLine = 15, RowBarLine = 13, RowHeight = RowNameLine + RowBarLine;
+    private const double TileSize = 26, TileGlyph = 19, BadgeDot = 9;
+    private const double NameWidth = 116, MeterGap = 25;
+    private static double CardContentWidth => Theme.PanelWidth - 2 * Theme.CardInset - 2 * Theme.CardPadding;
+
+    /// <summary>The row under the pointer or the keyboard (its light band).</summary>
+    private Provider? hoveredQuotaRow;
+    /// <summary>Whose popover is up: a row, or the first folded row for the 「其余 N 个」 popover.</summary>
+    private Provider? quotaFloat;
+    private bool quotaFoldOpen;
+    private QuotaPanelDisplay? shownQuota;
     private readonly Canvas overlay = new() { IsHitTestVisible = false };
-    private (FrameworkElement Row, MeterTooltip Tip)? tooltip;
+    private readonly Dictionary<Provider, (FrameworkElement Row, FrameworkElement Tile, Canvas Layer)> quotaRows = [];
+    private FrameworkElement? quotaFoldAnchor, quotaFoldRow;
+    /// <summary>The lit row or popover follows the keyboard, not the pointer.</summary>
+    private bool quotaHoverByKeyboard;
     private FrameworkElement? tooltipBlock;
     private Canvas? quotaUnderlay;
-    private Border? hoverBand;
+    private Border? hoverBand, selectBand;
+
+    /// <summary>A popover is up (rebuilds and scrolling put it back on its row).</summary>
+    private Provider? tooltip => quotaFloat;
 
     // -- card -----------------------------------------------------------------------------------
 
     private UIElement QuotaCard(QuotaPanelDisplay quota)
     {
-        if (quota.Detail?.Provider != quotaShownDetail)
-        {
-            // A new subscription starts folded, without a hovered row (Mac: .id(detail.provider)).
-            quotaShownDetail = quota.Detail?.Provider;
-            quotaExpanded = false;
-            hoveredDetailRow = null;
-        }
-        tooltip = null;
-        hoverBand = null;
+        shownQuota = quota;
+        quotaRows.Clear();
+        quotaFoldAnchor = quotaFoldRow = null;
+        hoverBand = selectBand = null;
         quotaUnderlay = new Canvas { IsHitTestVisible = false };
-        UIElement body = quota.IsEmpty ? QuotaEmpty()
-            : quota.Detail is { } detail ? QuotaDetail(detail, quota)
-            : QuotaOverview(quota.Overview);
+        if (quota.Overview.Remainder == null) quotaFoldOpen = false;
+        UIElement body = quota.IsEmpty ? QuotaEmpty() : QuotaRows(quota);
         return CardFrame("订阅配额", body, quota.IsEmpty ? null : RefreshButton(quota), quotaUnderlay);
     }
 
-    /// <summary>
-    /// The spinner follows the visible subscription. Both actions wait for the backend to be idle.
-    /// </summary>
+    /// <summary>「刷新额度」 reads every enabled subscription; it spins while any of them reads and waits for the backend to be idle.</summary>
     private Button RefreshButton(QuotaPanelDisplay quota)
     {
         var box = new Grid { Width = 14, Height = 14, Background = Theme.Transparent };
@@ -71,7 +77,7 @@ internal sealed partial class PanelWindow
             icon = QuotaIcons.Refresh(Theme.Secondary);
             box.Children.Add(icon);
         }
-        var b = Bare(box, "refresh", "刷新额度", () => model.RefreshQuotas(quota.Detail?.Provider),
+        var b = Bare(box, "refresh", "刷新额度", () => model.RefreshQuotas(null),
             icon == null ? null : Lights(Theme.Secondary, brush => QuotaIcons.Paint(icon, brush)), "刷新额度");
         b.HorizontalAlignment = HorizontalAlignment.Right;
         if (quota.IsRefreshing) AutomationProperties.SetItemStatus(b, "正在读取");
@@ -80,583 +86,463 @@ internal sealed partial class PanelWindow
         return b;
     }
 
-    // -- empty (132f) ---------------------------------------------------------------------------
+    // -- empty (06) -----------------------------------------------------------------------------
 
+    /// <summary>The title and the way to Settings, nothing else (Mac <c>ModernQuotaEmptyState</c>).</summary>
     private UIElement QuotaEmpty()
     {
-        var g = new Grid { Height = Theme.CardBodyHeight };
-        var zero = Theme.Block(Theme.R("0", 44, Face.Mono, Wt.Light, null, -2.64));
-        zero.Foreground = Theme.Secondary;
-        g.Children.Add(Theme.At(Theme.AtBaseline(zero, BigBaseline), -2, 0));
-        g.Children.Add(Theme.At(Theme.AtBaseline(Theme.T("个订阅", 11, Face.Text, Wt.Regular, Theme.Secondary),
-            44 + Theme.BaselineIn(18, (11, Face.Text))), 0, 0));
-
-        // Only the title and the way to Settings; no line explaining what the card will show.
-        g.Children.Add(Theme.At(Theme.AtBaseline(Theme.T("还没有要看的订阅", 13, Face.Text, Wt.Medium, Theme.Text),
-            3 + Theme.BaselineIn(18, (13, Face.Text))), Theme.LeadingColumnWidth, 0));
+        var stack = new StackPanel { Margin = new Thickness(0, -4, 0, 2) };
+        var title = new Grid { Height = 18 };
+        title.Children.Add(Theme.AtBaseline(Theme.T("还没有要看的订阅", 13, Face.Text, Wt.Medium, Theme.Text), Theme.BaselineIn(18, (13, Face.Text))));
+        stack.Children.Add(title);
         var label = Theme.T("去设置", 13, Face.Text, Wt.Regular, Theme.Text);
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Height = Theme.LineHeight(13, Face.Text) };
         content.Children.Add(Sized(Theme.AtBaseline(label, Theme.Ascent(13, Face.Text)), Theme.LineHeight(13, Face.Text)));
-        var chevron = QuotaIcons.ChevronRight(Theme.Solid(Theme.TextC(0.7)));
-        content.Children.Add(chevron);
+        content.Children.Add(QuotaIcons.ChevronRight(Theme.Solid(Theme.TextC(0.7))));
         var go = Bare(content, "empty-settings", "去设置", () => SettingsRequested?.Invoke(new Settings.SettingsDestination.Quotas()));
-        g.Children.Add(Theme.At(go, Theme.LeadingColumnWidth, 3 + 18 + 12));
-        return g;
+        go.Margin = new Thickness(0, 12, 0, 0);
+        stack.Children.Add(go);
+        return stack;
     }
 
-    /// <summary>The 44 DIP light number's baseline in its 44 DIP line (CSS line-height 1).</summary>
-    private static double BigBaseline => Theme.BaselineIn(44, (44, Face.Mono));
+    // -- rows (01–05, 07) -----------------------------------------------------------------------
 
-    // -- overview (131a, 132a–132e, 132h) -------------------------------------------------------
-
-    private UIElement QuotaOverview(QuotaOverviewDisplay overview)
+    private UIElement QuotaRows(QuotaPanelDisplay quota)
     {
-        var g = new Grid { Height = Theme.CardBodyHeight };
-
-        var count = Theme.Block(
-            Theme.R(overview.AttentionCount.ToString(System.Globalization.CultureInfo.InvariantCulture), 44, Face.Mono, Wt.Light,
-                Toned(overview.Tone, Theme.Text), -2.64),
-            Theme.Gap(2),
-            Theme.R("/" + overview.Total.ToString(System.Globalization.CultureInfo.InvariantCulture), 22, Face.Mono, Wt.Light,
-                Theme.Secondary, -0.88));
-        g.Children.Add(Theme.At(Theme.AtBaseline(count, BigBaseline), -2, 0));
-        g.Children.Add(Theme.At(Theme.AtBaseline(Theme.T("个订阅要留意", 11, Face.Text, Wt.Regular, Theme.Secondary),
-            44 + Theme.BaselineIn(18, (11, Face.Text))), 0, 0));
-        g.Children.Add(Theme.At(CountRow("快用完", overview.NearlyEmpty, PaceTone.Red), 0, Theme.CardBodyHeight - 36));
-        g.Children.Add(Theme.At(CountRow("偏快", overview.Fast, PaceTone.Amber), 0, Theme.CardBodyHeight - 18));
-
-        var rows = new Grid { Width = Theme.RightColumnWidth, Height = Theme.CardBodyHeight };
-        double y = 0;
-        foreach (var row in overview.Rows)
+        var overview = quota.Overview;
+        var stack = new StackPanel();
+        double gap = overview.Gap;
+        for (int i = 0; i < overview.Rows.Count; i++)
         {
-            rows.Children.Add(Theme.At(OverviewRow(row, overview.RowPitch), 0, y));
-            y += overview.RowPitch;
+            if (i > 0) stack.Children.Add(new Grid { Height = gap });
+            stack.Children.Add(QuotaRow(overview.Rows[i], quota, gap, quotaUnderlay!));
         }
-        if (overview.Remainder is { } rest) rows.Children.Add(Theme.At(Remainder(rest), 0, Theme.CardBodyHeight - 18 - 0.5));
-        g.Children.Add(Theme.At(rows, Theme.LeadingColumnWidth, 0));
-        return g;
-    }
-
-    /// <summary>「快用完 1」: label in a 36 DIP column, the count coloured when above zero.</summary>
-    private static Grid CountRow(string label, int value, PaceTone tone)
-    {
-        var row = new Grid { Height = 18, Width = Theme.LeadingColumnWidth };
-        double baseline = Theme.BaselineIn(18, (11, Face.Text), (13, Face.Mono));
-        row.Children.Add(Theme.AtBaseline(Theme.T(label, 11, Face.Text, Wt.Regular, Theme.Secondary), baseline));
-        var v = Theme.T(value.ToString(System.Globalization.CultureInfo.InvariantCulture), 13, Face.Mono, Wt.Medium,
-            value > 0 ? Toned(tone, Theme.Text) : Theme.Secondary);
-        row.Children.Add(Theme.At(Theme.AtBaseline(v, baseline), 46, 0));
-        return row;
+        if (overview.Remainder is { } fold)
+        {
+            stack.Children.Add(new Grid { Height = gap });
+            stack.Children.Add(FoldRow(fold));
+            if (quotaFoldOpen)
+            {
+                // The folded rows in a box sunk into the card, reaching 8 DIP past the rows on both sides.
+                var box = new Grid { Margin = new Thickness(-8, 4, -8, 0) };
+                var layer = new Canvas { IsHitTestVisible = false };
+                var rows = new StackPanel { Margin = new Thickness(8, 6, 8, 6) };
+                for (int i = 0; i < fold.HiddenRows.Count; i++)
+                {
+                    if (i > 0) rows.Children.Add(new Grid { Height = gap });
+                    rows.Children.Add(QuotaRow(fold.HiddenRows[i], quota, gap, layer));
+                }
+                box.Children.Add(Disclosure.InsetWell());
+                box.Children.Add(layer);
+                box.Children.Add(rows);
+                stack.Children.Add(box);
+            }
+        }
+        else
+        {
+            stack.Padding = new Thickness(0, 0, 0, 1.5);
+        }
+        return stack;
     }
 
     /// <summary>
-    /// One subscription on the overview: mark, name, the percentages of its
-    /// ring windows (plus an alerting allowance without a bar, 「Fable 9%」),
-    /// the bar and the comment at the right. Clicking opens the subscription.
+    /// One subscription: the 26 DIP tile with its mark and badge, the name in
+    /// a 116 DIP column, then the bars 25 DIP apart filling the rest. Its
+    /// target reaches half the gap above and below, so the gaps click too.
+    /// With a choice of subscriptions it is a button (a click picks it, again
+    /// shows everything); alone it is a row Narrator reads. Pointing at it,
+    /// or the keyboard on it, lights it and hangs its popover.
     /// </summary>
-    private Button OverviewRow(QuotaSubscriptionDisplay row, double pitch)
+    private FrameworkElement QuotaRow(QuotaSubscriptionDisplay row, QuotaPanelDisplay quota, double gap, Canvas layer)
     {
-        const double width = Theme.RightColumnWidth;
         var provider = row.Provider;
-        var g = new Grid { Width = width, Height = pitch, Background = Theme.Transparent };
-        if (hoveredOverviewRow == provider) g.SizeChanged += (_, _) => { if (hoveredOverviewRow == provider) ShowBand(g, pitch - 1, 7, 0.06); };
+        double reach = (gap - 1) / 2;
+        var g = new Grid { Width = CardContentWidth, Height = RowHeight + 2 * reach, Background = Theme.Transparent };
+        var content = new Grid { Height = RowHeight, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, reach, 0, 0) };
+        g.Children.Add(content);
 
-        bool skeleton = row.ShowsSkeleton;
-        bool nonSubscription = row.ReadState == ReadState.NonSubscriptionLogin;
-        // 242 DIP, shorter only when a long state word would run into the bar.
-        double barWidth = row.Comment is { } said && !skeleton && !nonSubscription
-            ? Math.Min(Gauges.OverviewBarWidth, width - Theme.ApproximateWidth(said, 11) - 6)
-            : Gauges.OverviewBarWidth;
+        var tile = Tile(row);
+        content.Children.Add(Theme.At(tile, 0, (RowHeight - TileSize) / 2));
+        var name = Theme.T(row.RowName, 13, Face.Text, Wt.Medium, Theme.Text);
+        content.Children.Add(Theme.At(Theme.AtBaseline(name, Theme.BaselineIn(RowHeight, (13, Face.Text))), TileSize + 9, 0));
 
-        // The name line: 18 DIP, 1.5 DIP low, its capitals on the big number's top line.
-        double baseline = 1 + 1.5 + Theme.BaselineIn(18, (13, Face.Text), (13, Face.Mono), (11, Face.Mono));
-        g.Children.Add(Theme.At(QuotaIcons.Glyph(provider, 14, Theme.Strong), 0, baseline - 4.5 - 7));
-        var name = Theme.T(provider.OverviewName(), 13, Face.Text, Wt.Medium, Theme.Text);
-        g.Children.Add(Theme.At(Theme.AtBaseline(name, baseline), 20, 0));
-
-        var meters = new Grid { Width = barWidth, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
-        if (skeleton)
+        var meters = MeterContents(row);
+        double room = CardContentWidth - NameWidth;
+        double width = (room - MeterGap * (meters.Count - 1)) / meters.Count;
+        string? fix = row.RecoveryLabel;
+        double fixWidth = fix == null ? 0 : Theme.ApproximateWidth(fix, 13) + 6 + 4 + 12;
+        for (int i = 0; i < meters.Count; i++)
         {
-            meters.Children.Add(new Border
-            {
-                Width = 50, Height = 10, CornerRadius = new CornerRadius(3), Background = Theme.Placeholder,
-                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, baseline - 10, 0, 0),
-            });
+            var meter = Meter(meters[i], row, width, fixWidth);
+            if (row.KeepsStateBesideMeters) meter.Opacity = 0.4;
+            content.Children.Add(Theme.At(meter, NameWidth + i * (width + MeterGap), 0));
+        }
+
+        string spoken = row.AccessibilityLabel(TimeZoneInfo.Local);
+        bool selected = quota.Selected == provider;
+        Control target;
+        if (quota.Selectable)
+        {
+            var b = Bare(g, "row-" + provider, spoken, () => model.ToggleSubscription(provider));
+            if (selected) AutomationProperties.SetItemStatus(b, "已选中");
+            target = b;
         }
         else
         {
-            var chips = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
-            foreach (var chip in row.OverviewChips)
-            {
-                var tb = Chip(chip.Label, chip.Percent, row.Mode, chip.Tone);
-                var holder = new Grid { VerticalAlignment = VerticalAlignment.Top };
-                if (chip.IsColumn) holder.Width = 50;
-                holder.Children.Add(Theme.AtBaseline(tb, baseline, HorizontalAlignment.Right));
-                chips.Children.Add(holder);
-            }
-            meters.Children.Add(chips);
+            var info = new InfoRow { Content = g, IsTabStop = true, UseSystemFocusVisuals = true };
+            AutomationProperties.SetName(info, spoken);
+            Focusable(info, "row-" + provider);
+            target = info;
         }
-        g.Children.Add(meters);
+        quotaRows[provider] = (g, tile, layer);
+        // Pointing anywhere on the row, its way out included, keeps the popover up. The
+        // target reaches into half of each gap; layout keeps the row's own height.
+        var holder = new Grid { Background = Theme.Transparent, Margin = new Thickness(0, -reach, 0, -reach) };
+        holder.Children.Add(target);
+        HookRowHover(holder, target, g, provider, quota.Selectable);
+        if (selected || hoveredQuotaRow == provider) LightWhenPlaced(g, provider);
 
-        const double lower = 1 + 18 - 1;
-        if (skeleton)
+        if (fix != null)
         {
-            g.Children.Add(Theme.At(new Border { Width = barWidth, Height = 5, CornerRadius = new CornerRadius(3), Background = Theme.Placeholder }, 0, lower + 5));
-        }
-        else if (nonSubscription && row.Comment is { } reason)
-        {
-            // 132e: the reason takes the bar's place; nothing at the right.
-            var text = Theme.T(reason, 11, Face.Text, Wt.Regular, Theme.Secondary);
-            g.Children.Add(Theme.At(Theme.AtBaseline(text, lower + 2 + Theme.BaselineIn(14, (11, Face.Text))), 0, 0));
-        }
-        else
-        {
-            g.Children.Add(Theme.At(Gauges.OverviewBar(Gauge.Of(row.Outer, row.Mode), Gauge.Of(row.Inner, row.Mode), barWidth), 0, lower));
-        }
-
-        if (!skeleton && !nonSubscription && row.Comment is { } comment)
-        {
-            // 「需登录」 and 「登录已失效」 ask the user to act: a step brighter than the other short states.
-            var neutral = row.ReadState is ReadState.NeedsLogin or ReadState.LoginExpired ? Theme.Strong : Theme.Secondary;
-            var tb = CommentText(comment, Toned(row.CommentTone, neutral), out bool mixed);
-            double cb = 1 + 17 + (mixed ? Theme.BaselineIn(14, (11, Face.Text), (11, Face.Mono)) : Theme.BaselineIn(14, (11, Face.Text)));
-            g.Children.Add(Theme.AtBaseline(tb, cb, HorizontalAlignment.Right));
-        }
-
-        string spoken = (provider.DisplayName() + " " + (row.Comment ?? "")).Trim();
-        return Bare(g, "row-" + provider, spoken, () => model.Select(provider), on =>
-        {
-            if (on)
+            // 「去登录 ›」「重试 ›」「去设置 ›」 at the right of the name line, over the row.
+            var label = Theme.T(fix, 13, Face.Text, Wt.Regular, Theme.Strong);
+            var chevron = QuotaIcons.ChevronRight(Theme.Strong);
+            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Height = RowNameLine };
+            line.Children.Add(Sized(Theme.AtBaseline(label, Theme.BaselineIn(RowNameLine, (13, Face.Text))), RowNameLine));
+            line.Children.Add(chevron);
+            var button = Bare(line, "fix-" + provider, $"{provider.DisplayName()}，{fix}", () => Fix(row),
+                Lights(Theme.Strong, brush => label.Foreground = brush, brush => QuotaIcons.Paint(chevron, brush)));
+            button.HorizontalAlignment = HorizontalAlignment.Right;
+            button.VerticalAlignment = VerticalAlignment.Top;
+            button.Margin = new Thickness(0, reach, 0, 0);
+            if (row.Recovery == QuotaRecovery.Retry && model.QuotasBusy)
             {
-                hoveredOverviewRow = provider;
-                ShowBand(g, pitch - 1, 7, 0.06);
+                button.IsEnabled = false;
+                button.Opacity = 0.5;
             }
-            else if (hoveredOverviewRow == provider)
-            {
-                hoveredOverviewRow = null;
-                HideBand();
-            }
-        });
+            holder.Children.Add(button);
+        }
+        return holder;
+    }
+
+    /// <summary>A row's way out: 「重试」 reads this subscription again; the others open its line in Settings.</summary>
+    private void Fix(QuotaSubscriptionDisplay row)
+    {
+        if (row.Recovery == QuotaRecovery.Retry)
+        {
+            model.RefreshQuotas(row.Provider);
+            return;
+        }
+        bool cursorSignIn = row.Provider == Provider.Cursor && row.Action == QuotaAction.CursorSettings;
+        SettingsRequested?.Invoke(new Settings.SettingsDestination.Quotas(VibeUsage.App.State.DisplayMapping.Backend(row.Provider), SignIn: cursorSignIn));
     }
 
     /// <summary>
-    /// The highlight under a hovered row, reaching 8 DIP past it on both
-    /// sides (Mac: the row's background with a negative padding). It is drawn
-    /// on a layer behind the whole card interior and placed from the row, so
-    /// nothing between the card and the row clips it to the row's width.
+    /// Lights a row and hangs its popover while the pointer is on it or the
+    /// keyboard is. A rebuild (the 30 s redraw, a click, a backend event)
+    /// replaces the row; events from the replaced one are ignored, and the
+    /// state carries over to the new row.
     /// </summary>
-    private void ShowBand(FrameworkElement row, double height, double radius, double alpha)
+    private void HookRowHover(FrameworkElement area, Control target, FrameworkElement row, Provider provider, bool selectable)
     {
-        if (quotaUnderlay is not { } layer || row.ActualWidth <= 0) return;
-        Point at;
+        bool Live() => quotaRows.TryGetValue(provider, out var entry) && ReferenceEquals(entry.Row, row);
+        void Enter(bool keyboard)
+        {
+            if (!Live()) return;
+            quotaHoverByKeyboard = keyboard;
+            hoveredQuotaRow = provider;
+            quotaFloat = provider;
+            Note("hover row-" + provider, "");
+            HideBand(ref hoverBand);
+            // The selected row keeps its own, brighter band.
+            if (selectable && shownQuota?.Selected != provider) ShowRowBand(provider, ref hoverBand, 0.06);
+            PlaceTooltip();
+            if (tooltipBlock != null) Note("popover row-" + provider, "");
+        }
+        void Leave()
+        {
+            if (!Live() || hoveredQuotaRow != provider) return;
+            hoveredQuotaRow = null;
+            HideBand(ref hoverBand);
+            HideTooltip();
+        }
+        area.PointerEntered += (_, _) => Enter(false);
+        area.PointerExited += (_, _) => { if (target.FocusState != FocusState.Keyboard) Leave(); };
+        area.PointerCanceled += (_, _) => Leave();
+        target.GotFocus += (_, _) => { if (target.FocusState == FocusState.Keyboard) Enter(true); };
+        target.LostFocus += (_, _) => { if (quotaHoverByKeyboard) Leave(); };
+    }
+
+    /// <summary>
+    /// A pointer move anywhere on the panel: a row or 「其余 N 个」 rebuilt
+    /// under a still pointer never saw it come in, so it gets no exit either;
+    /// once the pointer is off it, put the light and the popover away.
+    /// </summary>
+    private void TrackQuotaHover(Point p)
+    {
+        if (quotaHoverByKeyboard) return;
+        FrameworkElement? area = hoveredQuotaRow is { } lit && quotaRows.TryGetValue(lit, out var entry) ? entry.Row
+            : quotaFloat is { } owner && !quotaRows.ContainsKey(owner) ? quotaFoldRow : null;
+        if (area == null || area.XamlRoot == null || area.ActualWidth <= 0) return;
+        Rect r;
         try
         {
-            at = row.TransformToVisual(layer).TransformPoint(new Point(0, 0));
+            r = area.TransformToVisual(root).TransformBounds(new Rect(0, 0, area.ActualWidth, area.ActualHeight));
         }
         catch (ArgumentException)
         {
             return;
         }
-        hoverBand ??= new Border();
-        hoverBand.Width = row.ActualWidth + 16;
-        hoverBand.Height = height;
-        hoverBand.CornerRadius = new CornerRadius(radius);
-        hoverBand.Background = Theme.Solid(Theme.TextC(alpha));
-        Canvas.SetLeft(hoverBand, at.X - 8);
-        Canvas.SetTop(hoverBand, at.Y);
-        if (hoverBand.Parent == null) layer.Children.Add(hoverBand);
+        if (r.Contains(p)) return;
+        hoveredQuotaRow = null;
+        HideBand(ref hoverBand);
+        HideTooltip();
     }
 
-    private void HideBand()
+    /// <summary>The selected row's band, and a hovered row's, once the row has its place (a rebuild, a CI scene).</summary>
+    private void LightWhenPlaced(FrameworkElement row, Provider provider)
     {
-        if (hoverBand?.Parent is Canvas layer) layer.Children.Remove(hoverBand);
-    }
-
-    /// <summary>「5h 12%」: label 11, number 13 medium, the percent sign dimmer unless the number is coloured (Mac ModernMeterChip).</summary>
-    private static TextBlock Chip(string label, double percent, QuotaDisplayMode mode, PaceTone tone) => Theme.Block(
-        Theme.R(label, 11, Face.Mono, Wt.Regular, Theme.Secondary),
-        Theme.Gap(4),
-        Theme.R(QuotaFormat.Percent(percent, mode), 13, Face.Mono, Wt.Medium, Toned(tone, Theme.Text), -0.26),
-        Theme.R("%", 13, Face.Mono, Wt.Regular, tone == PaceTone.Neutral ? Theme.Tertiary : Toned(tone, Theme.Text)));
-
-    /// <summary>「超额 17%」 with the number in the number face; other comments as they are (Mac ModernCommentText).</summary>
-    private static TextBlock CommentText(string text, Brush brush, out bool mixed)
-    {
-        var parts = text.Split(' ', 2);
-        mixed = parts.Length == 2 && parts[1].Any(char.IsDigit);
-        var tb = mixed
-            ? Theme.Block(Theme.R(parts[0], 11), Theme.Gap(3), Theme.R(parts[1], 11, Face.Mono))
-            : Theme.Block(Theme.R(text, 11));
-        tb.Foreground = brush;
-        return tb;
-    }
-
-    /// <summary>「其余 N 个」 (132c, 132d): the folded subscriptions' marks and their summary, on 偏快's line.</summary>
-    private static Grid Remainder(OverviewRemainder rest)
-    {
-        var g = new Grid { Width = Theme.RightColumnWidth, Height = 18 };
-        var label = Theme.Block(
-            Theme.R("其余 ", 13, Face.Text, Wt.Medium),
-            Theme.R(rest.Providers.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), 13, Face.Mono, Wt.Medium),
-            Theme.R(" 个", 13, Face.Text, Wt.Medium));
-        label.Foreground = Theme.Secondary;
-        g.Children.Add(Theme.AtBaseline(label, Theme.BaselineIn(18, (13, Face.Text), (13, Face.Mono))));
-
-        var marks = new StackPanel
+        void Place(object? sender, object e)
         {
-            Orientation = Orientation.Horizontal, Spacing = 8,
-            HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, Theme.RightColumnWidth - Gauges.OverviewBarWidth, 0),
-        };
-        foreach (var p in rest.Providers)
-        {
-            var holder = new Grid { Width = 14, Height = 14, Background = Theme.Transparent };
-            holder.Children.Add(QuotaIcons.Glyph(p, 14, Theme.Tertiary));
-            ToolTipService.SetToolTip(holder, p.DisplayName());
-            marks.Children.Add(holder);
+            if (shownQuota is not { Selectable: true } quota) return;
+            if (quota.Selected == provider) ShowRowBand(provider, ref selectBand, 0.1);
+            if (hoveredQuotaRow == provider && quota.Selected != provider) ShowRowBand(provider, ref hoverBand, 0.06);
         }
-        g.Children.Add(marks);
-
-        var summary = Theme.T(rest.Summary ?? "", 11, Face.Text, Wt.Regular, Toned(rest.Tone, Theme.Secondary));
-        g.Children.Add(Theme.AtBaseline(summary, Theme.BaselineIn(18, (11, Face.Text)), HorizontalAlignment.Right));
-        return g;
+        row.SizeChanged += (s, e) => Place(s, e);
     }
 
-    // -- one subscription (131b–131d, 132g, 132i–132r) ------------------------------------------
+    // -- the tile and its badge -----------------------------------------------------------------
 
-    private UIElement QuotaDetail(QuotaSubscriptionDisplay d, QuotaPanelDisplay quota)
+    /// <summary>Mac <c>ModernQuotaAppTile</c>: the mark on a 7 %-text rounded square, the badge on its top right corner.</summary>
+    private static Grid Tile(QuotaSubscriptionDisplay row)
     {
-        var g = new Grid { MinHeight = Theme.CardBodyHeight };
-        var ring = new Grid
+        var tile = new Grid { Width = TileSize, Height = TileSize };
+        tile.Children.Add(new Border { CornerRadius = new CornerRadius(7), Background = Theme.Solid(Theme.TextC(0.07)) });
+        var glyph = QuotaIcons.Glyph(row.Provider, TileGlyph, Theme.Strong);
+        glyph.HorizontalAlignment = HorizontalAlignment.Center;
+        glyph.VerticalAlignment = VerticalAlignment.Center;
+        tile.Children.Add(glyph);
+        if (row.TileAttention is { } attention)
         {
-            Width = Gauges.RingSize, Height = Gauges.RingSize,
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
-            Margin = new Thickness(-7, 0, 0, 0),
-        };
-        ring.Children.Add(Gauges.Ring(Gauge.Of(d.Outer, d.Mode), Gauge.Of(d.Inner, d.Mode), d.Outer == null && d.Inner == null));
-        ring.Children.Add(RingCenter(d));
-        g.Children.Add(ring);
-
-        // The column is centred in the ring's height and grows past it (SwiftUI minHeight + .leading).
-        var column = new StackPanel
-        {
-            Width = Theme.RightColumnWidth,
-            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(Theme.LeadingColumnWidth, 0, 0, 0),
-        };
-        column.Children.Add(DetailHeader(d));
-        if (d.Rows.Count == 0) column.Children.Add(DetailMessage(d, quota));
-        else AddAllowances(column, d);
-        g.Children.Add(column);
-        return g;
-    }
-
-    private static UIElement RingCenter(QuotaSubscriptionDisplay d)
-    {
-        var g = new Grid { Width = Gauges.RingSize, Height = Gauges.RingSize };
-        if (d.ShowsSkeleton)
-        {
-            var spinner = Gauges.RingSpinner();
-            spinner.HorizontalAlignment = HorizontalAlignment.Center;
-            spinner.VerticalAlignment = VerticalAlignment.Center;
-            g.Children.Add(spinner);
+            // The badge's top right on the tile's, moved out by 0.41 of the dot each way.
+            var badge = CornerBadge(attention, Theme.BadgeRing);
+            badge.HorizontalAlignment = HorizontalAlignment.Right;
+            badge.VerticalAlignment = VerticalAlignment.Top;
+            double shift = BadgeDot * 0.41;
+            badge.Margin = new Thickness(0, -shift, -shift, 0);
+            tile.Children.Add(badge);
         }
-        else if (d.RingCenter is { } center && center.Percent(d.Mode) is double percent)
-        {
-            // 60 DIP (number 44, gap 2, caption 14) centred, 1 DIP low: the caption hangs under the number.
-            double top = (Gauges.RingSize - 60) / 2 + 1;
-            var number = Theme.Block(
-                Theme.R(QuotaFormat.Percent(percent, d.Mode), 44, Face.Mono, Wt.Light, Toned(center.Tone, Theme.Text), -2.64),
-                Theme.Gap(2),
-                Theme.R("%", 22, Face.Mono, Wt.Light, Theme.Secondary));
-            g.Children.Add(Theme.AtBaseline(number, top + BigBaseline, HorizontalAlignment.Center));
-            var caption = Theme.Block(Theme.R(center.Label, 11, Face.Mono), Theme.Gap(4), Theme.R(d.Mode.Title(), 11, Face.Text, Wt.Regular, null, 1.1));
-            caption.Foreground = Theme.Secondary;
-            g.Children.Add(Theme.AtBaseline(caption, top + 46 + Theme.BaselineIn(14, (11, Face.Mono), (11, Face.Text)), HorizontalAlignment.Center));
-        }
-        else
-        {
-            g.Children.Add(new Border
-            {
-                Width = 22, Height = 2, CornerRadius = new CornerRadius(1), Background = Theme.Solid(Theme.TextC(0.3)),
-                HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
-            });
-        }
-        return g;
-    }
-
-    /// <summary>Mark, name, plan; 重置券 at the right. 22 DIP, 1.5 DIP low, 10 DIP above the rows.</summary>
-    private static Grid DetailHeader(QuotaSubscriptionDisplay d)
-    {
-        var g = new Grid { Height = 32 };
-        bool credits = d.ResetCreditsCount is > 0;
-        double baseline = 1.5 + Theme.BaselineFor(22, credits ? 13 : Theme.Ascent(13, Face.Text), credits ? 5 : Theme.Descent(13, Face.Text));
-        g.Children.Add(Theme.At(QuotaIcons.Glyph(d.Provider, 15, Theme.Strong), 0, baseline - 4.5 - 7.5));
-        var title = Theme.Block(Theme.R(d.Provider.DisplayName(), 13, Face.Text, Wt.SemiBold, Theme.Text, -0.13));
-        if (d.PlanLabel is { } plan)
-        {
-            title.Inlines.Add(Theme.Gap(7));
-            title.Inlines.Add(Theme.R(plan, 11, Face.Text, Wt.Regular, Theme.Secondary));
-        }
-        g.Children.Add(Theme.At(Theme.AtBaseline(title, baseline), 22, 0));
-        if (credits)
-        {
-            var text = Theme.Block(Theme.R("重置券", 11), Theme.Gap(4), Theme.R("×" + d.ResetCreditsCount, 11, Face.Mono));
-            text.Foreground = Theme.Strong;
-            var inside = new Grid { Height = 18 };
-            inside.Children.Add(Theme.AtBaseline(text, Theme.BaselineIn(18, (11, Face.Text), (11, Face.Mono))));
-            var capsule = new Border
-            {
-                Height = 18, CornerRadius = new CornerRadius(9), Padding = new Thickness(8, 0, 8, 0),
-                Background = Theme.Solid(Theme.TextC(0.08)), Child = inside,
-                HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top,
-                Margin = new Thickness(0, baseline - 13, 0, 0),
-            };
-            g.Children.Add(capsule);
-        }
-        return g;
-    }
-
-    private void AddAllowances(StackPanel column, QuotaSubscriptionDisplay d)
-    {
-        var shown = quotaExpanded ? d.Rows : d.CompactRows;
-        double widest = shown.Count == 0 ? 0 : shown.Max(m => Theme.ApproximateWidth(m.Label, 11));
-        double labelWidth = Math.Max(28, Math.Ceiling(widest + 7));
-        foreach (var m in shown) column.Children.Add(AllowanceRow(m, d.Provider, d.Mode, labelWidth));
-        if (d.FoldedCount > 0) column.Children.Add(FoldButton(d));
-        if (d.SourceNote is { } note) column.Children.Add(SourceNote(note, d.RecordTimeText(TimeZoneInfo.Local, System.Globalization.CultureInfo.GetCultureInfo("zh-CN"))));
+        return tile;
     }
 
     /// <summary>
-    /// One allowance: label, selected percentage, forecast and reset. Hovering (or
-    /// the keyboard on it) lights the row and hangs its tooltip under it.
+    /// Mac <c>ModernCornerBadge</c>: a pale yellow dot with a dark 「!」 when an
+    /// allowance needs a look; grey with a pause mark when reading is paused,
+    /// grey with 「!」 when the numbers are an older reading. A ring of the
+    /// card's tone cuts it out of the tile.
     /// </summary>
-    private FrameworkElement AllowanceRow(QuotaPanelMeter m, Provider provider, QuotaDisplayMode mode, double labelWidth)
+    private static Grid CornerBadge(QuotaAttention attention, Brush ring)
     {
-        const double width = Theme.RightColumnWidth;
-        var g = new Grid { Height = 32, Width = width, Background = Theme.Transparent };
-        g.Children.Add(Theme.RuleLine());
-        double baseline = 1 + Theme.BaselineIn(31, (13, Face.Mono), (11, Face.Mono), (11, Face.Text));
-        var label = Theme.T(m.Label, 11, Face.Mono, Wt.Regular, Theme.Secondary);
-        label.MaxWidth = labelWidth;
-        label.TextTrimming = TextTrimming.Clip;
-        g.Children.Add(Theme.AtBaseline(label, baseline));
-
-        string spoken;
-        if (m.Percent(mode) is double percent)
+        double outer = BadgeDot + 3, c = outer / 2;
+        var g = new Grid { Width = outer, Height = outer, IsHitTestVisible = false };
+        g.Children.Add(new Ellipse { Width = outer, Height = outer, Fill = ring });
+        g.Children.Add(new Ellipse
         {
-            string text = QuotaFormat.Percent(percent, mode);
-            var number = Theme.Block(
-                Theme.R(text, 13, Face.Mono, Wt.Medium, Theme.Text, -0.26),
-                Theme.R("%", 13, Face.Mono, Wt.Regular, Theme.Tertiary));
-            g.Children.Add(Theme.At(Theme.AtBaseline(number, baseline), labelWidth, 0));
-
-            string? reset = QuotaFormat.Reset(m, TimeZoneInfo.Local);
-            double resetWidth = 0;
-            if (reset != null)
-            {
-                var resetText = Theme.Mixed(reset, 11, Theme.Secondary);
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top };
-                var icon = QuotaIcons.ArrowClockwise(Theme.Secondary);
-                icon.VerticalAlignment = VerticalAlignment.Top;
-                icon.Margin = new Thickness(0, baseline - 10.35, 0, 0);
-                row.Children.Add(icon);
-                row.Children.Add(Theme.AtBaseline(resetText, baseline));
-                g.Children.Add(row);
-                resetText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-                resetWidth = resetText.DesiredSize.Width + 4 + icon.Width;
-            }
-
-            string forecast = m.Prediction?.Text ?? "";
-            var prediction = Theme.T(forecast, 11, Face.Text, Wt.Regular, Toned(m.Tone, Theme.Secondary));
-            prediction.TextTrimming = TextTrimming.CharacterEllipsis;
-            prediction.MaxWidth = Math.Max(0, width - labelWidth - 52 - 8 - resetWidth);
-            g.Children.Add(Theme.At(Theme.AtBaseline(prediction, baseline), labelWidth + 52, 0));
-            spoken = $"{m.Label} {mode.Title()} {text}%" + (forecast.Length > 0 ? "，" + forecast : "")
-                + (reset != null ? "，" + (reset.Contains(':') ? reset + " 重置" : reset + "重置") : "");
+            Width = BadgeDot, Height = BadgeDot,
+            Fill = attention == QuotaAttention.Alert ? Theme.Attention : Theme.BadgeMuted,
+            HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+        });
+        var mark = new Canvas { Width = outer, Height = outer };
+        if (attention == QuotaAttention.Paused)
+        {
+            foreach (double x in new[] { c - 1.55, c + 0.45 })
+                mark.Children.Add(new Path { Data = new RectangleGeometry { Rect = new Rect(x, c - 1.6, 1.1, 3.2) }, Fill = Theme.BadgeMark });
         }
         else
         {
-            var message = Theme.T(m.Message ?? "", 11, Face.Text, Wt.Regular, Theme.Secondary);
-            g.Children.Add(Theme.At(Theme.AtBaseline(message, baseline), labelWidth, 0));
-            spoken = $"{m.Label} {m.Message}";
+            mark.Children.Add(Geo.Stroke(Geo.Geometry(Geo.Poly(false, c, c - 2.3, c, c + 0.5)), Theme.BadgeMark, 1.35));
+            var dot = new Ellipse { Width = 1.5, Height = 1.5, Fill = Theme.BadgeMark };
+            Canvas.SetLeft(dot, c - 0.75);
+            Canvas.SetTop(dot, c + 1.45);
+            mark.Children.Add(dot);
         }
-
-        // Not a button (a click does nothing): a focus stop that reads the row and shows its tooltip.
-        var holder = new InfoRow { Content = g, IsTabStop = true, UseSystemFocusVisuals = true };
-        AutomationProperties.SetName(holder, spoken);
-        Focusable(holder, $"allowance-{provider}-{m.Id}");
-        var tip = QuotaFormat.Tooltip(m);
-        void Light(bool on)
-        {
-            if (on)
-            {
-                hoveredDetailRow = m.Id;
-                ShowBand(holder, 32, 6, 0.05);
-                Note("hover allowance-" + m.Id, "");
-                if (tip == null) return;
-                ShowTooltip(holder, tip);
-                if (tooltipBlock != null) Note("tooltip allowance-" + m.Id, "");
-            }
-            else if (hoveredDetailRow == m.Id)
-            {
-                hoveredDetailRow = null;
-                HideBand();
-                HideTooltip();
-            }
-        }
-        holder.PointerEntered += (_, _) => Light(true);
-        holder.PointerExited += (_, _) => { if (holder.FocusState != FocusState.Keyboard) Light(false); };
-        holder.PointerCanceled += (_, _) => Light(false);
-        holder.GotFocus += (_, _) => { if (holder.FocusState == FocusState.Keyboard) Light(true); };
-        holder.LostFocus += (_, _) => Light(false);
-        if (hoveredDetailRow == m.Id)
-        {
-            if (tip != null) tooltip = (holder, tip);
-            // Placed once the row has its size (a CI scene opens with it hovered).
-            holder.SizeChanged += (_, _) =>
-            {
-                if (hoveredDetailRow != m.Id) return;
-                ShowBand(holder, 32, 6, 0.05);
-                if (tooltip is { } t && t.Row == holder) PlaceTooltip();
-            };
-        }
-        return holder;
+        g.Children.Add(mark);
+        return g;
     }
 
-    /// <summary>「另有 N 项」 / 「收起」 under the third row.</summary>
-    private Button FoldButton(QuotaSubscriptionDisplay d)
+    // -- bars -----------------------------------------------------------------------------------
+
+    private abstract record MeterContent
     {
-        var g = new Grid { Height = 20, Width = Theme.RightColumnWidth, Background = Theme.Transparent };
-        g.Children.Add(Theme.RuleLine());
-        var text = quotaExpanded
-            ? Theme.Block(Theme.R("收起", 11))
-            : Theme.Block(Theme.R("另有 ", 11), Theme.R(d.FoldedCount.ToString(System.Globalization.CultureInfo.InvariantCulture), 11, Face.Mono), Theme.R(" 项", 11));
-        text.Foreground = Theme.Secondary;
-        double baseline = quotaExpanded
-            ? 1 + 2 + Theme.BaselineFor(17, Theme.Ascent(11, Face.Text), Theme.Descent(11, Face.Text))
-            : 1 + 2 + Theme.BaselineFor(17, Theme.Ascent(11, Face.Mono), Theme.Descent(11, Face.Mono));
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Top };
-        line.Children.Add(Theme.AtBaseline(text, baseline));
-        var chevronBrush = Theme.Solid(Theme.TextC(0.62));
-        var chevron = Icons.Chevron(quotaExpanded, chevronBrush, 6.2);
-        chevron.VerticalAlignment = VerticalAlignment.Top;
-        chevron.Margin = new Thickness(0, 11.5 - chevron.Height / 2, 0, 0);
-        line.Children.Add(chevron);
-        g.Children.Add(line);
-        string name = quotaExpanded ? "收起" : $"另有 {d.FoldedCount} 项";
-        return Bare(g, "fold", name, () =>
+        public sealed record Bar(QuotaPanelMeter Meter) : MeterContent;
+        /// <summary>The whole subscription has no numbers: one sentence in the label's place, a dim bar under it.</summary>
+        public sealed record Message(string Text, Brush Brush) : MeterContent;
+        public sealed record Skeleton : MeterContent;
+    }
+
+    private static List<MeterContent> MeterContents(QuotaSubscriptionDisplay row)
+    {
+        if (row.ShowsSkeleton) return [new MeterContent.Skeleton()];
+        if (row.RowWindows.Count == 0)
+            return [new MeterContent.Message(row.EmptyRowMessage ?? "", row.StrongMessage ? Theme.Strong : Theme.Secondary)];
+        return row.RowWindows.Select(m => (MeterContent)new MeterContent.Bar(m)).ToList();
+    }
+
+    /// <summary>
+    /// Mac <c>ModernQuotaMeter</c>: a 15 DIP line with the label at the left
+    /// and 「88%」 at the right, then the bar on the 13 DIP line under it, 2 DIP
+    /// above its bottom.
+    /// </summary>
+    private static Grid Meter(MeterContent content, QuotaSubscriptionDisplay row, double width, double fixWidth)
+    {
+        var g = new Grid { Width = width, Height = RowHeight };
+        const double barTop = RowNameLine + RowBarLine - 2 - Gauges.BarHeight;
+        switch (content)
         {
-            quotaExpanded = !quotaExpanded;
-            hoveredDetailRow = null;
-            ShellLog.Write($"quota rows {(quotaExpanded ? "unfolded" : "folded")}");
+            case MeterContent.Bar(var meter):
+            {
+                double baseline = Theme.BaselineIn(RowNameLine, (11, Face.Mono), (13, Face.Mono));
+                g.Children.Add(Theme.AtBaseline(Theme.T(meter.Label, 11, Face.Mono, Wt.Regular, Theme.Secondary), baseline));
+                if (meter.Percent(row.Mode) is double percent)
+                {
+                    var chip = Theme.Block(
+                        Theme.R(QuotaFormat.Percent(percent, row.Mode), 13, Face.Mono, Wt.Medium, Theme.Text, -0.26),
+                        Theme.R("%", 13, Face.Mono, Wt.Regular, Theme.Tertiary));
+                    g.Children.Add(Theme.AtBaseline(chip, baseline, HorizontalAlignment.Right));
+                }
+                g.Children.Add(Theme.At(Gauges.Bar(Gauge.Of(meter, row.Mode), width), 0, barTop));
+                break;
+            }
+            case MeterContent.Message(var text, var brush):
+            {
+                var said = Theme.T(text, 11, Face.Text, Wt.Regular, brush);
+                said.TextTrimming = TextTrimming.CharacterEllipsis;
+                said.MaxWidth = Math.Max(0, width - fixWidth);
+                g.Children.Add(Theme.AtBaseline(said, Theme.BaselineIn(RowNameLine, (11, Face.Text), (13, Face.Mono))));
+                g.Children.Add(Theme.At(Gauges.Bar(null, width), 0, barTop));
+                break;
+            }
+            default:
+            {
+                // A block where the label will be and a flat bar (46).
+                double baseline = Theme.BaselineFor(RowNameLine, Theme.Ascent(13, Face.Mono), Theme.Descent(13, Face.Mono));
+                g.Children.Add(Theme.At(new Border { Width = 50, Height = 9, CornerRadius = new CornerRadius(3), Background = Theme.Placeholder }, 0, baseline - 9));
+                g.Children.Add(Theme.At(new Border { Width = width, Height = 5, CornerRadius = new CornerRadius(3), Background = Theme.Placeholder }, 0, RowHeight - 2 - 5));
+                break;
+            }
+        }
+        return g;
+    }
+
+    // -- 「其余 N 个」 (04, 07, 49, 50) ---------------------------------------------------------
+
+    /// <summary>
+    /// Mac <c>ModernQuotaRemainder</c>: the chevron, 「其余 N 个」 and, folded,
+    /// the badge any of them needs (an alert first) in the name column, then
+    /// the folded subscriptions' marks. A click opens the box under it;
+    /// pointing at it while folded shows what is inside.
+    /// </summary>
+    private Button FoldRow(QuotaRemainder fold)
+    {
+        bool open = quotaFoldOpen;
+        var g = new Grid { Width = CardContentWidth, Height = Disclosure.RowHeight, Background = Theme.Transparent };
+        var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Width = NameWidth, Height = Disclosure.RowHeight, HorizontalAlignment = HorizontalAlignment.Left };
+        var chevron = Disclosure.Chevron(open, Theme.Secondary);
+        name.Children.Add(chevron);
+        var count = Theme.Block(
+            Theme.R("其余 ", 13, Face.Text, Wt.Medium),
+            Theme.R(fold.HiddenRows.Count.ToString(CultureInfo.InvariantCulture), 13, Face.Mono, Wt.Medium),
+            Theme.R(" 个", 13, Face.Text, Wt.Medium));
+        count.Foreground = Theme.Secondary;
+        name.Children.Add(Sized(Theme.AtBaseline(count, Theme.BaselineIn(Disclosure.RowHeight, (13, Face.Text), (13, Face.Mono))), Disclosure.RowHeight));
+        if (!open && fold.BadgeAttention is { } attention)
+        {
+            var badge = CornerBadge(attention, Theme.Transparent);
+            badge.VerticalAlignment = VerticalAlignment.Center;
+            name.Children.Add(badge);
+        }
+        g.Children.Add(name);
+        if (!open)
+        {
+            var marks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(NameWidth, 0, 0, 0) };
+            foreach (var p in fold.Providers) marks.Children.Add(QuotaIcons.Glyph(p, 14, Theme.Tertiary));
+            g.Children.Add(marks);
+        }
+        quotaFoldAnchor = name;
+        quotaFoldRow = g;
+        var first = fold.Providers[0];
+        bool Live() => ReferenceEquals(quotaFoldRow, g);
+        bool Showing() => quotaFloat == first && !quotaRows.ContainsKey(first);
+        void Show(bool keyboard)
+        {
+            if (!Live() || quotaFoldOpen) return;
+            quotaHoverByKeyboard = keyboard;
+            hoveredQuotaRow = null;
+            HideBand(ref hoverBand);
+            quotaFloat = first;
+            Note("hover fold", "");
+            PlaceTooltip();
+            if (tooltipBlock != null) Note("popover fold", "");
+        }
+        var b = Bare(g, "fold", fold.AccessibilityLabel, () =>
+        {
+            quotaFoldOpen = !quotaFoldOpen;
+            if (Showing()) HideTooltip();
+            ShellLog.Write($"quota fold {(quotaFoldOpen ? "opened" : "closed")}");
             Render();
         }, on =>
         {
-            text.Foreground = on ? Theme.Text : Theme.Secondary;
-            foreach (var p in chevron.Children.OfType<Path>()) p.Stroke = on ? Theme.Text : chevronBrush;
+            count.Foreground = on ? Theme.Text : Theme.Secondary;
+            QuotaIcons.Paint(chevron, on ? Theme.Text : Theme.Secondary);
+            if (on) Show(false);
+            else if (Live() && Showing() && !quotaHoverByKeyboard) HideTooltip();
         });
+        AutomationProperties.SetItemStatus(b, open ? "已展开" : "已收起");
+        b.GotFocus += (_, _) => { if (b.FocusState == FocusState.Keyboard) Show(true); };
+        b.LostFocus += (_, _) => { if (Live() && Showing() && quotaHoverByKeyboard) HideTooltip(); };
+        return b;
     }
 
-    /// <summary>Where kept numbers came from and why (132q); Claude Desktop's record also says when it was written.</summary>
-    private static Grid SourceNote(string note, string? recordTime)
+    // -- the band under a hovered or selected row ------------------------------------------------
+
+    /// <summary>
+    /// The light band under a row, reaching 8 DIP past it on both sides and
+    /// half the gap above and below (Mac: the row's background with negative
+    /// padding). It lies on a layer behind the card interior, or behind the
+    /// folded box's rows, placed from the row, so nothing clips it to the row.
+    /// </summary>
+    private void ShowRowBand(Provider provider, ref Border? band, double alpha)
     {
-        var g = new Grid { MinHeight = 22, Width = Theme.RightColumnWidth, Padding = new Thickness(0, 1 + 3.5, 0, 3.5) };
-        g.Children.Add(new Rectangle { Height = 1, Fill = Theme.Rule, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -4.5, 0, 0) });
-        var tb = Theme.T(note, 11, Face.Text, Wt.Regular, Theme.Secondary);
-        if (recordTime != null)
+        if (!quotaRows.TryGetValue(provider, out var entry) || entry.Row.ActualWidth <= 0) return;
+        Point at;
+        try
         {
-            tb.Inlines.Add(new Microsoft.UI.Xaml.Documents.LineBreak());
-            tb.Inlines.Add(Theme.R(recordTime, 11));
+            at = entry.Row.TransformToVisual(entry.Layer).TransformPoint(new Point(0, 0));
         }
-        tb.TextWrapping = TextWrapping.Wrap;
-        tb.MaxLines = recordTime == null ? 2 : 3;
-        tb.TextTrimming = TextTrimming.CharacterEllipsis;
-        tb.LineHeight = Theme.LineHeight(11, Face.Text);
-        tb.LineStackingStrategy = LineStackingStrategy.BlockLineHeight;
-        tb.VerticalAlignment = VerticalAlignment.Center;
-        g.Children.Add(tb);
-        return g;
+        catch (ArgumentException)
+        {
+            return;
+        }
+        if (band?.Parent is Canvas old && old != entry.Layer) old.Children.Remove(band);
+        band ??= new Border { CornerRadius = new CornerRadius(7) };
+        band.Width = entry.Row.ActualWidth + 16;
+        band.Height = entry.Row.ActualHeight;
+        band.Background = Theme.Solid(Theme.TextC(alpha));
+        Canvas.SetLeft(band, at.X - 8);
+        Canvas.SetTop(band, at.Y);
+        if (band.Parent == null) entry.Layer.Children.Add(band);
     }
 
-    /// <summary>Nothing to draw (132m–132p, the special states): the state's title, its reason, 「重试」 or the way to Cursor's sign-in.</summary>
-    private UIElement DetailMessage(QuotaSubscriptionDisplay d, QuotaPanelDisplay quota)
+    private static void HideBand(ref Border? band)
     {
-        const double width = Theme.RightColumnWidth;
-        var g = new Grid();
-        g.Children.Add(Theme.RuleLine());
-        var stack = new StackPanel { Padding = new Thickness(0, 9, 0, 0) };
-        string title = d.DetailTitle ?? "";
-
-        var titleLine = new Grid { MinHeight = 18 };
-        if (d.Action == QuotaAction.CursorSettings)
-        {
-            // Cursor's own login cannot be read: the line leads to the sign-in in Settings.
-            var restBrush = Theme.Solid(Theme.TextC(0.92));
-            var text = Theme.T(title, 13, Face.Text, Wt.Medium, restBrush);
-            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, MinHeight = 18 };
-            var para = Theme.Paragraph(text, 13, Face.Text, width - 6 - 5, 3);
-            para.VerticalAlignment = VerticalAlignment.Center;
-            line.Children.Add(para);
-            var chevron = QuotaIcons.ChevronRight(Theme.Solid(Theme.TextC(0.92 * 0.7)));
-            line.Children.Add(chevron);
-            titleLine.Children.Add(Bare(line, "cursor-signin", title, () => SettingsRequested?.Invoke(new Settings.SettingsDestination.Quotas(Backend.Provider.Cursor, SignIn: true)), on =>
-            {
-                text.Foreground = on ? Theme.Text : restBrush;
-            }));
-        }
-        else
-        {
-            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-            double room = width;
-            if (d.ReadState == ReadState.ReadFailed)
-            {
-                var alert = QuotaIcons.AlertCircle(Theme.RedBrush);
-                alert.VerticalAlignment = VerticalAlignment.Top;
-                alert.Margin = new Thickness(0, Theme.Ascent(13, Face.Text) - 4 - alert.Height / 2, 0, 0);
-                line.Children.Add(alert);
-                room -= alert.Width + 6;
-            }
-            var text = Theme.T(title, 13, Face.Text, Wt.Medium, Toned(d.CommentTone, Theme.Text));
-            line.Children.Add(Theme.Paragraph(text, 13, Face.Text, room, 3));
-            titleLine.Children.Add(line);
-        }
-        stack.Children.Add(titleLine);
-
-        if (d.DetailReason is { } reason)
-        {
-            var r = Theme.Paragraph(Theme.T(reason, 11, Face.Text, Wt.Regular, Theme.Secondary), 11, Face.Text, width, 2);
-            r.Margin = new Thickness(r.Margin.Left, r.Margin.Top + 2, r.Margin.Right, r.Margin.Bottom);
-            stack.Children.Add(r);
-        }
-        if (d.Action == QuotaAction.Retry)
-        {
-            var label = Theme.T("重试", 11, Face.Text, Wt.Medium, Theme.Text);
-            var inside = new Grid { Height = 22 };
-            inside.Children.Add(Theme.AtBaseline(label, Theme.BaselineIn(22, (11, Face.Text))));
-            var capsule = new Border { Height = 22, CornerRadius = new CornerRadius(11), Padding = new Thickness(11, 0, 11, 0), Background = Theme.Chip, Child = inside };
-            var retry = Bare(capsule, "retry", "重试", () => model.RefreshQuotas(d.Provider));
-            retry.Margin = new Thickness(0, 10, 0, 0);
-            retry.IsEnabled = !model.QuotasBusy;
-            if (!retry.IsEnabled) retry.Opacity = 0.5;
-            stack.Children.Add(retry);
-        }
-        g.Children.Add(stack);
-        return g;
+        if (band?.Parent is Canvas layer) layer.Children.Remove(band);
     }
 
-    // -- the allowance tooltip (132r) -------------------------------------------------------------
-
-    private void ShowTooltip(FrameworkElement row, MeterTooltip tip)
-    {
-        tooltip = (row, tip);
-        PlaceTooltip();
-    }
+    // -- the popover (09, 10, 36–48, 49, 50) ----------------------------------------------------
 
     private void HideTooltip()
     {
-        tooltip = null;
+        quotaFloat = null;
         RemoveTooltipBlock();
     }
 
@@ -667,221 +553,249 @@ internal sealed partial class PanelWindow
     }
 
     /// <summary>
-    /// Hangs the tooltip 2 DIP under the row's highlight, right edges aligned;
-    /// above the row when the panel's bottom is too close (Mac ModernTooltipLayout).
+    /// Hangs the popover 6 DIP under the row's icon (or under 「其余 N 个」),
+    /// its left edge 10 DIP left of the icon but no further than 8 DIP past
+    /// the card's text edge (Mac <c>ModernQuotaPopover</c>); above the icon
+    /// when the panel's bottom is too close. A row on screen shows its own
+    /// popover; a folded one shows the fold's.
     /// </summary>
     private void PlaceTooltip()
     {
         RemoveTooltipBlock();
-        if (tooltip is not { } shown || drag?.Active == true) return;
-        var (row, tip) = shown;
-        if (row.XamlRoot == null || row.ActualWidth <= 0) return;
+        if (quotaFloat is not { } owner || shownQuota is not { } quota) return;
+        FrameworkElement anchor;
+        FrameworkElement block;
+        var row = quota.Subscriptions.FirstOrDefault(s => s.Provider == owner);
+        if (row != null && quotaRows.TryGetValue(owner, out var entry))
+        {
+            anchor = entry.Tile;
+            block = RowPopover(row);
+        }
+        else if (quota.Overview.Remainder is { } fold && quotaFoldAnchor != null && !quotaFoldOpen)
+        {
+            anchor = quotaFoldAnchor;
+            block = FoldPopover(fold);
+        }
+        else return;
+        if (anchor.XamlRoot == null || anchor.ActualWidth <= 0) return;
         Rect r;
         try
         {
-            r = row.TransformToVisual(root).TransformBounds(new Rect(0, 0, row.ActualWidth, row.ActualHeight));
+            r = anchor.TransformToVisual(root).TransformBounds(new Rect(0, 0, anchor.ActualWidth, anchor.ActualHeight));
         }
         catch (ArgumentException)
         {
             return;
         }
-        var block = TooltipBlock(tip, out double w, out double h);
-        double inset = 8, right = r.Right + 8;
-        double x = Math.Min(Math.Max(inset, right - w), Math.Max(inset, root.ActualWidth - w - inset));
-        double below = r.Bottom + 2, above = r.Top - 2 - h;
-        double y = below + h + inset <= root.ActualHeight ? below : Math.Max(inset, above);
+        block.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        double w = block.DesiredSize.Width, h = block.DesiredSize.Height, inset = 8;
+        double x = Math.Max(r.Left - 10, Theme.TextInset - 8);
+        x = Math.Max(inset, Math.Min(x, root.ActualWidth - w - inset));
+        double below = r.Bottom + 6, above = r.Top - 6 - h;
+        double y = below + h + inset <= root.ActualHeight || above < inset ? below : above;
         Canvas.SetLeft(block, Math.Round(x));
         Canvas.SetTop(block, Math.Round(y));
         overlay.Children.Add(block);
         tooltipBlock = block;
     }
 
-    /// <summary>The window, then 已使用 / 已过去 / 离重置 and the allowance's own split, on the raised block.</summary>
-    private static FrameworkElement TooltipBlock(MeterTooltip tip, out double width, out double height)
+    /// <summary>The raised block every popover sits on (RecentUsageBlockBackground, 8 DIP corners).</summary>
+    private static FrameworkElement PopoverBlock(UIElement content)
     {
-        width = 156 + 20;
-        height = 7 + 16 + 2 + 16 * tip.Lines.Count + 8;
-        var g = new Grid { Width = width, Height = height };
+        const double radius = 8;
+        var g = new Grid { IsHitTestVisible = false };
         var shadowHost = new Grid();
-        var bg = new Rectangle { RadiusX = 8, RadiusY = 8, Fill = Theme.VerticalGradient(Theme.BlockTop, Theme.BlockBottom) };
+        var bg = new Rectangle { RadiusX = radius, RadiusY = radius, Fill = Theme.VerticalGradient(Theme.BlockTop, Theme.BlockBottom) };
         g.Children.Add(shadowHost);
         g.Children.Add(bg);
-        Gauges.DropShadow(shadowHost, bg, 22, 8, 0.5f);
         g.Children.Add(new Border
         {
-            CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1),
-            BorderBrush = Theme.AbsoluteVerticalGradient(Theme.BlockHighlight, Theme.Clear(Theme.BlockHighlight), 0, 8),
+            CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(1),
+            BorderBrush = Theme.AbsoluteVerticalGradient(Theme.BlockHighlight, Theme.Clear(Theme.BlockHighlight), 0, radius),
         });
-        g.Children.Add(new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), BorderBrush = Theme.Solid(Theme.BlockRim) });
-
-        g.Children.Add(Theme.At(Theme.AtBaseline(Theme.T(tip.Title, 11, Face.Text, Wt.Medium, Theme.Text),
-            7 + Theme.BaselineIn(16, (11, Face.Text))), 10, 0));
-        for (int i = 0; i < tip.Lines.Count; i++)
-        {
-            double top = 7 + 16 + 2 + 16 * i;
-            double baseline = top + Theme.BaselineIn(16, (11, Face.Text), (11, Face.Mono));
-            var valueText = Theme.Mixed(tip.Lines[i].Value, 11, Theme.Text);
-            valueText.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            var label = Theme.T(tip.Lines[i].Label, 11, Face.Text, Wt.Regular, Theme.Secondary);
-            label.MaxWidth = Math.Max(0, 156 - 14 - valueText.DesiredSize.Width);
-            label.TextTrimming = TextTrimming.CharacterEllipsis;
-            g.Children.Add(Theme.At(Theme.AtBaseline(label, baseline), 10, 0));
-            var value = Theme.AtBaseline(valueText, baseline, HorizontalAlignment.Right);
-            value.Margin = new Thickness(0, 0, 10, 0);
-            g.Children.Add(value);
-        }
-        g.IsHitTestVisible = false;
+        g.Children.Add(new Border { CornerRadius = new CornerRadius(radius), BorderThickness = new Thickness(1), BorderBrush = Theme.Solid(Theme.BlockRim) });
+        g.Children.Add(new Border { Padding = new Thickness(11, 8, 11, 9), Child = content });
+        Gauges.DropShadow(shadowHost, bg, 22, 8, 0.5f);
         return g;
     }
 
-    // -- round buttons (133) ----------------------------------------------------------------------
-
-    private sealed class Drag
+    /// <summary>A text placed by its baseline in a line of its own height.</summary>
+    private static Grid PopoverLine(TextBlock tb, double height, double baseline, HorizontalAlignment align = HorizontalAlignment.Left)
     {
-        public required Provider Provider { get; init; }
-        public required Point Start { get; init; }
-        public required Point Grab { get; init; }
-        public bool Active { get; set; }
-        public bool Released { get; set; }
-        public FrameworkElement? Ghost { get; set; }
+        var g = new Grid { Height = height, HorizontalAlignment = align, VerticalAlignment = VerticalAlignment.Top };
+        g.Children.Add(Theme.AtBaseline(tb, baseline, align));
+        return g;
     }
 
-    private Drag? drag;
-    private bool renderPending;
-    private StackPanel? roundButtons;
-    private readonly List<(Provider Provider, FrameworkElement Element)> roundButtonList = [];
+    private static double TextLine(double size) => Theme.LineHeight(size, Face.Text);
+
+    private static Grid PopoverText(string text, double size, Wt weight, Brush brush) =>
+        PopoverLine(Theme.T(text, size, Face.Text, weight, brush), TextLine(size), Theme.Ascent(size, Face.Text));
+
+    /// <summary>「88%」 in the popover: number 12 medium, the sign dimmer.</summary>
+    private static TextBlock PopoverPercent(string text) => Theme.Block(
+        Theme.R(text, 12, Face.Mono, Wt.Medium, Theme.Text),
+        Theme.R("%", 12, Face.Mono, Wt.Regular, Theme.Tertiary));
+
+    /// <summary>The alerts: a title line and a when line each, 9 DIP apart (Mac <c>ModernQuotaPopoverAlerts</c>).</summary>
+    private static StackPanel PopoverAlerts(IReadOnlyList<QuotaPopoverItem> items)
+    {
+        var stack = new StackPanel { Spacing = 9 };
+        foreach (var item in items)
+        {
+            var one = new StackPanel { Spacing = 3 };
+            one.Children.Add(PopoverText(item.Title, 12, Wt.Medium, Theme.Text));
+            if (item.Detail != null) one.Children.Add(PopoverText(item.Detail, 11, Wt.Regular, Theme.Secondary));
+            stack.Children.Add(one);
+        }
+        return stack;
+    }
+
+    private static Rectangle PopoverRule() => new() { Height = 1, Fill = Theme.Hairline, Margin = new Thickness(0, 8, 0, 8) };
 
     /// <summary>
-    /// The round buttons: one per enabled subscription in the order Settings
-    /// keeps. A click opens that subscription; dragging one and dropping it on
-    /// another puts it before that one, past the last puts it last
-    /// (Mac ModernSubscriptionButtons). The native tooltip says name, plan and state.
+    /// Mac <c>ModernQuotaRowPopoverContent</c>: product and plan (重置券 at the
+    /// right), the alerts, then every allowance with its use and reset (a
+    /// split indented under it), and where kept numbers came from.
     /// </summary>
-    private StackPanel RoundButtons(QuotaPanelDisplay quota)
+    private static FrameworkElement RowPopover(QuotaSubscriptionDisplay row)
     {
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
-        roundButtons = buttons;
-        roundButtonList.Clear();
-        foreach (var s in quota.Buttons)
+        var zone = TimeZoneInfo.Local;
+        var stack = new StackPanel();
+        var header = new Grid();
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 14 });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var name = Theme.Block(Theme.R(row.Provider.DisplayName(), 11));
+        if (row.PlanLabel is { } p)
         {
-            bool selected = quota.Detail?.Provider == s.Provider;
-            var provider = s.Provider;
-            var holder = new Grid { Width = Gauges.ButtonSize, Height = Gauges.ButtonSize, Background = Theme.Transparent };
-            holder.Children.Add(Gauges.RoundButtonFace(s, selected, false));
-            var b = Bare(holder, "sub-" + provider, s.ButtonHelp, () =>
-            {
-                if (drag?.Active == true) return;
-                model.Select(provider);
-            }, on =>
-            {
-                holder.Children.Clear();
-                holder.Children.Add(Gauges.RoundButtonFace(s, selected, on));
-            }, s.ButtonHelp);
-            if (selected) AutomationProperties.SetItemStatus(b, "已选中");
-            b.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => DragPressed(provider, b, e)), true);
-            b.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => DragMoved(s, e)), true);
-            b.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) => DragReleased(e)), true);
-            b.PointerCaptureLost += (_, _) =>
-            {
-                var lost = drag;
-                DispatcherQueue.TryEnqueue(() => { if (drag == lost && lost is { Released: false }) EndDrag(); });
-            };
-            buttons.Children.Add(b);
-            roundButtonList.Add((provider, b));
+            name.Inlines.Add(Theme.Gap(5));
+            name.Inlines.Add(Theme.R(p, 11));
         }
-        return buttons;
+        name.Foreground = Theme.Secondary;
+        header.Children.Add(PopoverLine(name, TextLine(11), Theme.Ascent(11, Face.Text)));
+        if (row.ResetCreditsCount is int credits and > 0)
+        {
+            var c = PopoverText($"重置券 {credits} 张", 11, Wt.Regular, Theme.Secondary);
+            Grid.SetColumn(c, 2);
+            header.Children.Add(c);
+        }
+        stack.Children.Add(header);
+        var alerts = row.PopoverAlerts(zone);
+        if (alerts.Count > 0)
+        {
+            var a = PopoverAlerts(alerts);
+            a.Margin = new Thickness(0, 7, 0, 0);
+            stack.Children.Add(a);
+        }
+        if (row.Rows.Count > 0)
+        {
+            stack.Children.Add(PopoverRule());
+            stack.Children.Add(AllowanceTable(row, zone));
+        }
+        var note = row.SourceNote;
+        var recordTime = row.RecordTimeText(zone, CultureInfo.GetCultureInfo("zh-CN"));
+        foreach (var line in new[] { note, recordTime }.OfType<string>())
+        {
+            var t = PopoverText(line, 11, Wt.Regular, Theme.Secondary);
+            t.Margin = new Thickness(0, line == note ? 8 : 0, 0, 0);
+            stack.Children.Add(t);
+        }
+        return PopoverBlock(stack);
     }
 
-    private void DragPressed(Provider provider, Button b, PointerRoutedEventArgs e)
+    /// <summary>The allowances: label, use (right-aligned), reset; 14 DIP between columns, 6 between rows.</summary>
+    private static Grid AllowanceTable(QuotaSubscriptionDisplay row, TimeZoneInfo zone)
     {
-        var point = e.GetCurrentPoint(root);
-        if (!point.Properties.IsLeftButtonPressed) return;
-        var local = e.GetCurrentPoint(b).Position;
-        drag = new Drag { Provider = provider, Start = point.Position, Grab = local };
-    }
-
-    private void DragMoved(QuotaSubscriptionDisplay s, PointerRoutedEventArgs e)
-    {
-        if (drag is not { } d || d.Provider != s.Provider) return;
-        var p = e.GetCurrentPoint(root).Position;
-        if (!d.Active)
+        var grid = new Grid { ColumnSpacing = 14, RowSpacing = 6 };
+        for (int i = 0; i < 3; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        double height = Math.Max(Theme.LineHeight(12, Face.Mono), TextLine(11));
+        double baseline = Theme.BaselineIn(height, (11, Face.Mono), (12, Face.Mono), (11, Face.Text));
+        int r = 0;
+        void Add(FrameworkElement e, int column, int span = 1)
         {
-            if (Math.Abs(p.X - d.Start.X) < 4 && Math.Abs(p.Y - d.Start.Y) < 4) return;
-            d.Active = true;
-            var ghost = Gauges.RoundButtonFace(s, false, false);
-            ghost.Opacity = 0.8;
-            d.Ghost = ghost;
-            HideTooltip();
-            overlay.Children.Add(ghost);
-            ShellLog.Write($"drag start {s.Provider}");
+            Grid.SetRow(e, r);
+            Grid.SetColumn(e, column);
+            Grid.SetColumnSpan(e, span);
+            grid.Children.Add(e);
         }
-        if (d.Ghost != null)
+        foreach (var m in row.Rows)
         {
-            Canvas.SetLeft(d.Ghost, p.X - d.Grab.X);
-            Canvas.SetTop(d.Ghost, p.Y - d.Grab.Y);
-        }
-    }
-
-    private void DragReleased(PointerRoutedEventArgs e)
-    {
-        if (drag is not { } d) return;
-        d.Released = true;
-        if (d.Active && roundButtons != null)
-        {
-            var p = e.GetCurrentPoint(roundButtons).Position;
-            if (TryDropTarget(p, out var before))
-            {
-                ShellLog.Write($"drop {d.Provider} before {(before?.ToString() ?? "end")}");
-                model.MoveSubscription(d.Provider, before);
-            }
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Add(PopoverLine(Theme.T(m.Label, 11, Face.Mono, Wt.Regular, Theme.Secondary), height, baseline), 0);
+            if (m.Percent(row.Mode) is double percent)
+                Add(PopoverLine(PopoverPercent(QuotaFormat.Percent(percent, row.Mode)), height, baseline, HorizontalAlignment.Right), 1);
             else
-            {
-                ShellLog.Write($"drop {d.Provider} outside");
-            }
+                Add(PopoverLine(Theme.T(m.Message ?? "—", 11, Face.Text, Wt.Regular, Theme.Secondary), height, baseline), 1);
+            if (QuotaFormat.ResetText(m, m.Remaining == 0, zone) is { } reset)
+                Add(PopoverLine(Theme.T(reset, 11, Face.Text, Wt.Regular, Theme.Secondary), height, baseline), 2);
+            r++;
+            var breakdown = QuotaFormat.BreakdownLines(m);
+            if (breakdown.Count == 0) continue;
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            var lines = new StackPanel { Spacing = 3, Margin = new Thickness(10, 0, 0, 0) };
+            foreach (var line in breakdown) lines.Children.Add(PopoverText(line, 11, Wt.Regular, Theme.Secondary));
+            Add(lines, 0, 3);
+            r++;
         }
-        EndDrag();
+        return grid;
     }
 
     /// <summary>
-    /// Where a drop at <paramref name="p"/> (in the buttons' coordinates)
-    /// lands: on a button → before it; on the row's free width past the last
-    /// button → last; anywhere else → no drop.
+    /// Mac <c>ModernQuotaRemainderPopoverContent</c>: the folded rows' alerts
+    /// with their names, then one line each: name and its bars' numbers, or
+    /// its state.
     /// </summary>
-    private bool TryDropTarget(Point p, out Provider? before)
+    private static FrameworkElement FoldPopover(QuotaRemainder fold)
     {
-        before = null;
-        if (p.Y < -10 || p.Y > Gauges.ButtonSize + 10 || roundButtonList.Count == 0 || roundButtons == null) return false;
-        foreach (var (provider, element) in roundButtonList)
+        var zone = TimeZoneInfo.Local;
+        var stack = new StackPanel();
+        var alerts = fold.PopoverAlerts(zone);
+        if (alerts.Count > 0)
         {
-            var at = element.TransformToVisual(roundButtons).TransformPoint(new Point(0, 0));
-            if (p.X >= at.X - 3 && p.X <= at.X + element.ActualWidth + 3)
+            stack.Children.Add(PopoverAlerts(alerts));
+            stack.Children.Add(PopoverRule());
+        }
+        int slots = fold.SlotCount;
+        var grid = new Grid { ColumnSpacing = 12, RowSpacing = 6 };
+        for (int i = 0; i <= slots; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        double height = Math.Max(Theme.LineHeight(12, Face.Mono), TextLine(12));
+        double baseline = Theme.BaselineIn(height, (12, Face.Text), (12, Face.Mono), (11, Face.Mono));
+        for (int r = 0; r < fold.HiddenRows.Count; r++)
+        {
+            var row = fold.HiddenRows[r];
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            void Add(FrameworkElement e, int column)
             {
-                before = provider;
-                return true;
+                Grid.SetRow(e, r);
+                Grid.SetColumn(e, column);
+                grid.Children.Add(e);
+            }
+            Add(PopoverLine(Theme.T(row.Provider.DisplayName(), 12, Face.Text, Wt.Medium, Theme.Text), height, baseline), 0);
+            var windows = row.RowWindows;
+            for (int slot = 0; slot < slots; slot++)
+            {
+                if (slot < windows.Count && windows[slot].Percent(row.Mode) is double percent)
+                {
+                    var cell = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+                    cell.Children.Add(PopoverLine(Theme.T(windows[slot].Label, 11, Face.Mono, Wt.Regular, Theme.Secondary), height, baseline));
+                    cell.Children.Add(PopoverLine(PopoverPercent(QuotaFormat.Percent(percent, row.Mode)), height, baseline));
+                    Add(cell, slot + 1);
+                }
+                else if (slot == 0)
+                {
+                    Add(PopoverLine(Theme.T(row.Comment ?? row.StateTitle ?? "", 11, Face.Text, Wt.Regular, Theme.Secondary), height, baseline), 1);
+                }
             }
         }
-        // The free width between the last button and the gear.
-        var last = roundButtonList[^1].Element;
-        double end = last.TransformToVisual(roundButtons).TransformPoint(new Point(last.ActualWidth, 0)).X;
-        double rowX = roundButtons.TransformToVisual(root).TransformPoint(new Point(0, 0)).X;
-        return p.X > end && p.X + rowX < Theme.PanelWidth - Theme.TextInset - 22;
-    }
-
-    private void EndDrag()
-    {
-        if (drag?.Ghost is { } ghost) overlay.Children.Remove(ghost);
-        drag = null;
-        if (renderPending)
-        {
-            renderPending = false;
-            Render();
-        }
+        stack.Children.Add(grid);
+        return PopoverBlock(stack);
     }
 }
 
 /// <summary>
-/// A row that only reports (an allowance): a keyboard stop Narrator reads as
-/// text, not a button, since a click does nothing.
+/// A row that only reports (the one subscription, nothing to pick): a
+/// keyboard stop Narrator reads as text, not a button, since a click does nothing.
 /// </summary>
 internal sealed partial class InfoRow : UserControl
 {
@@ -892,7 +806,7 @@ internal sealed partial class InfoRow : UserControl
         protected override Microsoft.UI.Xaml.Automation.Peers.AutomationControlType GetAutomationControlTypeCore() =>
             Microsoft.UI.Xaml.Automation.Peers.AutomationControlType.Text;
 
-        protected override string GetClassNameCore() => "QuotaAllowanceRow";
+        protected override string GetClassNameCore() => "QuotaRow";
 
         protected override bool IsKeyboardFocusableCore() => true;
     }
@@ -913,20 +827,6 @@ internal static class QuotaIcons
     {
         const double h = 7, w = 3.85;
         return Box(w, h, Geo.Stroke(Geo.Geometry(Geo.Poly(false, 0.4, 0.6, w - 0.4, h / 2, 0.4, h - 0.6)), brush, 1.25));
-    }
-
-    /// <summary>
-    /// SF "arrow.clockwise" at 10 pt medium, in its 10.45 × 12 layout box: a
-    /// circle open at the upper right, an open arrowhead at 12 o'clock
-    /// pointing on (measured on the symbol drawn at 10×).
-    /// </summary>
-    public static Canvas ArrowClockwise(Brush brush)
-    {
-        const double cx = 5.2, cy = 7.4, r = 3.7, w = 1.1;
-        var arc = Geo.Stroke(Geo.Arc(cx, cy, r, 95, 360), brush, w);
-        double tx = cx + 2.1, ty = cy - r;
-        var head = Geo.Stroke(Geo.Geometry(Geo.Poly(false, tx - 2.3, ty - 2.3, tx, ty, tx - 2.3, ty + 2.3)), brush, w);
-        return Box(10.45, 12, arc, head);
     }
 
     /// <summary>
@@ -986,17 +886,5 @@ internal static class QuotaIcons
             HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
         });
         return holder;
-    }
-
-    /// <summary>SF "exclamationmark.circle" at 11 pt medium, in its 13 × 13 frame.</summary>
-    public static Canvas AlertCircle(Brush brush)
-    {
-        var ring = new Ellipse { Width = 12.2, Height = 12.2, Stroke = brush, StrokeThickness = 1.2 };
-        Canvas.SetLeft(ring, 0.4);
-        Canvas.SetTop(ring, 0.4);
-        var dot = new Ellipse { Width = 1.6, Height = 1.6, Fill = brush };
-        Canvas.SetLeft(dot, 5.7);
-        Canvas.SetTop(dot, 8.7);
-        return Box(13, 13, ring, Geo.Stroke(Geo.Geometry(Geo.Poly(false, 6.5, 3.6, 6.5, 7.3)), brush, 1.3), dot);
     }
 }

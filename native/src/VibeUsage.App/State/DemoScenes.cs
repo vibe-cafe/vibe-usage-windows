@@ -19,7 +19,7 @@ namespace VibeUsage.App.State;
 /// </remarks>
 public sealed partial record DemoScene(string Id, string Title)
 {
-    /// <summary>Enabled subscriptions in Settings order (Mac 131a: Claude, Codex, Cursor, Grok).</summary>
+    /// <summary>Enabled subscriptions in Settings order (Mac 01: Claude, Codex, Cursor, Grok).</summary>
     public string[] Subscriptions { get; init; } = ["claudeCode", "codex", "cursor", "grok"];
     public Provider? Selected { get; init; }
 }

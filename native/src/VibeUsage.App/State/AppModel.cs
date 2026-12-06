@@ -211,7 +211,7 @@ internal sealed partial class AppModel : IDisposable
     // -- actions -----------------------------------------------------------------------------
 
     /// <summary>
-    /// A real open of the panel: back to 概览 and collapsed (Mac
+    /// A real open of the panel: no subscription picked and collapsed (Mac
     /// <c>panelWillOpen</c>), then tell the backend, which reads the selected
     /// period (kept for the session, 24H at first).
     /// </summary>
@@ -221,9 +221,15 @@ internal sealed partial class AppModel : IDisposable
         ReadOnOpen();
     }
 
-    public void Select(DisplayProvider? provider)
+    /// <summary>
+    /// A click on a 订阅配额 row: 近期消耗 counts only that subscription, a
+    /// second click shows everything again (Mac <c>toggleSubscription</c>).
+    /// Nothing to choose with one subscription.
+    /// </summary>
+    public void ToggleSubscription(DisplayProvider provider)
     {
-        Panel.SelectedSubscription = provider;
+        if (!Panel.ToggleSubscription(provider, Enabled)) return;
+        ShellLog.Write($"subscription {(Panel.SelectedSubscription?.ToString() ?? "none")}");
         UpdateActivityFilters();
         NotifyChanged();
     }
@@ -238,34 +244,23 @@ internal sealed partial class AppModel : IDisposable
     /// <summary>A quota read is in flight (any subscription, or the start-up wait): 「刷新额度」 and 「重试」 wait.</summary>
     public bool QuotasBusy => QuotaRefresh.Busy(Quotas);
 
-    /// <summary>The overview refreshes all enabled quotas. Detail and retry refresh that provider.</summary>
-    public void RefreshQuotas(DisplayProvider? onScreen)
+    /// <summary>
+    /// Null reads every enabled subscription: the new panel's 「刷新额度」,
+    /// whichever row is picked (Mac #258). A provider reads only that one:
+    /// a row's 「重试」 (and the classic Codex card).
+    /// </summary>
+    public void RefreshQuotas(DisplayProvider? only)
     {
         if (QuotasBusy)
         {
             ShellLog.Write("quota refresh ignored: a read is in flight");
             return;
         }
-        ShellLog.Write($"quota refresh requested scope={(onScreen?.ToString() ?? "all")}");
-        if (onScreen is { } provider)
+        ShellLog.Write($"quota refresh requested scope={(only?.ToString() ?? "all")}");
+        if (only is { } provider)
             Run(() => backend.RefreshQuotaAsync(DisplayMapping.Backend(provider)), "refresh_quota");
         else
             Run(() => backend.GetRateLimitsAsync(force: true), "get_rate_limits");
-    }
-
-    /// <summary>
-    /// Dragging a round button: <paramref name="provider"/> goes before
-    /// <paramref name="before"/>, or after the last enabled subscription when
-    /// null (Mac <c>moveQuotaProduct</c>), in the order Settings stores.
-    /// </summary>
-    public void MoveSubscription(DisplayProvider provider, DisplayProvider? before)
-    {
-        if (Settings is not { } s) return;
-        var order = SubscriptionOrder.Move(s.QuotaProductOrder, Enabled.Select(DisplayMapping.Backend).ToArray(),
-            DisplayMapping.Backend(provider), before is { } b ? DisplayMapping.Backend(b) : null);
-        if (order == null) return;
-        ShellLog.Write("reorder quota cards");
-        Run(() => backend.UpdateSettingAsync(SettingChange.QuotaProductOrder(order)), "update_setting");
     }
 
     public void TriggerSync()

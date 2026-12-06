@@ -11,11 +11,11 @@ namespace VibeUsage.App.Shell;
 /// </summary>
 public sealed record DemoScenario(string Id)
 {
-    /// <summary>Four subscriptions: the 概览 row and the overview (Mac 131a).</summary>
-    public static readonly DemoScenario Subscriptions = new("131a");
+    /// <summary>Four subscriptions, one row each (Mac 01).</summary>
+    public static readonly DemoScenario Subscriptions = new("01");
 
-    /// <summary>One subscription: no 概览 row, the card opens on it (Mac 132g).</summary>
-    public static readonly DemoScenario Single = new("132g");
+    /// <summary>One subscription: its row, nothing to pick.</summary>
+    public static readonly DemoScenario Single = new("win-single");
 
     /// <summary>The classic panel on the frozen panel's fixture: 「classic」, or one of its variants (「classic-…」).</summary>
     public bool Classic => Id == "classic" || Id.StartsWith("classic-", StringComparison.Ordinal);
@@ -27,7 +27,7 @@ public sealed record DemoScenario(string Id)
         _ => new(value),
     };
 
-    /// <summary>The scene id, as the shell log writes it (「backend: fake (131a)」).</summary>
+    /// <summary>The scene id, as the shell log writes it (「backend: fake (01)」).</summary>
     public override string ToString() => Id;
 }
 

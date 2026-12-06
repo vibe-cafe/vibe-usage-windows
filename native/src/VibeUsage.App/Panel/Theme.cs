@@ -93,6 +93,11 @@ internal static partial class Theme
     public static Color BlockHighlight => Argb(Palette.BlockHighlight);
     public static Color BlockRim => Argb(Palette.BlockRim);
     public static Color MarkerFill => Argb(Palette.MarkerFill);
+    public static Color InsetTop => Argb(Palette.InsetTop);
+    public static Color InsetBottom => Argb(Palette.InsetBottom);
+    public static Color InsetShade => Argb(Palette.InsetShade);
+    public static Color InsetEdge => Argb(Palette.InsetEdge);
+    public static Color InsetLip => Argb(Palette.InsetLip);
 
     public static SolidColorBrush Text => Shared(Palette.Text);
     public static SolidColorBrush Strong => Shared(Palette.Strong);
@@ -103,6 +108,11 @@ internal static partial class Theme
     public static SolidColorBrush Chip => Shared(Palette.Chip);
     public static SolidColorBrush Placeholder => Shared(Palette.Placeholder);
     public static SolidColorBrush Rule => Shared(Palette.Rule);
+    public static SolidColorBrush Hairline => Shared(Palette.Hairline);
+    public static SolidColorBrush Attention => Shared(Palette.Attention);
+    public static SolidColorBrush BadgeMuted => Shared(Palette.BadgeMuted);
+    public static SolidColorBrush BadgeMark => Shared(Palette.BadgeMark);
+    public static SolidColorBrush BadgeRing => Shared(Palette.BadgeRing);
     public static SolidColorBrush ProminentLabel => Shared(Palette.ProminentLabel);
     public static SolidColorBrush AmberBrush => Shared(Palette.Amber);
     public static SolidColorBrush RedBrush => Shared(Palette.Red);

@@ -1,0 +1,58 @@
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+
+namespace VibeUsage.App.Panel;
+
+/// <summary>
+/// The parts of a disclosure inside a card, shared by 「› 其余 N 个」 and
+/// 「› 详情」 (Mac <c>ModernDisclosureChevron</c>, <c>ModernDisclosureBox</c>,
+/// <c>ModernInsetWell</c>).
+/// </summary>
+internal static class Disclosure
+{
+    /// <summary>The disclosure row's height.</summary>
+    public const double RowHeight = 20;
+
+    /// <summary>SF "chevron.right" at 10 pt semibold in a 10 DIP column, turned down when open.</summary>
+    public static Canvas Chevron(bool expanded, Brush brush)
+    {
+        var c = new Canvas { Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
+        var figure = expanded
+            ? Geo.Poly(false, 0.6, 3.1, 5, 7.5, 9.4, 3.1)
+            : Geo.Poly(false, 2.8, 0.6, 7.2, 5, 2.8, 9.4);
+        c.Children.Add(Geo.Stroke(Geo.Geometry(figure), brush, 1.5));
+        return c;
+    }
+
+    /// <summary>
+    /// A box sunk into the card, the card's surface turned inside out: darker
+    /// than the card and a little darker at the top, a shade under the top
+    /// edge as if that edge hid the light, a dark rim fading down from the
+    /// top and a faint light lip along the bottom.
+    /// </summary>
+    public static Grid InsetWell(double radius = 8)
+    {
+        var well = new Grid { IsHitTestVisible = false };
+        var corner = new CornerRadius(radius);
+        well.Children.Add(new Border { CornerRadius = corner, Background = Theme.VerticalGradient(Theme.InsetTop, Theme.InsetBottom) });
+        // The inner shadow (SwiftUI .inner, radius 2.5, 1.5 down): darkest at the top edge, gone a few DIPs in.
+        well.Children.Add(new Border
+        {
+            CornerRadius = corner,
+            Background = Theme.AbsoluteVerticalGradient(Theme.Lerp(Theme.InsetShade, Theme.Clear(Theme.InsetShade), 0.45), Theme.Clear(Theme.InsetShade), 0, 5),
+        });
+        well.Children.Add(new Border
+        {
+            CornerRadius = corner, BorderThickness = new Thickness(1),
+            BorderBrush = Theme.AbsoluteVerticalGradient(Theme.InsetEdge, Theme.Clear(Theme.InsetEdge), 0, radius * 2),
+        });
+        var lip = new Border { CornerRadius = corner, BorderThickness = new Thickness(1) };
+        well.Children.Add(lip);
+        // The lip fades up from the bottom over one radius, so its gradient follows the box's height.
+        well.SizeChanged += (_, e) =>
+            lip.BorderBrush = Theme.AbsoluteVerticalGradient(Theme.Clear(Theme.InsetLip), Theme.InsetLip,
+                System.Math.Max(0, e.NewSize.Height - radius), e.NewSize.Height);
+        return well;
+    }
+}

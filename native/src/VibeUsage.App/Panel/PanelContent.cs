@@ -15,10 +15,10 @@ namespace VibeUsage.App.Panel;
 
 /// <summary>
 /// What the panel draws from <see cref="State.AppModel"/>. Period, filter and
-/// activity changes update the usage cards. The header (Mac <c>ModernHeaderBar</c>), the
-/// 概览 row (<c>ModernSubscriptionRow</c>), the scrolling cards, the footer
-/// (<c>ModernFooterBar</c>), sizes and type from the Mac theme. The 订阅配额
-/// card is <c>QuotaCard.cs</c> (#95); 近期消耗 is <c>RecentUsage.cs</c> with
+/// activity changes update the usage cards. The header (Mac <c>ModernHeaderBar</c>),
+/// the scrolling cards, the footer (<c>ModernFooterBar</c>), sizes and type
+/// from the Mac theme. The 订阅配额 card is <c>QuotaCard.cs</c> (one row per
+/// subscription, #145 W2); 近期消耗 is <c>RecentUsage.cs</c> with
 /// its filter menu in <c>UsageMenu.cs</c>, and 展开详情 is
 /// <c>DetailsCards.cs</c> (#96).
 ///
@@ -39,12 +39,6 @@ internal sealed partial class PanelWindow
 
     private void Render(bool usageOnly = false)
     {
-        if (drag?.Active == true)
-        {
-            // Rebuilding would drop the button being dragged; draw once it is dropped.
-            renderPending = true;
-            return;
-        }
         var now = model.Now;
         // Removing the focused control can move focus to the new header.
         // Restore the user's target from before the tree was replaced.
@@ -86,10 +80,10 @@ internal sealed partial class PanelWindow
             headerHost.Children.Clear();
             headerHost.Children.Add(Header());
             rowHost.Children.Clear();
-            // One subscription opens straight on it and none has nothing to choose: no 概览 row (132f, 132g).
-            // 「显示订阅配额」 off hides the row and the card alike.
+            // The 4 DIP under the header (Mac ModernPanelView); the 概览 row is gone (12-04 design).
+            rowHost.Children.Add(new Grid { Height = 4 });
+            // 「显示订阅配额」 off hides the card.
             bool quotas = model.ShowQuotaSection;
-            rowHost.Children.Add(quotas && quota.Buttons.Count > 1 ? SubscriptionRow(quota) : new Grid { Height = 4 });
             cards.Children.Clear();
             var quotaCard = quotas ? QuotaCard(quota) : null;
             if (model.Style.SwitchBack)
@@ -235,38 +229,6 @@ internal sealed partial class PanelWindow
         });
     }
 
-    // -- 概览 row (133) -----------------------------------------------------------------------
-
-    private UIElement SubscriptionRow(QuotaPanelDisplay quota)
-    {
-        bool overview = quota.Detail == null;
-        var g = new Grid { Height = 46, Padding = new Thickness(Theme.TextInset, 0, Theme.TextInset, 12) };
-        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Height = 34 };
-
-        var label = Theme.T("概览", 13, Face.Text, overview ? Wt.SemiBold : Wt.Medium, overview ? Theme.Text : Theme.Secondary);
-        var overviewContent = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
-        overviewContent.Children.Add(Icons.Lamp(overview));
-        overviewContent.Children.Add(Theme.AtBaseline(label, Theme.BaselineIn(34, (13, Face.Text))));
-        row.Children.Add(Bare(Sized(overviewContent, 34), "overview", "概览", () => model.Select(null)));
-
-        var sep = VRule(16);
-        sep.Margin = new Thickness(12, 0, 12, 0);
-        row.Children.Add(sep);
-
-        row.Children.Add(RoundButtons(quota));
-        g.Children.Add(row);
-
-        var gear = Icons.Fluent(Icons.Gear, 12.5, Theme.Tertiary);
-        var gearBox = new Grid { Width = 22, Height = 22, Background = Theme.Transparent };
-        gearBox.Children.Add(gear);
-        var gearButton = Bare(gearBox, "gear", "打开订阅配额设置", () => SettingsRequested?.Invoke(new Settings.SettingsDestination.Quotas()),
-            Lights(Theme.Tertiary, b => gear.Foreground = b), "打开订阅配额设置");
-        gearButton.HorizontalAlignment = HorizontalAlignment.Right;
-        gearButton.Margin = new Thickness(0, 0, -4, 0);
-        g.Children.Add(gearButton);
-        return g;
-    }
-
     // -- cards ----------------------------------------------------------------------------------
 
     /// <summary>Mac <c>ModernCard</c>: 20 DIP title row (13 semibold, secondary) with an optional control at its right edge, the body 16 below (12-04 design).</summary>
@@ -308,13 +270,6 @@ internal sealed partial class PanelWindow
         foreach (var c in children) g.Children.Add(c);
         return g;
     }
-
-    private static Brush Toned(PaceTone tone, Brush neutral) => tone switch
-    {
-        PaceTone.Red => Theme.RedBrush,
-        PaceTone.Amber => Theme.AmberBrush,
-        _ => neutral,
-    };
 
     // -- footer (136c–136j) -----------------------------------------------------------------------
 

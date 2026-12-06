@@ -13,6 +13,7 @@ public enum DemoQuotas
     CursorLoading, CursorReadFailed, ClaudeLoginExpired, CursorNotEntitled, ClaudeStale, Dots,
     CursorSignIn, CursorSignInExpired, CodexPausedKept, CodexPausedEmpty, ClaudePolicy, ClaudePolicyKept,
     ClaudeNonSubscription, CodexExhaustedNoWindow, GrokExpired, ClaudeWeeklyFable, ClaudePro, AgyCrowded,
+    CursorBreakdown, KimiIncompatible, FoldedWeekly,
     /// <summary>Nothing read yet: every snapshot without a time (the start-up wait for the proxy).</summary>
     NeverRead,
     /// <summary>One provider replaced by <see cref="DemoScene.Reading"/> (the Windows state scenes).</summary>
@@ -33,16 +34,18 @@ public sealed partial record DemoScene
     public bool StartupWait { get; init; }
     /// <summary>Providers the app did not detect (「未检测到安装」).</summary>
     public string[] NotDetected { get; init; } = [];
-    public Provider? HoveredOverviewRow { get; init; }
-    public string? HoveredDetailRow { get; init; }
-    /// <summary>「另有 N 项」 unfolded.</summary>
-    public bool Expanded { get; init; }
+    /// <summary>The row under the pointer: its light band (Mac <c>hoveredOverviewRow</c>).</summary>
+    public Provider? HoveredRow { get; init; }
+    /// <summary>Whose popover is up; a folded row shows the 「其余 N 个」 popover (Mac <c>hoveredOverviewBadge</c>).</summary>
+    public Provider? HoveredBadge { get; init; }
+    /// <summary>「其余 N 个」 opened.</summary>
+    public bool FoldOpen { get; init; }
 }
 
 public static partial class DemoScenes
 {
-    /// <summary>A Windows state: the provider among Claude, Codex and Grok (or in Cursor's place), its detail open.</summary>
-    private static DemoScene State(string id, string title, string provider, Func<DemoReadings, JsonObject> read, bool detail = true)
+    /// <summary>A Windows state: the provider among Claude, Codex and Grok (or in Cursor's place), its popover up.</summary>
+    private static DemoScene State(string id, string title, string provider, Func<DemoReadings, JsonObject> read)
     {
         string[] subs = provider is "claudeCode" or "codex" or "cursor" or "grok"
             ? ["claudeCode", "codex", "cursor", "grok"]
@@ -52,7 +55,7 @@ public static partial class DemoScenes
             Subscriptions = subs,
             Quotas = DemoQuotas.Custom,
             Reading = (provider, read),
-            Selected = detail ? DisplayProvider(provider) : null,
+            HoveredBadge = DisplayProvider(provider),
         };
     }
 
@@ -61,77 +64,61 @@ public static partial class DemoScenes
         string[] eight = ["claudeCode", "codex", "antigravity", "kimi-code", "cursor", "grok", "opencode-go", "zcode"];
         return
         [
-            // 订阅配额 (Mac #109), one scene per drawing of 131–133.
-            new("131a", "概览：4 个订阅，两家要留意"),
-            new("131b", "点 Codex 的圆钮") { Selected = Provider.Codex },
-            new("131b-remaining", "Codex 详情：剩余额度") { Selected = Provider.Codex, QuotaDisplayMode = "remaining" },
-            new("131c", "点 Claude：第三行是 Fable") { Selected = Provider.ClaudeCode },
-            new("131d", "点 Cursor：只有一个额度") { Selected = Provider.Cursor },
-            new("131e", "概览：都正常") { Quotas = DemoQuotas.Normal },
-            new("131f", "概览里鼠标停在 Claude 那一行") { HoveredOverviewRow = Provider.ClaudeCode },
-            new("132a", "概览：2 个订阅") { Subscriptions = ["codex", "claudeCode"], Quotas = DemoQuotas.CodexRedClaudeNormal },
-            new("132b", "概览：3 个订阅") { Subscriptions = ["claudeCode", "codex", "cursor"], Quotas = DemoQuotas.ClaudeFastCodexNormal },
-            new("132c", "概览：5 个订阅，其余收成一行") { Subscriptions = ["claudeCode", "codex", "cursor", "kimi-code", "grok"], Quotas = DemoQuotas.FiveCalm },
-            new("132d", "概览：8 个订阅") { Subscriptions = eight },
-            new("132e", "概览：用完了、要登录、读不到、不走订阅") { Subscriptions = ["codex", "claudeCode", "cursor", "kimi-code"], Quotas = DemoQuotas.Special },
-            new("132c-agy", "概览：5 个订阅，Antigravity 名字最长、两个 100%") { Subscriptions = ["claudeCode", "codex", "antigravity", "cursor", "grok"], Quotas = DemoQuotas.AgyCrowded },
-            new("132f", "还没有订阅") { Subscriptions = [] },
-            new("132g", "只有一个订阅：没有概览那一排") { Subscriptions = ["claudeCode"] },
-            new("132h", "Fable 快用完：概览里多一个红色的 Fable") { Quotas = DemoQuotas.FableAlert },
-            new("132i", "点进 Claude：Fable 快用完，环中间仍是 5h") { Selected = Provider.ClaudeCode, Quotas = DemoQuotas.FableAlert },
-            new("132j", "三个额度：OpenCode Go") { Subscriptions = ["claudeCode", "codex", "cursor", "opencode-go"], Selected = Provider.OpenCodeGo },
-            new("132k", "四个额度：另有 1 项") { Selected = Provider.ClaudeCode, Quotas = DemoQuotas.ClaudeExtra },
-            new("132l", "点另有 1 项：全部列出") { Selected = Provider.ClaudeCode, Quotas = DemoQuotas.ClaudeExtra, Expanded = true },
-            new("132m", "点进一家：还在读") { Selected = Provider.Cursor, Refreshing = ["cursor"], Quotas = DemoQuotas.CursorLoading },
-            new("132n", "点进一家：读取失败，可以重试") { Selected = Provider.Cursor, Quotas = DemoQuotas.CursorReadFailed },
-            new("132o", "点进一家：要重新登录") { Selected = Provider.ClaudeCode, Quotas = DemoQuotas.ClaudeLoginExpired },
-            new("132p", "点进一家：未订阅") { Selected = Provider.Cursor, Quotas = DemoQuotas.CursorNotEntitled },
-            new("132q", "读到的是旧数据：来源和原因") { Selected = Provider.ClaudeCode, Quotas = DemoQuotas.ClaudeStale },
-            new("132r", "鼠标停在 7d 那一行") { Selected = Provider.Codex, HoveredDetailRow = "7d" },
-            new("132s", "刷新额度（悬停是系统提示）"),
-            new("132t", "刷新额度：读取中转圈，数字留着") { Refreshing = ["claudeCode"] },
-            new("132u", "只看一家时刷新：只读这一家") { Selected = Provider.Codex, Refreshing = ["codex"] },
-            new("133a", "概览和圆钮：平时"),
-            new("133b", "点了 Codex：圆钮亮起来，概览灯灭") { Selected = Provider.Codex },
-            new("133c", "圆钮悬停（系统提示：名字、套餐、状态）"),
-            new("133d", "读不到数据：圆钮右上角白点") { Quotas = DemoQuotas.Dots },
-            new("133e", "拖动圆钮（实际窗口验收）"),
-            new("133f", "8 个订阅：一排放得下") { Subscriptions = eight, Selected = Provider.Antigravity },
-            new("133g", "齿轮（系统提示：打开订阅配额设置）"),
+            // 订阅配额, one row per subscription (12-04 design, #145 W2): the Mac PanelSnapshotTests scenes of the same number.
+            new("01", "平时（4 个订阅）"),
+            new("02", "点了 Codex：近期消耗只算 Codex") { Selected = Provider.Codex },
+            new("03", "2 个订阅") { Subscriptions = ["codex", "claudeCode"], Quotas = DemoQuotas.CodexRedClaudeNormal },
+            new("04", "8 个订阅：收起成其余 5 个") { Subscriptions = eight },
+            new("05", "用完了、要登录、读不到、不走订阅") { Subscriptions = ["codex", "claudeCode", "cursor", "kimi-code"], Quotas = DemoQuotas.Special },
+            new("06", "还没有订阅") { Subscriptions = [] },
+            new("07", "8 个订阅：点开其余") { Subscriptions = eight, FoldOpen = true },
+            new("08", "点开其余后指着 Kimi") { Subscriptions = eight, FoldOpen = true, HoveredBadge = Provider.KimiCode },
+            new("09", "指着 Codex：浮层") { HoveredBadge = Provider.Codex },
+            new("10", "指着 Claude：5h、7d、Fable、额外") { Quotas = DemoQuotas.ClaudeExtra, HoveredBadge = Provider.ClaudeCode },
+            new("34", "网络暂停且无数字") { Quotas = DemoQuotas.CodexPausedEmpty },
+            new("35", "组织策略关闭读取且无数字") { Quotas = DemoQuotas.ClaudePolicy },
+            new("36", "网络暂停并保留缓存") { Quotas = DemoQuotas.CodexPausedKept, HoveredBadge = Provider.Codex },
+            new("37", "组织策略关闭读取并保留桌面端记录（Windows 照常显示记录）") { Quotas = DemoQuotas.ClaudePolicyKept, HoveredBadge = Provider.ClaudeCode },
+            new("38", "读取超时后显示缓存") { Quotas = DemoQuotas.ClaudeStale, HoveredBadge = Provider.ClaudeCode },
+            // Mac savedReading: the design's reading from a saved source, its popover up.
+            State("39", "读取超时后显示桌面端记录", "claudeCode", b => b.Saved("claudeCode", "desktopRecord", timedOut: true)),
+            State("40", "读取超时后显示本地日志", "grok", b => b.Saved("grok", "localLog", timedOut: true)),
+            State("41", "正常显示缓存", "codex", b => b.Saved("codex", "cache", timedOut: false)),
+            State("42", "正常显示桌面端记录", "claudeCode", b => b.Saved("claudeCode", "desktopRecord", timedOut: false)),
+            State("43", "正常显示本地日志", "grok", b => b.Saved("grok", "localLog", timedOut: false)),
+            new("44", "读取超时且无数字") { Quotas = DemoQuotas.CursorReadFailed, HoveredBadge = Provider.Cursor },
+            new("45", "配额 CLI 版本不兼容") { Subscriptions = ["codex", "kimi-code"], Quotas = DemoQuotas.KimiIncompatible, HoveredBadge = Provider.KimiCode },
+            new("46", "首次读取额度中") { Refreshing = ["cursor"], Quotas = DemoQuotas.CursorLoading },
+            new("47", "单订阅行内短名和浮层全名") { Subscriptions = ["opencode-go"], HoveredRow = Provider.OpenCodeGo, HoveredBadge = Provider.OpenCodeGo },
+            new("48", "指着 Cursor：额度拆分") { Quotas = DemoQuotas.CursorBreakdown, HoveredRow = Provider.Cursor, HoveredBadge = Provider.Cursor },
+            new("49", "收起时指着其余 2 个：都只有 7d") { Subscriptions = ["claudeCode", "codex", "antigravity", "cursor", "grok"], Quotas = DemoQuotas.FoldedWeekly, HoveredBadge = Provider.Cursor },
+            new("50", "8 个订阅收起时指着其余 5 个") { Subscriptions = eight, HoveredBadge = Provider.KimiCode },
 
-            // Every row of the Mac special-state table (#98), plus Claude without 5h and Claude Pro.
-            new("state-loading-overview", "读取中：概览行灰块、圆钮无圈") { Refreshing = ["cursor"], Quotas = DemoQuotas.CursorLoading },
-            new("state-cursor-signin-overview", "Cursor 需要登录：概览写原因、白点") { Quotas = DemoQuotas.CursorSignIn },
-            new("state-cursor-signin-detail", "Cursor 需要登录：点了到设置的登录行") { Selected = Provider.Cursor, Quotas = DemoQuotas.CursorSignIn },
-            new("state-cursor-expired-detail", "Cursor 登录已失效") { Selected = Provider.Cursor, Quotas = DemoQuotas.CursorSignInExpired },
-            new("state-readfailed-overview", "读取失败：概览写原因、白点") { Quotas = DemoQuotas.CursorReadFailed },
-            new("state-paused-kept-overview", "已暂停读取（有旧数字）：照常画、白点") { Quotas = DemoQuotas.CodexPausedKept },
-            new("state-paused-kept-detail", "已暂停读取（有旧数字）：底下写原因和来源") { Selected = Provider.Codex, Quotas = DemoQuotas.CodexPausedKept },
-            new("state-paused-empty-overview", "已暂停读取（没有数字）") { Quotas = DemoQuotas.CodexPausedEmpty },
-            new("state-paused-empty-detail", "已暂停读取（没有数字）：一句原因") { Selected = Provider.Codex, Quotas = DemoQuotas.CodexPausedEmpty },
-            new("state-policy-overview", "组织策略：概览写原因、白点") { Quotas = DemoQuotas.ClaudePolicy },
-            new("state-policy-detail", "组织策略：一句原因") { Selected = Provider.ClaudeCode, Quotas = DemoQuotas.ClaudePolicy },
-            new("state-policy-kept-detail", "组织策略：桌面端记录照常画") { Selected = Provider.ClaudeCode, Quotas = DemoQuotas.ClaudePolicyKept },
-            new("state-nonsub-overview", "未使用订阅登录：概览、无圈") { Quotas = DemoQuotas.ClaudeNonSubscription },
-            new("state-nonsub-detail", "未使用订阅登录：一句原因") { Selected = Provider.ClaudeCode, Quotas = DemoQuotas.ClaudeNonSubscription },
-            new("state-exhausted-detail", "已用完：照常画") { Subscriptions = ["codex", "claudeCode", "cursor", "kimi-code"], Selected = Provider.Codex, Quotas = DemoQuotas.Special },
-            new("state-exhausted-nowindow-overview", "已用完（没有窗口）：红色已用完") { Quotas = DemoQuotas.CodexExhaustedNoWindow },
-            new("state-exhausted-nowindow-detail", "已用完（没有窗口）") { Selected = Provider.Codex, Quotas = DemoQuotas.CodexExhaustedNoWindow },
-            new("state-expired-overview", "已过重置时间：不算要留意") { Quotas = DemoQuotas.GrokExpired },
-            new("state-expired-detail", "已过重置时间：写已重置、等下次读取") { Selected = Provider.Grok, Quotas = DemoQuotas.GrokExpired },
-            new("claude-no5h-fable-overview", "Claude 没有 5h、有 Fable：概览") { Quotas = DemoQuotas.ClaudeWeeklyFable },
-            new("claude-no5h-fable-detail", "Claude 没有 5h、有 Fable：只画外圈") { Selected = Provider.ClaudeCode, Quotas = DemoQuotas.ClaudeWeeklyFable },
-            new("claude-pro-detail", "Claude Pro：没有 Fable") { Selected = Provider.ClaudeCode, Quotas = DemoQuotas.ClaudePro },
-            new("claude-pro-single", "只开 Claude Pro 一家") { Subscriptions = ["claudeCode"], Quotas = DemoQuotas.ClaudePro },
+            // Windows states without a Mac scene of their own.
+            new("win-remaining", "剩余模式：同一份额度写剩余") { QuotaDisplayMode = "remaining", HoveredBadge = Provider.Codex },
+            new("win-selected-hover", "选中 Codex 后指着 Claude：选中的更亮") { Selected = Provider.Codex, HoveredRow = Provider.ClaudeCode, HoveredBadge = Provider.ClaudeCode },
+            new("win-refreshing", "刷新额度：读取中转圈，数字留着") { Refreshing = ["claudeCode"] },
+            new("win-five", "5 个订阅：其余 2 个都正常，没有角标") { Subscriptions = ["claudeCode", "codex", "cursor", "kimi-code", "grok"], Quotas = DemoQuotas.FiveCalm },
+            new("win-agy", "5 个订阅：Antigravity 名字最长、两个 100%") { Subscriptions = ["claudeCode", "codex", "antigravity", "cursor", "grok"], Quotas = DemoQuotas.AgyCrowded },
+            new("win-fable-alert", "Fable 快用完：角标，浮层写 Fable") { Quotas = DemoQuotas.FableAlert, HoveredBadge = Provider.ClaudeCode },
+            new("win-claude-login-expired", "Claude 要重新登录：去登录") { Quotas = DemoQuotas.ClaudeLoginExpired, HoveredBadge = Provider.ClaudeCode },
+            new("win-cursor-signin", "Cursor 需要登录：去登录直达设置里的登录") { Quotas = DemoQuotas.CursorSignIn, HoveredBadge = Provider.Cursor },
+            new("win-cursor-expired", "Cursor 登录已失效") { Quotas = DemoQuotas.CursorSignInExpired },
+            new("win-cursor-not-entitled", "未订阅 Cursor") { Quotas = DemoQuotas.CursorNotEntitled, HoveredBadge = Provider.Cursor },
+            new("win-nonsub", "Claude Code 未使用订阅登录：去设置") { Quotas = DemoQuotas.ClaudeNonSubscription, HoveredBadge = Provider.ClaudeCode },
+            new("win-exhausted-nowindow", "已用完（没有窗口）") { Quotas = DemoQuotas.CodexExhaustedNoWindow, HoveredBadge = Provider.Codex },
+            new("win-expired", "已过重置时间：不算要留意") { Quotas = DemoQuotas.GrokExpired, HoveredBadge = Provider.Grok },
+            new("win-claude-no5h-fable", "Claude 没有 5h、有 Fable：只画 7d") { Quotas = DemoQuotas.ClaudeWeeklyFable, HoveredBadge = Provider.ClaudeCode },
+            new("win-claude-pro", "Claude Pro：没有 Fable") { Quotas = DemoQuotas.ClaudePro, HoveredBadge = Provider.ClaudeCode },
+            new("win-single", "只有一个订阅：一行，点了不筛") { Subscriptions = ["claudeCode"] },
+            new("win-claude-pro-single", "只开 Claude Pro 一家") { Subscriptions = ["claudeCode"], Quotas = DemoQuotas.ClaudePro },
 
-            // A read in flight elsewhere: keep this detail's icon still and hold both actions.
-            new("win-refresh-other", "Codex 在读、看的是 Grok：刷新箭头静止、半透明且不可点") { Selected = Provider.Grok, Refreshing = ["codex"] },
-            new("win-retry-busy", "Codex 在读、Cursor 读取失败：重试不可点") { Selected = Provider.Cursor, Refreshing = ["codex"], Quotas = DemoQuotas.CursorReadFailed },
+            // A read in flight: 「重试」 waits for it.
+            new("win-retry-busy", "Codex 在读、Cursor 读取失败：重试不可点") { Refreshing = ["codex"], Quotas = DemoQuotas.CursorReadFailed },
             // Sign-in start, waiting for the proxy: refreshing without providers.
-            new("win-starting", "开机等代理：每家都写正在读取，刷新不可点") { StartupWait = true, Quotas = DemoQuotas.NeverRead },
-            new("win-starting-detail", "开机等代理：点进 Codex，环中间转圈") { StartupWait = true, Quotas = DemoQuotas.NeverRead, Selected = Provider.Codex },
-            // Settings → 外观 → 显示订阅配额 off: neither panel draws the 订阅配额 card, the new one no 概览 row either.
-            new("win-quotas-hidden", "显示订阅配额关闭：没有概览行和订阅配额卡") { ShowQuotaSection = false },
+            new("win-starting", "开机等代理：每家都是灰块，刷新转圈不可点") { StartupWait = true, Quotas = DemoQuotas.NeverRead },
+            // Settings → 外观 → 显示订阅配额 off: neither panel draws the 订阅配额 card.
+            new("win-quotas-hidden", "显示订阅配额关闭：没有订阅配额卡") { ShowQuotaSection = false },
             new("classic-quotas-hidden", "经典：显示订阅配额关闭") { Subscriptions = ["codex", "claudeCode"], ShowQuotaSection = false },
 
             // docs/SUBSCRIPTION_QUOTAS.md 「空态判定（不猜）」, row by row.
@@ -184,7 +171,7 @@ public static partial class DemoScenes
 
 /// <summary>
 /// The readings behind the scenes, after the Mac renderer's sample numbers
-/// (131a: Codex 5h 12% / 7d 79%, Claude 5h 36% / 7d 31% / Fable 58%,
+/// (Mac 01: Codex 5h 12% / 7d 79%, Claude 5h 36% / 7d 31% / Fable 58%,
 /// Cursor mo 41%, Grok 7d 88%, …). Windows are placed relative to the
 /// clock, so pace, forecasts and resets read the same every time.
 /// </summary>
@@ -235,6 +222,21 @@ public sealed class DemoReadings(DateTimeOffset now)
             if (region != null) f["region"] = region;
             q["liveFailure"] = f;
         }
+        return q;
+    }
+
+    /// <summary>
+    /// The design's reading of <paramref name="provider"/> from a saved source,
+    /// after a live read that timed out or none (Mac <c>savedReading</c>).
+    /// Claude Desktop's record carries the time it was written (the Windows line under the source).
+    /// </summary>
+    public JsonObject Saved(string provider, string source, bool timedOut)
+    {
+        var q = Design()[provider];
+        q["fetchedAt"] = Now;
+        q["source"] = source;
+        if (timedOut) q["liveFailure"] = new JsonObject { ["code"] = "endpointTimedOut" };
+        if (source == "desktopRecord") q["dataAsOf"] = Now - Hour;
         return q;
     }
 
@@ -442,6 +444,28 @@ public sealed class DemoReadings(DateTimeOffset now)
                 Set(Snapshot("codex", null, Window(53, 168, 64), "Pro"));
                 Set(Snapshot("claudeCode", Window(99, 5, 88), Window(39, 168, 21), "Max"));
                 Set(Snapshot("antigravity", new JsonObject { ["utilization"] = 0 }, Window(100, 168, 91)));
+                break;
+            case DemoQuotas.CursorBreakdown:
+            {
+                var cursor = Bare("cursor");
+                cursor["status"] = new JsonObject { ["kind"] = "ok" };
+                var plan = Meter("plan", "Month", Window(40, 720, 42));
+                plan["breakdown"] = Array(
+                    new JsonObject { ["label"] = "自家模型", ["utilization"] = 40 },
+                    new JsonObject { ["label"] = "第三方模型", ["utilization"] = 20 });
+                cursor["meters"] = Array(plan, new JsonObject { ["id"] = "on-demand", ["label"] = "On-demand", ["utilization"] = 12 });
+                cursor["planLabel"] = "Pro";
+                cursor["source"] = "live";
+                cursor["fetchedAt"] = Now;
+                Set(cursor);
+                break;
+            }
+            case DemoQuotas.KimiIncompatible:
+                Set(Empty("kimi-code", status: "error", failure: "cliSchemaMismatch"));
+                break;
+            case DemoQuotas.FoldedWeekly:
+                Set(Snapshot("cursor", null, Window(63, 168, 48), "Pro"));
+                Set(Snapshot("grok", null, Window(88, 168, 71)));
                 break;
             case DemoQuotas.NeverRead:
                 foreach (var id in all.Keys.ToArray()) all[id] = Bare(id);
