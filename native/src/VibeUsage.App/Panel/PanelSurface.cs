@@ -42,7 +42,7 @@ internal sealed partial class PanelWindow
         surface.Children.Add(new Border
         {
             IsHitTestVisible = false, CornerRadius = new CornerRadius(PanelRegion.CornerRadius),
-            BorderThickness = new Thickness(1), BorderBrush = Theme.Solid(Theme.Hex(0x383A3D)),
+            BorderThickness = new Thickness(1), BorderBrush = Theme.Solid(Theme.PanelEdge),
         });
         Gauges.DropShadow(shadowHost, mask, PanelRegion.ShadowBlur, PanelRegion.ShadowOffsetY, .45f);
         surfaceVisual = ElementCompositionPreview.GetElementVisual(surface);

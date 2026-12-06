@@ -16,8 +16,9 @@ public enum Wt { Light, Regular, Medium, SemiBold }
 /// <summary>
 /// The macOS new panel's theme (vibe-usage-app <c>ModernTheme.swift</c> and
 /// the constants next to each view), values copied as they are: points become
-/// DIPs. Dark only, like the Mac panel. Text never scales with the system
-/// text size here (fixed layout, #85 「已按设计意图定下」 7).
+/// DIPs. Colours come from the current <see cref="Palette"/> (dark only so
+/// far). Text never scales with the system text size here (fixed layout,
+/// #85 「已按设计意图定下」 7).
 /// </summary>
 internal static partial class Theme
 {
@@ -34,42 +35,77 @@ internal static partial class Theme
     public const double RightColumnWidth = PanelWidth - 2 * CardInset - 2 * CardPadding - LeadingColumnWidth;
 
     // -- colours ------------------------------------------------------------------------------
-    public static Color Hex(uint rgb, double alpha = 1) =>
-        ColorHelper.FromArgb((byte)Math.Round(Math.Clamp(alpha, 0, 1) * 255), (byte)(rgb >> 16), (byte)(rgb >> 8), (byte)rgb);
 
-    public static Color TextC(double alpha = 1) => Hex(0xE7EBEE, alpha);
+    /// <summary>
+    /// The palette every colour below reads. Only dark exists so far.
+    /// Changing it does not repaint what is on screen: each window then sets
+    /// <see cref="ElementTheme"/> on its root again and rebuilds its tree.
+    /// </summary>
+    public static Palette Palette { get; set; } = Palette.Dark;
+
+    /// <summary>The XAML theme every window root and dialog asks for, so what the system draws matches the palette.</summary>
+    public static ElementTheme ElementTheme => Palette.IsDark ? ElementTheme.Dark : ElementTheme.Light;
+
+    private static Color Argb(uint argb) => ColorHelper.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
+
+    public static Color Hex(uint rgb, double alpha = 1) => Argb(Palette.WithAlpha(rgb, alpha));
+
+    /// <summary>The same colour fully transparent: the far end of a fade, so the gradient keeps its hue.</summary>
+    public static Color Clear(Color c) => ColorHelper.FromArgb(0, c.R, c.G, c.B);
+
+    public static Color TextC(double alpha = 1) => Argb(Palette.WithAlpha(Palette.Text, alpha));
 
     /// <summary>Warm white of ticks, rings, bars and curves: rgb(237,233,225).</summary>
-    public static Color InkC(double alpha = 1) => Hex(0xEDE9E1, alpha);
+    public static Color InkC(double alpha = 1) => Argb(Palette.WithAlpha(Palette.Ink, alpha));
 
     public static SolidColorBrush Solid(Color c) => new(c);
 
-    public static readonly Color Panel = Hex(0x131619);
-    public static readonly Color CardTop = Hex(0x1E2227);
-    public static readonly Color CardBottom = Hex(0x181B1F);
-    public static readonly Color Well = Hex(0x0D1013);
-    public static readonly Color LampOn = Hex(0xEEF0F2);
-    public static readonly Color LampOff = Hex(0x2B3036);
-    public static readonly Color Amber = Hex(0xE7B369);
-    public static readonly Color Red = Hex(0xE8796C);
-    public static readonly Color RankBlue = Hex(0x608ECA);
-    public static readonly Color RankTeal = Hex(0x4EB397);
-    public static readonly Color RankMagenta = Hex(0x9C5B88);
-    public static readonly Color RankGray = TextC(0.26);
-    public static readonly Color BlockTop = Hex(0x2A2E34);
-    public static readonly Color BlockBottom = Hex(0x22262B);
-    public static readonly Color MarkerFill = Hex(0x1B1E23);
+    private static readonly System.Collections.Generic.Dictionary<uint, SolidColorBrush> shared = new();
 
-    public static readonly SolidColorBrush Text = Solid(TextC());
-    public static readonly SolidColorBrush Strong = Solid(TextC(0.86));
-    public static readonly SolidColorBrush Secondary = Solid(TextC(0.62));
-    public static readonly SolidColorBrush Tertiary = Solid(TextC(0.5));
-    public static readonly SolidColorBrush Separator = Solid(TextC(0.14));
-    public static readonly SolidColorBrush Chip = Solid(TextC(0.1));
-    public static readonly SolidColorBrush Placeholder = Solid(TextC(0.07));
-    public static readonly SolidColorBrush Rule = Solid(TextC(0.08));
-    public static readonly SolidColorBrush AmberBrush = Solid(Amber);
-    public static readonly SolidColorBrush RedBrush = Solid(Red);
+    /// <summary>One brush per palette colour, handed to every element that asks (XAML brushes live on the UI thread).</summary>
+    private static SolidColorBrush Shared(uint argb)
+    {
+        if (!shared.TryGetValue(argb, out var brush)) shared[argb] = brush = new SolidColorBrush(Argb(argb));
+        return brush;
+    }
+
+    public static Color Panel => Argb(Palette.Panel);
+    public static Color PanelEdge => Argb(Palette.PanelEdge);
+    public static Color CardTop => Argb(Palette.CardTop);
+    public static Color CardBottom => Argb(Palette.CardBottom);
+    public static Color CardHighlight => Argb(Palette.CardHighlight);
+    public static Color CardShadow => Argb(Palette.CardShadow);
+    public static Color Well => Argb(Palette.Well);
+    public static Color LampShade => Argb(Palette.LampShade);
+    public static Color LampOn => Argb(Palette.LampOn);
+    public static Color LampOff => Argb(Palette.LampOff);
+    public static Color LampDash => Argb(Palette.LampDash);
+    public static Color Amber => Argb(Palette.Amber);
+    public static Color Red => Argb(Palette.Red);
+    public static Color InkOff => Argb(Palette.InkOff);
+    public static Color RingGap => Argb(Palette.RingGap);
+    public static Color RankBlue => Argb(Palette.RankBlue);
+    public static Color RankTeal => Argb(Palette.RankTeal);
+    public static Color RankMagenta => Argb(Palette.RankMagenta);
+    public static Color RankGray => Argb(Palette.RankGray);
+    public static Color BlockTop => Argb(Palette.BlockTop);
+    public static Color BlockBottom => Argb(Palette.BlockBottom);
+    public static Color BlockHighlight => Argb(Palette.BlockHighlight);
+    public static Color BlockRim => Argb(Palette.BlockRim);
+    public static Color MarkerFill => Argb(Palette.MarkerFill);
+
+    public static SolidColorBrush Text => Shared(Palette.Text);
+    public static SolidColorBrush Strong => Shared(Palette.Strong);
+    public static SolidColorBrush Secondary => Shared(Palette.Secondary);
+    public static SolidColorBrush Tertiary => Shared(Palette.Tertiary);
+    public static SolidColorBrush MutedFigure => Shared(Palette.MutedFigure);
+    public static SolidColorBrush Separator => Shared(Palette.Separator);
+    public static SolidColorBrush Chip => Shared(Palette.Chip);
+    public static SolidColorBrush Placeholder => Shared(Palette.Placeholder);
+    public static SolidColorBrush Rule => Shared(Palette.Rule);
+    public static SolidColorBrush ProminentLabel => Shared(Palette.ProminentLabel);
+    public static SolidColorBrush AmberBrush => Shared(Palette.Amber);
+    public static SolidColorBrush RedBrush => Shared(Palette.Red);
     public static readonly SolidColorBrush Transparent = Solid(Colors.Transparent);
 
     // -- type -----------------------------------------------------------------------------------
@@ -250,7 +286,7 @@ internal static partial class Theme
         host.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(CardCornerRadius),
-            Background = Solid(Hex(0x000000, 0.45)),
+            Background = Solid(CardShadow),
             Margin = new Thickness(0, 1, 0, -1),
         });
         var card = new Border
@@ -258,7 +294,7 @@ internal static partial class Theme
             CornerRadius = new CornerRadius(CardCornerRadius),
             Background = VerticalGradient(CardTop, CardBottom),
             BorderThickness = new Thickness(1),
-            BorderBrush = AbsoluteVerticalGradient(Hex(0xFFFFFF, 0.07), Hex(0xFFFFFF, 0), 0, CardCornerRadius),
+            BorderBrush = AbsoluteVerticalGradient(CardHighlight, Clear(CardHighlight), 0, CardCornerRadius),
             Padding = padding ?? new Thickness(CardPadding - 1),
             Child = content,
         };
@@ -306,7 +342,7 @@ internal static partial class Theme
         CornerRadius = new CornerRadius(cornerRadius),
         Background = VerticalGradient(BlockTop, BlockBottom),
         BorderThickness = new Thickness(1),
-        BorderBrush = Solid(Hex(0x000000, 0.45)),
+        BorderBrush = Solid(BlockRim),
         Padding = padding,
         Child = child,
     };

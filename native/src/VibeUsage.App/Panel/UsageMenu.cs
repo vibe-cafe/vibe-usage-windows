@@ -415,7 +415,7 @@ internal sealed partial class PanelWindow
         fields.Children.Add(Sized(Theme.AtBaseline(Theme.T("–", 11, Face.Text, Wt.Regular, Theme.Secondary), Theme.BaselineIn(22, (11, Face.Text))), 22));
         fields.Children.Add(DateField(draft.To, today, "date-to", d => customDraft = ((customDraft ?? draft).From, d)));
         panel.Children.Add(fields);
-        var label = Theme.T("应用", 11, Face.Text, Wt.SemiBold, Theme.Solid(Theme.Hex(0x16191C)));
+        var label = Theme.T("应用", 11, Face.Text, Wt.SemiBold, Theme.ProminentLabel);
         var inside = new Grid { Height = 22 };
         inside.Children.Add(Theme.AtBaseline(label, Theme.BaselineIn(22, (11, Face.Text))));
         var pill = new Border { Height = 22, CornerRadius = new CornerRadius(6), Padding = new Thickness(12, 0, 12, 0), Background = Theme.Text, Child = inside };
@@ -556,7 +556,7 @@ internal sealed partial class PanelWindow
         if (state != FamilySelection.Mixed) return Icons.Lamp(state == FamilySelection.On);
         var g = Icons.Lamp(false);
         g.Children.Add(new Ellipse { Width = 7, Height = 7, Fill = Theme.Solid(Theme.Well), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
-        g.Children.Add(new Border { Width = 6, Height = 2, CornerRadius = new CornerRadius(1), Background = Theme.Solid(Theme.Hex(0xC9CDD1)), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
+        g.Children.Add(new Border { Width = 6, Height = 2, CornerRadius = new CornerRadius(1), Background = Theme.Solid(Theme.LampDash), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center });
         return g;
     }
 }

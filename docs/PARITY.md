@@ -135,7 +135,7 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 
 | Mac 新版 | 原生外壳 |
 |---|---|
-| `ModernTheme`（配色、字号、卡片表面） | `Panel/Theme.cs`：数值照抄，点数换成 DIP；Schibsted Grotesk 和 JetBrains Mono 随包，中文回退到微软雅黑；面板文字不随系统「文本大小」放大 |
+| `ModernTheme`（配色、字号、卡片表面） | `Panel/Theme.cs`：数值照抄，点数换成 DIP；颜色集中在 `Panel/Palette.cs`（目前只有深色），`Theme` 按当前配色给出，窗口和对话框请求的系统深浅（`Theme.ElementTheme`）也跟着它；Schibsted Grotesk 和 JetBrains Mono 随包，中文回退到微软雅黑；面板文字不随系统「文本大小」放大 |
 | `ModernPanelView`（顶栏和概览行固定、中间滚动、底栏固定，高度跟内容） | `Panel/PanelWindow.cs`：同样的结构，滚动条浮在卡片上不占宽度；可见边框离任务栏 6 DIP，其他屏幕边缘至少留 8 DIP，高度上限按所在边扣除间距 |
 | `ModernHeaderBar`、`ModernSubscriptionRow`、`ModernFooterBar`、`ModernSyncLabel` | `Panel/PanelContent.cs` 的 `Header`、`SubscriptionRow`、`Footer`，同步文字由 `Panel/SyncLabel.cs` 按 Mac 规则生成 |
 | `ModernCard` | `CardFrame`：20 DIP 标题行（右边可放一个按钮）、正文在下方 8 DIP，卡片表面照 `ModernCardBackground` |

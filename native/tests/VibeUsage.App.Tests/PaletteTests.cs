@@ -1,0 +1,83 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using VibeUsage.App.Panel;
+using Xunit;
+
+namespace VibeUsage.App.Tests;
+
+public sealed class PaletteTests
+{
+    /// <summary>The colour the panel drew before the palette existed: <c>Theme.Hex(rgb, alpha)</c>.</summary>
+    private static uint Drawn(uint rgb, double alpha = 1) =>
+        ((uint)(byte)Math.Round(Math.Clamp(alpha, 0, 1) * 255) << 24) | rgb;
+
+    public static IEnumerable<object[]> DarkColours()
+    {
+        var p = Palette.Dark;
+        // Theme's own colours and brushes.
+        yield return new object[] { "Panel", p.Panel, Drawn(0x131619) };
+        yield return new object[] { "CardTop", p.CardTop, Drawn(0x1E2227) };
+        yield return new object[] { "CardBottom", p.CardBottom, Drawn(0x181B1F) };
+        yield return new object[] { "Well", p.Well, Drawn(0x0D1013) };
+        yield return new object[] { "LampOn", p.LampOn, Drawn(0xEEF0F2) };
+        yield return new object[] { "LampOff", p.LampOff, Drawn(0x2B3036) };
+        yield return new object[] { "Amber", p.Amber, Drawn(0xE7B369) };
+        yield return new object[] { "Red", p.Red, Drawn(0xE8796C) };
+        yield return new object[] { "RankBlue", p.RankBlue, Drawn(0x608ECA) };
+        yield return new object[] { "RankTeal", p.RankTeal, Drawn(0x4EB397) };
+        yield return new object[] { "RankMagenta", p.RankMagenta, Drawn(0x9C5B88) };
+        yield return new object[] { "RankGray", p.RankGray, Drawn(0xE7EBEE, 0.26) };
+        yield return new object[] { "BlockTop", p.BlockTop, Drawn(0x2A2E34) };
+        yield return new object[] { "BlockBottom", p.BlockBottom, Drawn(0x22262B) };
+        yield return new object[] { "MarkerFill", p.MarkerFill, Drawn(0x1B1E23) };
+        yield return new object[] { "Text", p.Text, Drawn(0xE7EBEE) };
+        yield return new object[] { "Strong", p.Strong, Drawn(0xE7EBEE, 0.86) };
+        yield return new object[] { "Secondary", p.Secondary, Drawn(0xE7EBEE, 0.62) };
+        yield return new object[] { "Tertiary", p.Tertiary, Drawn(0xE7EBEE, 0.5) };
+        yield return new object[] { "Separator", p.Separator, Drawn(0xE7EBEE, 0.14) };
+        yield return new object[] { "Chip", p.Chip, Drawn(0xE7EBEE, 0.1) };
+        yield return new object[] { "Placeholder", p.Placeholder, Drawn(0xE7EBEE, 0.07) };
+        yield return new object[] { "Rule", p.Rule, Drawn(0xE7EBEE, 0.08) };
+        yield return new object[] { "Ink", p.Ink, Drawn(0xEDE9E1) };
+        // Literals the views wrote out until now.
+        yield return new object[] { "PanelEdge", p.PanelEdge, Drawn(0x383A3D) };
+        yield return new object[] { "CardHighlight", p.CardHighlight, Drawn(0xFFFFFF, 0.07) };
+        yield return new object[] { "CardShadow", p.CardShadow, Drawn(0x000000, 0.45) };
+        yield return new object[] { "BlockHighlight", p.BlockHighlight, Drawn(0xFFFFFF, 0.08) };
+        yield return new object[] { "BlockRim", p.BlockRim, Drawn(0x000000, 0.45) };
+        yield return new object[] { "LampShade", p.LampShade, Drawn(0x000000, 0.8) };
+        yield return new object[] { "LampDash", p.LampDash, Drawn(0xC9CDD1) };
+        yield return new object[] { "MutedFigure", p.MutedFigure, Drawn(0xE7EBEE, 0.3) };
+        yield return new object[] { "ProminentLabel", p.ProminentLabel, Drawn(0x16191C) };
+        yield return new object[] { "InkOff", p.InkOff, Drawn(0xEDE9E1, 0.13) };
+        yield return new object[] { "RingGap", p.RingGap, Drawn(0xEDE9E1, 0.07) };
+    }
+
+    [Theory]
+    [MemberData(nameof(DarkColours))]
+    public void DarkKeepsTheColoursThePanelDrew(string name, uint actual, uint expected) =>
+        Assert.True(actual == expected, $"{name}: {actual:X8}, expected {expected:X8}");
+
+    [Fact]
+    public void EveryColourIsPinned()
+    {
+        var pinned = DarkColours().Select(row => (string)row[0]).OrderBy(n => n, StringComparer.Ordinal);
+        var colours = typeof(Palette).GetProperties().Where(p => p.PropertyType == typeof(uint)).Select(p => p.Name).OrderBy(n => n, StringComparer.Ordinal);
+        Assert.Equal(colours, pinned);
+    }
+
+    [Fact]
+    public void DarkAsksForTheDarkSystemTheme() => Assert.True(Palette.Dark.IsDark);
+
+    [Theory]
+    [InlineData(0xE7EBEEu, 0.62, 0x9EE7EBEEu)]
+    [InlineData(0xE7EBEEu, 0.5, 0x80E7EBEEu)]
+    [InlineData(0x000000u, 0.45, 0x73000000u)]
+    [InlineData(0xFFFFFFu, 0.0, 0x00FFFFFFu)]
+    [InlineData(0x131619u, 1.0, 0xFF131619u)]
+    [InlineData(0x131619u, 1.5, 0xFF131619u)]
+    [InlineData(0xFF131619u, 0.5, 0x80131619u)]
+    public void WithAlphaRoundsToAByte(uint rgb, double alpha, uint expected) =>
+        Assert.Equal(expected, Palette.WithAlpha(rgb, alpha));
+}

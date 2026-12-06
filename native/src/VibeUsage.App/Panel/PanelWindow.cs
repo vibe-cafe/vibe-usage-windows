@@ -57,7 +57,7 @@ internal sealed partial class PanelWindow : Window
 
         root = new Grid
         {
-            RequestedTheme = ElementTheme.Dark,
+            RequestedTheme = Theme.ElementTheme,
             Background = new SolidColorBrush(Theme.Panel),
             CornerRadius = new CornerRadius(PanelRegion.CornerRadius),
             Language = "zh-CN",

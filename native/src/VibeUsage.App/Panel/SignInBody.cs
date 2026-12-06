@@ -45,7 +45,7 @@ internal sealed partial class PanelWindow
         {
             string label = reason == null ? "登录并链接数据" : "重新登录";
             var pill = new Border { Height = 26, Padding = new Thickness(13, 0, 13, 0), Background = Theme.Text,
-                CornerRadius = new CornerRadius(13), Child = Theme.T(label, 13, weight: Wt.SemiBold, brush: Theme.Solid(Theme.Hex(0x16191C))) };
+                CornerRadius = new CornerRadius(13), Child = Theme.T(label, 13, weight: Wt.SemiBold, brush: Theme.ProminentLabel) };
             actions.Children.Add(Bare(pill, "link-start", label, () => _ = model.StartLinkAsync()));
         }
         body.Children.Add(actions);
