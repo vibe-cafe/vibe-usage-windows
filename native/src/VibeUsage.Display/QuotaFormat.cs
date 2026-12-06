@@ -3,7 +3,6 @@ using System.Globalization;
 namespace VibeUsage.Display;
 
 public sealed record DisplayLine(string Label, string Value);
-public sealed record MeterTooltip(string Title, IReadOnlyList<DisplayLine> Lines);
 
 public enum QuotaDisplayMode { Used, Remaining }
 
@@ -17,9 +16,12 @@ public static class QuotaDisplayModes
 
 public static class QuotaFormat
 {
-    public const int OverviewTicks = 61;
-    public const int RingTicks = 96;
     internal static int Round(double value) => (int)Math.Round(value, MidpointRounding.AwayFromZero);
+
+    /// <summary>
+    /// A quota percent without its sign (Mac <c>ModernQuotaFormat.percent</c>):
+    /// 「<1」 and 「>99」 keep a nearly used-up allowance apart from one that is.
+    /// </summary>
     public static string Percent(double value, QuotaDisplayMode mode)
     {
         if (value is > 0 and < 1) return "<1";
@@ -27,46 +29,24 @@ public static class QuotaFormat
         return Round(value).ToString(CultureInfo.InvariantCulture);
     }
 
-    internal static string Roughly(double seconds)
+    /// <summary>「30 分钟」, 「3 小时」, 「2 天」.</summary>
+    public static string Roughly(double seconds)
     {
         if (seconds < 3600) return $"{Math.Max(1, Round(seconds / 60))} 分钟";
         var hours = Round(seconds / 3600);
         return hours < 24 ? $"{hours} 小时" : $"{Math.Max(1, Round(seconds / 86400))} 天";
     }
 
-    public static string Duration(double seconds)
+    /// <summary>「21:21 重置」 within a day, 「4 天后重置」 after; a used-up allowance 「恢复」s (Mac <c>ModernQuotaRow.resetText</c>).</summary>
+    public static string? ResetText(QuotaPanelMeter m, bool usedUp, TimeZoneInfo zone)
     {
-        if (seconds >= 86400 - 1800)
-        {
-            var hours = Round(seconds / 3600);
-            return hours % 24 == 0 ? $"{hours / 24} 天" : $"{hours / 24} 天 {hours % 24} 小时";
-        }
-        var minutes = Math.Max(1, Round(seconds / 60));
-        if (minutes < 60) return $"{minutes} 分钟";
-        return minutes % 60 == 0 ? $"{minutes / 60} 小时" : $"{minutes / 60} 小时 {minutes % 60} 分钟";
+        if (m.SecondsLeft is not double left || m.ResetsAt is not { } at) return null;
+        string verb = usedUp ? "恢复" : "重置";
+        if (left < 86400) return TimeZoneInfo.ConvertTime(at, zone).ToString("HH:mm", CultureInfo.InvariantCulture) + " " + verb;
+        return $"{Math.Max(1, Round(left / 86400))} 天后{verb}";
     }
 
-    public static string? Reset(QuotaPanelMeter m, TimeZoneInfo zone) => m.SecondsLeft switch
-    {
-        null => null,
-        < 86400 => TimeZoneInfo.ConvertTime(m.ResetsAt!.Value, zone).ToString("HH:mm", CultureInfo.InvariantCulture),
-        double left => $"{Round(left / 86400)}天后"
-    };
-
-    public static MeterTooltip? Tooltip(QuotaPanelMeter m)
-    {
-        if (m.UsedPercent is not double used) return null;
-        var lines = new List<DisplayLine> { new("已使用", Percent(used, QuotaDisplayMode.Used) + "%") };
-        if (m.Elapsed is double elapsed) lines.Add(new("已过去", Duration(elapsed)));
-        if (m.SecondsLeft is double left) lines.Add(new("离重置", Duration(left)));
-        lines.AddRange(m.Breakdown.Select(p => new DisplayLine(p.Label, Percent(p.Utilization, QuotaDisplayMode.Used) + "%")));
-        var title = m.WindowSeconds switch
-        {
-            null => m.Label,
-            double s when s >= 86400 && s % 86400 == 0 => $"{s / 86400} 天窗口",
-            double s when s >= 3600 => $"{Round(s / 3600)} 小时窗口",
-            double s => $"{Math.Max(1, Round(s / 60))} 分钟窗口"
-        };
-        return new(title, lines);
-    }
+    /// <summary>An allowance's own split, always as used (「自家模型 已用 40%」), only while it is running.</summary>
+    public static IReadOnlyList<string> BreakdownLines(QuotaPanelMeter m) => m.UsedPercent == null ? []
+        : m.Breakdown.Select(p => $"{p.Label} 已用 {ClassicQuota.PercentText(p.Utilization, QuotaDisplayMode.Used)}").ToArray();
 }

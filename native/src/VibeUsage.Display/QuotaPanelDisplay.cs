@@ -2,52 +2,112 @@ using System.Globalization;
 
 namespace VibeUsage.Display;
 
-[Flags]
-public enum ButtonRing { Empty = 0, NeutralArc = 1, RedStartPoint = 2 }
-public sealed record OverviewChip(string Id, string Label, double Percent, PaceTone Tone, bool IsColumn);
+/// <summary>What a row's corner badge says (Mac <c>ModernQuotaRow.Attention</c>).</summary>
+public enum QuotaAttention { Alert, Paused, Stale }
 
+/// <summary>The way out a row offers when it has no numbers (Mac <c>QuotaSubscriptionDisplay.Recovery</c>).</summary>
+public enum QuotaRecovery { Login, Retry, Settings }
+
+/// <summary>One block of a popover: what happened, then when (Mac <c>QuotaPopoverItem</c>).</summary>
+public sealed record QuotaPopoverItem(string Title, string? Detail);
+
+/// <summary>
+/// One enabled subscription on the 订阅配额 card (Mac <c>QuotaSubscriptionDisplay</c>
+/// and the rules next to <c>ModernQuotaRow</c>): its row, its badge, its
+/// popover and what Narrator reads. Every word and number comes from here;
+/// the view only lays it out.
+/// </summary>
 public sealed class QuotaSubscriptionDisplay
 {
     public Provider Provider { get; }
     public QuotaDisplayMode Mode { get; }
     public string? PlanLabel { get; }
     public int? ResetCreditsCount { get; }
-    public string? CreditsText => ResetCreditsCount is > 0 ? $"重置券 ×{ResetCreditsCount}" : null;
+    /// <summary>Every allowance, in the popover's order.</summary>
     public IReadOnlyList<QuotaPanelMeter> Rows { get; }
-    public IReadOnlyList<QuotaPanelMeter> CompactRows { get; }
-    public int FoldedCount => Rows.Count - CompactRows.Count;
-    public string? FoldLabel => FoldedCount > 0 ? $"另有 {FoldedCount} 项" : null;
     public QuotaPanelMeter? Tightest { get; }
+    /// <summary>The first allowance as urgent as the worst one that has no bar (Fable).</summary>
     public QuotaPanelMeter? AdditionalAlert { get; }
+    /// <summary>The longer and the shorter of the two recognised periods (5h, 7d, …) still running.</summary>
     public QuotaPanelMeter? Outer { get; }
     public QuotaPanelMeter? Inner { get; }
-    public QuotaPanelMeter? RingCenter { get; }
     public PaceTone Tone { get; }
+    /// <summary>The short state or pace word (「需登录」, 「已用完」, 「超额 17%」).</summary>
     public string? Comment { get; }
-    public PaceTone CommentTone => ReadState == ReadState.Normal && Comment != null ? Tone : PaceTone.Neutral;
-    public double? ButtonRemaining { get; }
-    public double? ButtonPercent { get; }
-    public ButtonRing ButtonRing => (ButtonPercent > 0 ? ButtonRing.NeutralArc : ButtonRing.Empty)
-        | (ButtonRemaining == 0 ? ButtonRing.RedStartPoint : ButtonRing.Empty);
-    public string ButtonStatus { get; }
-    public string ButtonHelp => (PlanLabel == null ? Provider.DisplayName() : $"{Provider.DisplayName()} {PlanLabel}") + " · " + ButtonStatus;
-    public bool ShowsWhiteDot => ReadState switch
-    {
-        ReadState.OrganizationPolicy => Rows.Count == 0,
-        ReadState.Paused or ReadState.NeedsLogin or ReadState.LoginExpired or ReadState.ReadFailed => true,
-        _ => false
-    };
+    /// <summary>The tightest allowance's remaining percent; 0 when the source says it is used up.</summary>
+    public double? TightestRemaining { get; }
     public ReadState ReadState { get; }
     public bool ShowsSkeleton => ReadState == ReadState.Loading;
-    public string? DetailTitle { get; }
+    /// <summary>The state's full sentence (「网络出口在中国大陆，已暂停读取」), with or without numbers.</summary>
+    public string? StateTitle { get; }
+    /// <summary>The state's sentence when there is nothing to draw.</summary>
+    public string? DetailTitle => Rows.Count == 0 ? StateTitle : null;
     public string? DetailReason { get; }
     public QuotaAction? Action { get; }
+    /// <summary>The popover's last line: where kept numbers came from and why.</summary>
     public string? SourceNote { get; }
+    /// <summary>When Claude Desktop wrote the record the numbers come from (Windows only).</summary>
     public DateTimeOffset? RecordTime { get; }
     public string? RecordTimeText(TimeZoneInfo zone, CultureInfo culture) =>
         RecordTime is { } time ? "记录时间 " + TimeZoneInfo.ConvertTime(time, zone).ToString("G", culture) : null;
 
-    public IReadOnlyList<OverviewChip> OverviewChips { get; }
+    /// <summary>The row's name: 「OpenCode」 for OpenCode Go; the popover title keeps the full name.</summary>
+    public string RowName => Provider.RowName();
+
+    /// <summary>The bars on the row: 5h first, the other period after; without either, the tightest allowance.</summary>
+    public IReadOnlyList<QuotaPanelMeter> RowWindows { get; }
+
+    /// <summary>The sentence in the bar's place when the row has no numbers.</summary>
+    public string? EmptyRowMessage => ReadState switch
+    {
+        ReadState.Paused => StateTitle,
+        ReadState.OrganizationPolicy => QuotaReading.PolicyBlocksReading,
+        _ => Comment,
+    };
+
+    /// <summary>The message asks the user to act (sign in) or says used up: a step brighter than the other states.</summary>
+    public bool StrongMessage => ReadState is ReadState.NeedsLogin or ReadState.LoginExpired
+        || (ReadState == ReadState.Normal && Comment == "已用完");
+
+    public QuotaRecovery? Recovery => ReadState switch
+    {
+        ReadState.NeedsLogin or ReadState.LoginExpired => QuotaRecovery.Login,
+        ReadState.ReadFailed => QuotaRecovery.Retry,
+        ReadState.NonSubscriptionLogin => QuotaRecovery.Settings,
+        _ => Action switch
+        {
+            QuotaAction.Retry => QuotaRecovery.Retry,
+            QuotaAction.CursorSettings => QuotaRecovery.Settings,
+            _ => null,
+        },
+    };
+
+    /// <summary>「去登录」「重试」「去设置」 at the row's right, only when there are no bars to show.</summary>
+    public string? RecoveryLabel => RowWindows.Count > 0 || ShowsSkeleton ? null : Recovery switch
+    {
+        QuotaRecovery.Login => "去登录",
+        QuotaRecovery.Retry => "重试",
+        QuotaRecovery.Settings => "去设置",
+        _ => null,
+    };
+
+    /// <summary>Numbers are on screen but the whole subscription has more to say (paused, policy): the bars dim.</summary>
+    public bool KeepsStateBesideMeters => RowWindows.Count > 0 && ReadState != ReadState.Normal && !ShowsSkeleton;
+
+    /// <summary>Whether this subscription needs a look: an allowance is fast, or reading stopped with numbers kept.</summary>
+    public QuotaAttention? Attention
+    {
+        get
+        {
+            if (ShowsSkeleton) return null;
+            if (ReadState == ReadState.Paused) return QuotaAttention.Paused;
+            if (Rows.Count > 0 && ReadState != ReadState.Normal) return QuotaAttention.Stale;
+            return Tone == PaceTone.Neutral ? null : QuotaAttention.Alert;
+        }
+    }
+
+    /// <summary>The badge on the row's icon: a row without numbers already says why in the bar's place.</summary>
+    public QuotaAttention? TileAttention => RowWindows.Count == 0 ? null : Attention;
 
     internal QuotaSubscriptionDisplay(QuotaSnapshot s, DateTimeOffset now, bool refreshing, bool detected, ZCodeRegion region, QuotaDisplayMode mode)
     {
@@ -57,12 +117,12 @@ public sealed class QuotaSubscriptionDisplay
         ResetCreditsCount = s.ResetCreditsCount;
         var reading = QuotaReading.Resolve(s, refreshing, detected, region);
         ReadState = reading.State;
+        StateTitle = reading.Title;
         var exhausted = s.EmptyReason == EmptyReason.LimitReached && reading.State == ReadState.Normal;
         Rows = s.Status == QuotaStatus.Ok && !exhausted ? QuotaPanelMeter.Rows(s, now) : [];
-        DetailTitle = Rows.Count == 0 ? reading.Title : null;
         DetailReason = reading.Reason;
         Action = reading.Action;
-        SourceNote = Rows.Count > 0 ? QuotaReading.SourceNote(s) : null;
+        SourceNote = Rows.Count > 0 ? QuotaReading.PopoverSourceNote(s) : null;
         if (Rows.Count > 0 && s.Provider == Provider.ClaudeCode && s.Source == QuotaSource.DesktopRecord)
         {
             RecordTime = s.DataAsOf;
@@ -75,88 +135,179 @@ public sealed class QuotaSubscriptionDisplay
         var rings = current.Where(m => m.PrimaryDuration.HasValue).OrderByDescending(m => m.PrimaryDuration).Take(2).ToArray();
         Outer = rings.FirstOrDefault();
         Inner = rings.ElementAtOrDefault(1);
-        RingCenter = rings.MinBy(m => m.Remaining);
-        if (RingCenter == null && !plan.Any(m => m.PrimaryDuration.HasValue))
-            RingCenter = current.Where(m => !m.IsModel).MinBy(m => m.Remaining);
-        CompactRows = Rows.Take(3).ToArray();
-        if (Tightest != null && !CompactRows.Contains(Tightest))
-            CompactRows = [.. Rows.Take(2), Tightest];
-
-        ButtonRemaining = exhausted ? 0 : Tightest?.Remaining;
-        ButtonPercent = exhausted ? mode.Percent(100) : Tightest?.Percent(mode);
+        TightestRemaining = exhausted ? 0 : Tightest?.Remaining;
         Tone = exhausted ? PaceTone.Red : current.Select(m => m.Tone).DefaultIfEmpty().Max();
         AdditionalAlert = Tone == PaceTone.Neutral ? null : current.FirstOrDefault(m => m.PrimaryDuration == null && m.Tone == Tone);
         Comment = reading.Short ?? PaceComment(current.Max(m => m.CommentLag), plan.Length > 0 && current.Length == 0);
-        ButtonStatus = ReadState == ReadState.Paused ? "读取已暂停" : reading.Short ?? (ShowsSkeleton ? "正在读取…"
-            : ButtonRemaining == 0 ? "已用完" : Tone switch
-            {
-                PaceTone.Red => "快用完",
-                PaceTone.Amber => "偏快",
-                _ => Tightest == null ? Comment ?? "暂无订阅配额数据" : "正常"
-            });
-        var chips = new List<OverviewChip>();
-        void AddChip(QuotaPanelMeter? m, PaceTone tone, bool column)
-        {
-            if (m?.Percent(mode) is double percent) chips.Add(new(m.Id, m.Label, percent, tone, column));
-        }
-        AddChip(AdditionalAlert, Tone, false);
-        AddChip(Inner, PaceTone.Neutral, true);
-        AddChip(Outer, PaceTone.Neutral, true);
-        if (Outer == null && Tightest?.Id != AdditionalAlert?.Id) AddChip(Tightest, PaceTone.Neutral, false);
-        OverviewChips = chips;
+
+        // Mac ModernQuotaWindows.split: 5h first, the other period after; neither → the tightest.
+        var periods = new[] { Inner, Outer }.OfType<QuotaPanelMeter>().ToArray();
+        var shortWindow = periods.FirstOrDefault(m => m.Label == "5h");
+        var longWindow = periods.Length == 0 ? Tightest : periods.FirstOrDefault(m => m.Label != "5h");
+        RowWindows = new[] { shortWindow, longWindow }.OfType<QuotaPanelMeter>().ToArray();
     }
 
     private string? PaceComment(double? lag, bool reset)
     {
-        if (ButtonRemaining == 0) return "已用完";
+        if (TightestRemaining == 0) return "已用完";
         if (lag is not double delta) return reset ? "已重置" : null;
         if (Tone == PaceTone.Red && delta <= 0) return null;
         if (Tone == PaceTone.Red || delta > 5) return $"超额 {Math.Max(1, QuotaFormat.Round(delta))}%";
         return delta < -5 ? $"余量 {QuotaFormat.Round(-delta)}%" : "进度正常";
     }
+
+    /// <summary>
+    /// The popover's blocks (Mac <c>popoverAlerts</c>): the reason when
+    /// reading stopped, otherwise one block per allowance running fast,
+    /// Fable included. <paramref name="named"/> (the 「其余 N 个」 popover)
+    /// puts the product first and adds how much an allowance without a bar
+    /// has used and when it resets.
+    /// </summary>
+    public IReadOnlyList<QuotaPopoverItem> PopoverAlerts(TimeZoneInfo zone, bool named = false)
+    {
+        string prefix = named ? Provider.DisplayName() + " " : "";
+        if (ReadState != ReadState.Normal || (Rows.Count == 0 && !named))
+            return (StateTitle ?? Comment) is { } title ? [new(prefix + title, DetailReason)] : [];
+        var hot = RowWindows.Where(m => m.Tone != PaceTone.Neutral).ToList();
+        if (AdditionalAlert is { } extra && !hot.Contains(extra)) hot.Add(extra);
+        return hot.Select(m =>
+        {
+            string name = $"{prefix}{m.Label} 额度";
+            bool usedUp = m.Remaining == 0;
+            string title = usedUp ? name + "已用完" : m.Tone == PaceTone.Red ? name + "快用完了" : name + "用得偏快";
+            var parts = new List<string>();
+            if (named && !RowWindows.Contains(m) && m.Percent(Mode) is double percent)
+            {
+                var value = QuotaFormat.Percent(percent, Mode);
+                parts.Add(Mode == QuotaDisplayMode.Used ? $"已用 {value}%" : $"还剩 {value}%");
+            }
+            if (!usedUp && m.Prediction?.RunsOutInSeconds is double seconds) parts.Add($"预计 {QuotaFormat.Roughly(seconds)}后用完");
+            if (named && QuotaFormat.ResetText(m, usedUp, zone) is { } reset) parts.Add(reset);
+            return new QuotaPopoverItem(title, parts.Count == 0 ? null : string.Join("，", parts));
+        }).ToArray();
+    }
+
+    /// <summary>What Narrator reads for the row (Mac <c>ModernQuotaRow.accessibilityLabel</c>).</summary>
+    public string AccessibilityLabel(TimeZoneInfo zone)
+    {
+        var parts = new List<string> { Provider.DisplayName() };
+        if (PlanLabel != null) parts.Add(PlanLabel);
+        if (RowWindows.Count == 0)
+        {
+            var reason = ReadState == ReadState.OrganizationPolicy ? EmptyRowMessage : StateTitle;
+            if ((reason ?? EmptyRowMessage) is { } said) parts.Add(said);
+            if (DetailReason != null) parts.Add(DetailReason);
+        }
+        foreach (var m in RowWindows)
+        {
+            if (m.Percent(Mode) is double percent) parts.Add($"{m.Label} {Mode.Title()} {QuotaFormat.Percent(percent, Mode)}%");
+            if (QuotaFormat.ResetText(m, m.Remaining == 0, zone) is { } reset) parts.Add(reset);
+            parts.AddRange(QuotaFormat.BreakdownLines(m).Select(line => "其中 " + line));
+        }
+        foreach (var m in Rows.Where(m => !RowWindows.Contains(m)))
+        {
+            var breakdown = QuotaFormat.BreakdownLines(m);
+            if (breakdown.Count == 0) continue;
+            parts.Add(m.Label);
+            parts.AddRange(breakdown.Select(line => "其中 " + line));
+        }
+        switch (Attention)
+        {
+            case QuotaAttention.Alert:
+                parts.Add("需要留意");
+                break;
+            case QuotaAttention.Paused when RowWindows.Count > 0:
+                parts.Add(StateTitle ?? "读取已暂停");
+                break;
+            case QuotaAttention.Stale:
+                parts.Add("显示上次读取的额度");
+                if (StateTitle != null) parts.Add(StateTitle);
+                break;
+        }
+        if (SourceNote != null) parts.Add(SourceNote);
+        return string.Join("，", parts);
+    }
 }
 
-public sealed record OverviewRemainder(IReadOnlyList<Provider> Providers, string? Summary, PaceTone Tone)
+/// <summary>
+/// 「› 其余 N 个」 (Mac <c>QuotaOverviewDisplay.Remainder</c>): the
+/// subscriptions after the first three, in Settings order.
+/// </summary>
+public sealed class QuotaRemainder
 {
-    public string Label => $"其余 {Providers.Count} 个";
+    public IReadOnlyList<QuotaSubscriptionDisplay> HiddenRows { get; }
+    public IReadOnlyList<Provider> Providers => HiddenRows.Select(r => r.Provider).ToArray();
+
+    internal QuotaRemainder(IReadOnlyList<QuotaSubscriptionDisplay> hidden) => HiddenRows = hidden;
+
+    /// <summary>The folded row's badge: any alert first, otherwise the first badge in Settings order.</summary>
+    public QuotaAttention? BadgeAttention
+    {
+        get
+        {
+            var attentions = HiddenRows.Select(r => r.Attention).OfType<QuotaAttention>().ToArray();
+            return attentions.Contains(QuotaAttention.Alert) ? QuotaAttention.Alert : attentions.Length > 0 ? attentions[0] : null;
+        }
+    }
+
+    /// <summary>How many allowance columns the popover table needs: the most any hidden row draws, at least one.</summary>
+    public int SlotCount => Math.Max(1, HiddenRows.Select(r => r.RowWindows.Count).DefaultIfEmpty().Max());
+
+    public string AccessibilityLabel
+    {
+        get
+        {
+            var attentions = HiddenRows.Select(r => r.Attention).OfType<QuotaAttention>().ToArray();
+            var parts = new List<string> { $"其余 {HiddenRows.Count} 个订阅" };
+            if (attentions.Contains(QuotaAttention.Alert)) parts.Add("其中有需要留意的");
+            if (attentions.Contains(QuotaAttention.Paused)) parts.Add("其中有读取已暂停的");
+            if (attentions.Contains(QuotaAttention.Stale)) parts.Add("其中有显示上次读取额度的");
+            return string.Join("，", parts);
+        }
+    }
+
+    /// <summary>The popover's alerts, each with the product's name (Mac <c>ModernQuotaRemainderPopoverContent</c>).</summary>
+    public IReadOnlyList<QuotaPopoverItem> PopoverAlerts(TimeZoneInfo zone) =>
+        HiddenRows.SelectMany(r => r.PopoverAlerts(zone, named: true)).ToArray();
 }
 
+/// <summary>The rows on the card: every subscription up to four; from five on, the first three and 「其余 N 个」.</summary>
 public sealed class QuotaOverviewDisplay
 {
     public int Total { get; }
-    public int NearlyEmpty { get; }
-    public int Fast { get; }
-    public int AttentionCount => NearlyEmpty + Fast;
-    public PaceTone Tone => NearlyEmpty > 0 ? PaceTone.Red : Fast > 0 ? PaceTone.Amber : PaceTone.Neutral;
     public IReadOnlyList<QuotaSubscriptionDisplay> Rows { get; }
-    public double RowPitch => Rows.Count == 4 ? 38.5 : 42.5;
-    public OverviewRemainder? Remainder { get; }
+    public QuotaRemainder? Remainder { get; }
+    /// <summary>The space between rows (no line): 12 DIP, 7 once four slots share the card.</summary>
+    public double Gap => Rows.Count + (Remainder == null ? 0 : 1) >= 4 ? 7 : 12;
 
     internal QuotaOverviewDisplay(QuotaSubscriptionDisplay[] subscriptions)
     {
         Total = subscriptions.Length;
-        NearlyEmpty = subscriptions.Count(s => s.Tone == PaceTone.Red);
-        Fast = subscriptions.Count(s => s.Tone == PaceTone.Amber);
-        var ordered = subscriptions.OrderByDescending(s => s.Tone).ToArray();
-        Rows = Total >= 5 ? ordered[..3] : ordered;
-        if (Total < 5) return;
-        var hidden = ordered[3..];
-        var labels = new List<string>();
-        var red = hidden.Count(s => s.Tone == PaceTone.Red);
-        var amber = hidden.Count(s => s.Tone == PaceTone.Amber);
-        if (red > 0) labels.Add($"{red} 个快用完");
-        if (amber > 0) labels.Add($"{amber} 个超额");
-        if (labels.Count == 0 && hidden.All(s => !s.ShowsWhiteDot && s.ButtonRemaining.HasValue)) labels.Add("都正常");
-        Remainder = new(hidden.Select(s => s.Provider).ToArray(), labels.Count == 0 ? null : string.Join(" · ", labels), hidden[0].Tone);
+        if (Total < 5)
+        {
+            Rows = subscriptions;
+            return;
+        }
+        Rows = subscriptions[..3];
+        Remainder = new(subscriptions[3..]);
     }
 }
 
+/// <summary>
+/// The 订阅配额 card at an instant (Mac <c>QuotaPanelDisplay</c>). Rows keep
+/// the order of Settings (#256); a click on a row filters 近期消耗 to it
+/// when there is more than one to choose from.
+/// </summary>
 public sealed class QuotaPanelDisplay
 {
-    public IReadOnlyList<QuotaSubscriptionDisplay> Buttons { get; }
+    /// <summary>Every enabled subscription, in Settings order.</summary>
+    public IReadOnlyList<QuotaSubscriptionDisplay> Subscriptions { get; }
     public QuotaOverviewDisplay Overview { get; }
-    public QuotaSubscriptionDisplay? Detail { get; }
-    public Provider? UsageProvider => Buttons.Count > 0 ? Detail?.Provider : null;
+    /// <summary>A click picks a row only when there is a choice.</summary>
+    public bool Selectable => Subscriptions.Count > 1;
+    /// <summary>The row whose tool 近期消耗 counts, or null.</summary>
+    public Provider? Selected { get; }
+    /// <summary>「刷新额度」 reads every enabled subscription.</summary>
     public IReadOnlyList<Provider> RefreshTargets { get; }
     public bool IsRefreshing { get; }
     public bool IsEmpty => Overview.Total == 0;
@@ -170,10 +321,10 @@ public sealed class QuotaPanelDisplay
         var subscriptions = enabled.Select(p => new QuotaSubscriptionDisplay(
             snapshots.FirstOrDefault(s => s.Provider == p) ?? new(p, QuotaStatus.NoData), now,
             refreshing?.Contains(p) == true, detected?.Contains(p) == true, region, mode)).ToArray();
-        Buttons = enabled.Count > 1 ? subscriptions : [];
+        Subscriptions = subscriptions;
         Overview = new(subscriptions);
-        Detail = enabled.Count == 1 ? subscriptions[0] : subscriptions.FirstOrDefault(s => s.Provider == selected);
-        RefreshTargets = Detail == null ? enabled.ToArray() : [Detail.Provider];
+        Selected = enabled.Count > 1 && selected is { } p && enabled.Contains(p) ? p : null;
+        RefreshTargets = enabled.ToArray();
         IsRefreshing = refreshing?.Overlaps(RefreshTargets) == true;
     }
 }

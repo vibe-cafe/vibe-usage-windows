@@ -26,7 +26,7 @@ public class QuotaStatusTextTests
         Assert.Equal("尚未读取", Card(cold).DetailTitle);
         var read = cold with { FetchedAt = Now };
         Assert.Equal("未检测到安装", Card(read).DetailTitle);
-        Assert.Equal("没读到额度，原因未知", new QuotaPanelDisplay([read], [Provider.Codex], null, Now, detected: new HashSet<Provider> { Provider.Codex }).Detail!.DetailTitle);
+        Assert.Equal("没读到额度，原因未知", new QuotaPanelDisplay([read], [Provider.Codex], null, Now, detected: new HashSet<Provider> { Provider.Codex }).Subscriptions[0].DetailTitle);
         Assert.Equal("订阅配额未启用", Card(cold with { Status = QuotaStatus.Disabled }).DetailTitle);
     }
 

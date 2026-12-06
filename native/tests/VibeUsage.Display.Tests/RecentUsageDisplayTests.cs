@@ -10,7 +10,7 @@ public class RecentUsageDisplayTests
         var state = new UsagePanelState { SelectedSubscription = Provider.Cursor, Hero = Hero.Token };
         state.ToggleHeroUnit();
         var quota = new QuotaPanelDisplay([], [Provider.Codex, Provider.Cursor], state.SelectedSubscription, Now);
-        Assert.Equal(Provider.Cursor, quota.Detail!.Provider);
+        Assert.Equal(Provider.Cursor, quota.Selected);
         Assert.Equal("cursor", Assert.Single(state.EffectiveFilters([Provider.Codex, Provider.Cursor]).Sources));
         state.PanelDidOpen();
         Assert.Equal(Hero.Token, state.Hero);
