@@ -54,6 +54,8 @@ const answer = (kind) => {
 };
 globalThis.fetch = async (url, init) => {
   const target = String(url);
+  // Node's fetch takes absolute URLs only (#279).
+  try { new URL(target); } catch (cause) { throw new TypeError("Failed to parse URL from " + target, { cause }); }
   fetchUrl(target);
   fetchRequest(target, init);
   if (target.endsWith("/latest")) return answer(plan.latest);
@@ -522,6 +524,66 @@ describe("cli-bootstrap: the registry follows ~/.npmrc", () => {
     expect(run.status).toBe(0);
     expect(run.stdout).toBe("ran 0.16.0 sync\n");
     expect(run.urls).toEqual(["https://registry.npmmirror.com/@vibe-cafe/vibe-usage/latest", tarballUrl]);
+  });
+
+  // #279: Nexus registries (repo.huaweicloud.com/repository/npm) answer the
+  // single-version endpoint with a path. npm-registry-fetch joins such a path
+  // onto the registry with its own path kept; URL resolution would drop it.
+  for (const [name, registry, tarball, expected] of [
+    [
+      "a root-relative path under a registry with a path",
+      "https://repo.huaweicloud.com/repository/npm/",
+      "/@vibe-cafe/vibe-usage/-/vibe-usage-0.16.0.tgz",
+      "https://repo.huaweicloud.com/repository/npm/@vibe-cafe/vibe-usage/-/vibe-usage-0.16.0.tgz",
+    ],
+    [
+      "a path without a leading slash",
+      "https://repo.huaweicloud.com/repository/npm",
+      "@vibe-cafe/vibe-usage/-/vibe-usage-0.16.0.tgz",
+      "https://repo.huaweicloud.com/repository/npm/@vibe-cafe/vibe-usage/-/vibe-usage-0.16.0.tgz",
+    ],
+    [
+      "a root-relative path from the official registry",
+      null,
+      "/@vibe-cafe/vibe-usage/-/vibe-usage-0.16.0.tgz",
+      "https://registry.npmjs.org/@vibe-cafe/vibe-usage/-/vibe-usage-0.16.0.tgz",
+    ],
+    [
+      "a path that only looks like another host",
+      "https://mirror.example/npm",
+      "//evil.example/vibe-usage-0.16.0.tgz",
+      "https://mirror.example/npm//evil.example/vibe-usage-0.16.0.tgz",
+    ],
+  ] as const) {
+    it(`downloads ${name} from the registry, verified, with nothing cached`, () => {
+      if (registry) npmrc(`registry=${registry}\n`);
+      const plan = published("0.16.0");
+      (plan.latest as { json: { dist: Record<string, string> } }).json.dist.tarball = tarball;
+      const run = launch(plan);
+      expect(run.status).toBe(0);
+      expect(run.stdout).toBe("ran 0.16.0 sync\n");
+      expect(run.stderr).toEqual([]);
+      expect(run.urls[1]).toBe(expected);
+      expect(new URL(run.urls[1]).host).toBe(new URL(run.urls[0]).host);
+      expect(existsSync(join(home, "cli-cache", "0.16.0", "complete"))).toBe(true);
+    });
+  }
+
+  it("still checks the sha512 of a tarball given as a path", () => {
+    npmrc("registry=https://repo.huaweicloud.com/repository/npm/\n");
+    const plan = {
+      latest: latest("0.16.0", { tarball: "/@vibe-cafe/vibe-usage/-/vibe-usage-0.16.0.tgz", integrity: "sha512-AAAA" }),
+      tarball: { type: "body", body: "<html>mirror home page</html>" } as Answer,
+    };
+    const cold = launch(plan);
+    expect(cold.status).toBe(1);
+    expect(cold.failures).toEqual([`${FAILURE} integrity mismatch for @vibe-cafe/vibe-usage@0.16.0`]);
+
+    cache({ "0.14.11": {} });
+    const warm = launch(plan);
+    expect(warm.stdout).toBe("ran 0.14.11 sync\n");
+    expect(warm.notices[0]).toMatch(new RegExp(`^${NOTICE} stage=download; `));
+    expect(existsSync(join(home, "cli-cache", "0.16.0"))).toBe(false);
   });
 
   it("reads the file the way npm does: comments, quotes, CRLF, BOM, last assignment wins", () => {
