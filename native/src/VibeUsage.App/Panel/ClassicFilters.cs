@@ -38,15 +38,15 @@ internal sealed partial class PanelWindow
                 if (editingClassicDates || pick == model.Panel.Range) Render();
                 else model.SelectPeriod(pick);
             },
-                active ? 0xFFFFFFu : 0x808080u, active ? 0x474747u : 0x1A1A1Au, 12, 12);
+                active ? Classic.Text : Classic.PeriodLabel, active ? Classic.SelectedPeriod : Classic.PeriodStrip, 12, 12);
             b.IsEnabled = !model.ClassicLoading;
             return b;
         }
         foreach (var p in UsageRange.QuickPeriods) periods.Children.Add(PeriodButton(p.Label, p));
         periods.Children.Add(PeriodButton("自定义", new(classicFrom.Value, classicTo.Value)));
-        var bar = ClassicBox(periods, new Thickness(2), 0x1A1A1A, 14, stroke: 0);
+        var bar = ClassicBox(periods, new Thickness(2), Classic.PeriodStrip, 14, stroke: 0);
         bar.HorizontalAlignment = HorizontalAlignment.Left;
-        var clear = ClassicButton("清除", "clear", () => { model.ClassicFilters.Clear(); Render(); }, 0xFF6B6B);
+        var clear = ClassicButton("清除", "clear", () => { model.ClassicFilters.Clear(); Render(); }, Classic.ClearFilters);
         clear.Visibility = model.ClassicFilters.Active ? Visibility.Visible : Visibility.Collapsed;
         var stack = Vertical(8, Split(bar, clear));
         if (editingClassicDates || range.Period == Period.Custom)
@@ -59,21 +59,22 @@ internal sealed partial class PanelWindow
                 return picker;
             }
             var apply = ClassicButton("应用", "date-apply", () => model.ApplyClassicRange(new UsageRange(classicFrom.Value, classicTo.Value)),
-                0, 0xFFFFFF, 12, 12);
+                Classic.ProminentLabel, Classic.ProminentFill, 12, 12);
             apply.IsEnabled = !model.ClassicLoading;
-            stack.Children.Add(ClassicBox(Split(Across(6, DateField(classicFrom.Value, d => classicFrom = d), ClassicText("–"),
-                DateField(classicTo.Value, d => classicTo = d)), apply), new Thickness(8, 4, 8, 4)));
+            stack.Children.Add(ClassicBox(Split(Across(6, DateField(classicFrom.Value, d => classicFrom = d), ClassicText("–", 12, Classic.DateSeparator),
+                DateField(classicTo.Value, d => classicTo = d)), apply), new Thickness(8, 4, 8, 4), Classic.DateRange, line: Classic.InsetBorder));
         }
         var buttons = new List<FrameworkElement>();
         foreach (var d in Enum.GetValues<ClassicDimension>())
         {
             var count = model.ClassicFilters[d].Count;
             var value = count > 0 ? $"{count} 项" : "全部";
-            var content = Split(Across(4, Icons.Fluent(DimensionIcon(d), 11, ClassicBrush(0x949494)),
-                ClassicText(DimensionLabel(d)), ClassicText(value, 12, count > 0 ? 0xDBDBDBu : 0x6B6B6Bu)), ClassicText("⌄", 10));
+            var content = Split(Across(4, Icons.Fluent(DimensionIcon(d), 11, ClassicBrush(Classic.FilterIcon)),
+                ClassicText(DimensionLabel(d), 12, Classic.FilterLabel), ClassicText(value, 12, count > 0 ? Classic.ActiveFilterSummary : Classic.FilterSummary)),
+                ClassicText("⌄", 10, Classic.FilterChevron));
             bool active = count > 0 || classicDropdown == d;
-            var b = Bare(ClassicBox(content, new Thickness(8, 3, 8, 3), active ? 0x292929u : 0x171717u, 14,
-                active ? 0x424242u : 0x262626u), "filter-" + d, DimensionLabel(d) + " " + value, () =>
+            var b = Bare(ClassicBox(content, new Thickness(8, 3, 8, 3), active ? Classic.Chip : Classic.Card, 14,
+                active ? Classic.ActiveFilterBorder : Classic.FilterBorder), "filter-" + d, DimensionLabel(d) + " " + value, () =>
             {
                 if (classicDropdown == d) { CloseMenu(); return; }
                 classicDropdown = d;
@@ -123,16 +124,16 @@ internal sealed partial class PanelWindow
         var rows = Vertical(2);
         FrameworkElement CheckRow(string title, bool on, bool mixed = false)
         {
-            var check = ClassicBox(ClassicText(on ? "✓" : mixed ? "−" : "", 9, 0), new Thickness(1, 0, 0, 0),
-                on || mixed ? 0xFFFFFFu : 0x111214u, 3, on || mixed ? 0xFFFFFFu : 0x616161u);
+            var check = ClassicBox(ClassicText(on ? "✓" : mixed ? "−" : "", 9, Classic.ProminentLabel), new Thickness(1, 0, 0, 0),
+                on || mixed ? Classic.ProminentFill : Classic.Menu, 3, on || mixed ? Classic.ProminentFill : Classic.CheckboxBorder);
             check.Width = check.Height = 13;
-            var face = Split(check, ClassicName(title, 12, on || mixed ? 0xFFFFFFu : 0x9E9E9Eu));
+            var face = Split(check, ClassicName(title, 12, on || mixed ? Classic.Text : Classic.MenuLabel));
             face.ColumnDefinitions[0].Width = GridLength.Auto;
             face.ColumnDefinitions[1].Width = new GridLength(1, GridUnitType.Star);
             face.ColumnSpacing = 7;
             face.Padding = new Thickness(10, 0, 10, 0);
             face.Height = 28;
-            if (on || mixed) face.Background = ClassicBrush(0x1A1A1A);
+            if (on || mixed) face.Background = ClassicBrush(Classic.SelectedMenuRow);
             return face;
         }
         void Option(string value, string label, double indent)
@@ -163,7 +164,7 @@ internal sealed partial class PanelWindow
                 var expand = ClassicButton(expandedFamilies.Contains(family.Key) ? "⌃" : "⌄", $"expand-{rows.Children.Count}", () => {
                     if (!expandedFamilies.Remove(family.Key)) expandedFamilies.Add(family.Key);
                     Render();
-                }, tip: family.Label);
+                }, Classic.FamilyChevron, tip: family.Label);
                 rows.Children.Add(Split(toggle, expand));
                 if (expandedFamilies.Contains(family.Key)) foreach (var name in family.Models) Option(name, name, 19);
             }
@@ -177,7 +178,7 @@ internal sealed partial class PanelWindow
         var scroll = new ScrollViewer { Content = rows, MaxHeight = 260, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden };
         scroll.Loaded += (_, _) => scroll.ChangeView(null, classicListOffset, null, true);
         scroll.ViewChanged += (_, _) => classicListOffset = scroll.VerticalOffset;
-        var list = ClassicBox(scroll, new Thickness(0, 4, 0, 4), 0x111214, 4, 0x2E2E2E);
+        var list = ClassicBox(scroll, new Thickness(0, 4, 0, 4), Classic.Menu, 4, Classic.MenuBorder);
         list.Width = 240;
         list.Measure(new Size(240, root.ActualHeight));
         var canvas = new Canvas();

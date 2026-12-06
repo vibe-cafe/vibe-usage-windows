@@ -242,20 +242,21 @@ internal static class Icons
     }
 
     /// <summary>The classic footer uses a 12 DIP slot for its sync status, including the local-only state.</summary>
-    public static Canvas ClassicSyncMark(bool busy, bool failed)
+    public static Canvas ClassicSyncMark(bool busy, bool failed, ClassicPalette palette)
     {
         if (busy)
         {
             var ring = new Ellipse { Width = 12, Height = 12, StrokeThickness = 1.5,
-                Stroke = Theme.Solid(Theme.Hex(0xFFFFFF, 0.25)) };
+                Stroke = Theme.Solid(Theme.Hex(palette.Text, 0.25)) };
             var arc = Box(12, 12, Geo.Stroke(Geo.Arc(6, 6, 5.25, -45, 45),
-                Theme.Solid(Theme.Hex(0xFFFFFF, 0.85)), 1.5, PenLineCap.Flat));
+                Theme.Solid(Theme.Hex(palette.Text, 0.85)), 1.5, PenLineCap.Flat));
             Spin(arc, 12, 0.7);
             return Box(12, 12, ring, arc);
         }
 
-        var fill = Theme.Solid(Theme.Hex(failed ? 0xEF4444u : 0x33CC80u));
-        var ink = Theme.Solid(Theme.Hex(0x0A0A0A));
+        var fill = Theme.Solid(Theme.Hex(failed ? palette.Error : palette.Success));
+        // The check is cut out of the disk in the panel's color.
+        var ink = Theme.Solid(Theme.Hex(palette.Panel));
         var detail = failed ? Geo.Poly(false, 6, 4, 6, 6) : Geo.Poly(false, 4.5, 6, 5.5, 7, 7.5, 5);
         var mark = Box(12, 12, Dot(6, 6, 4.5, fill), Geo.Stroke(Geo.Geometry(detail), ink, 1));
         if (failed) mark.Children.Add(Dot(6, 8, 0.5, ink));

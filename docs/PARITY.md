@@ -127,6 +127,8 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 
 `native/src/VibeUsage.App` 的新版面板和设置窗口以 Mac 为基准，经典面板以冻结的 Windows Tauri 面板为基准。两种样式共用原生托盘窗口。已有样式选择时沿用该选择。首次选择样式时，正式版检测到旧版设置或 WebView 数据后默认经典，其余情况和外测构建默认新版。「先不用」关闭升级提醒；点「切换新版」后可从提醒直达通用设置。样式和提醒一起保存在漫游配置目录的 `interface-style.txt`。 2026-12-01 起和 Mac 一样暂停经典面板的升级提醒（`StylePreference.InviteBannerEnabled` 返回 false，只隐藏横幅，保存的待提醒状态保留）。
 
+经典面板画的颜色都集中在 `Panel/ClassicPalette.cs`，名字照 Mac `ClassicPalette`（vibe-usage-app #271），数值仍取冻结面板。Mac 没有对应、或冻结面板单独配色的部件列在文件末尾，并注明对应的 Mac 颜色。目前只有深色。
+
 和 Mac `AppState` 一样，切到新版回到「今天」，切到经典回到「24H」。终端、工具和模型的手动选择在两种样式间共用，切换后按当前样式计算用量。项目选择在经典面板保留，回到经典时继续生效。
 
 与 Mac 0.9.3（#178）一致，「通用」的「界面样式」卡内可切换「订阅额度显示」。新装、Tauri 升级和外测均默认「已用」。两种面板共用原生应用 `settings.json` 中的 `quotaDisplayMode`（`used` / `remaining`），缺失或未知值按「已用」。切换后立即重绘数字、填充、时间标记和标签。最紧窗口、排序、告警和用完预测仍取实际额度。
