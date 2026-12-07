@@ -76,7 +76,6 @@ public partial class ShellApp : Application
             ? new AppearancePreference(AppearancePreference.Parse(options.Appearance), SystemTheme.AppsUseLight)
             : new AppearancePreference(roaming, earlierInstall, SystemTheme.AppsUseLight);
         Theme.Palette = Palette.For(appearance.Light);
-        tray.SetMenuAppearance(appearance.Light);
         tray.ThemeChanged += appearance.SystemChanged;
         appearance.Changed += () => ApplyAppearance(appearance.Light);
         model = new AppModel(BackendHost.Create(options, context, style.Style == InterfaceStyle.Classic), options.Autostart, style, appearance);
@@ -122,13 +121,12 @@ public partial class ShellApp : Application
         if (options.SettingsScene is string scene) OpenSettingsScene(scene);
     }
 
-    /// <summary>Light or dark changed: every window repaints in the new palette, the tray menu follows.</summary>
+    /// <summary>Light or dark changed: every window repaints in the new palette.</summary>
     private void ApplyAppearance(bool light)
     {
         var palette = Palette.For(light);
         if (palette == Theme.Palette) return;
         Theme.Palette = palette;
-        tray?.SetMenuAppearance(light);
         panel?.ThemeChanged();
         settings?.ThemeChanged();
     }

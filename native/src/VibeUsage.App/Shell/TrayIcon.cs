@@ -400,35 +400,15 @@ internal sealed partial class TrayIcon : IDisposable
         if (Hwnd != IntPtr.Zero) Win32.DestroyWindow(Hwnd);
     }
 
-    /// <summary>The right-click menu in the app's appearance (Settings → 外观), not only the system's app mode.</summary>
-    public void SetMenuAppearance(bool light) => DarkMenus.SetMode(light ? DarkMenus.ForceLight : DarkMenus.ForceDark);
-
     /// <summary>
     /// Classic Win32 menus are light-only unless the process opts in to dark
     /// mode through uxtheme's unnamed exports (ordinals 133/135/136). They are
     /// undocumented but used by many shipping apps; on any failure the menu
-    /// stays light. "AllowDark" follows the system's app mode until the app's
-    /// own appearance is known; then ForceDark / ForceLight follow that.
+    /// stays light. With "AllowDark" the menu follows the apps theme.
     /// </summary>
     private static unsafe class DarkMenus
     {
-        public const int AllowDark = 1, ForceDark = 2, ForceLight = 3;
         private static IntPtr flush;
-        private static IntPtr setPreferredAppMode;
-
-        public static void SetMode(int mode)
-        {
-            try
-            {
-                if (setPreferredAppMode == IntPtr.Zero) return;
-                ((delegate* unmanaged<int, int>)setPreferredAppMode)(mode);
-                Refresh();
-            }
-            catch (Exception ex)
-            {
-                ShellLog.Write("tray: menu appearance unavailable " + ex.Message);
-            }
-        }
 
         public static void Enable(IntPtr hwnd)
         {
@@ -438,10 +418,10 @@ internal sealed partial class TrayIcon : IDisposable
                 var ux = Win32.LoadLibraryW("uxtheme.dll");
                 if (ux == IntPtr.Zero) return;
                 var allowForWindow = Win32.GetProcAddressOrdinal(ux, 133);
-                setPreferredAppMode = Win32.GetProcAddressOrdinal(ux, 135);
+                var setPreferredAppMode = Win32.GetProcAddressOrdinal(ux, 135);
                 flush = Win32.GetProcAddressOrdinal(ux, 136);
                 if (setPreferredAppMode != IntPtr.Zero)
-                    ((delegate* unmanaged<int, int>)setPreferredAppMode)(AllowDark);
+                    ((delegate* unmanaged<int, int>)setPreferredAppMode)(1); // AllowDark
                 if (allowForWindow != IntPtr.Zero && hwnd != IntPtr.Zero)
                     ((delegate* unmanaged<IntPtr, int, int>)allowForWindow)(hwnd, 1);
                 Refresh();
