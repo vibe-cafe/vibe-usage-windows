@@ -226,6 +226,92 @@ if ($n) { Click ([int]$n[1] + 60) ([int]$n[2] + 30); Pump 700 }
 $l = New-LogLines
 Add-Result 'U13 点列表以外：列表收起，这一下照常落到下面' (Any $l 'remainder Model closed \(outside\)') $l
 
+# --- A usage reading arriving (#163; Mac ModernRecentUsageBody keeps its controls) ----------------
+# win-details-many: 「更新数据」 through UI Automation (the sync takes 5 s in this scene), then the
+# keyboard onto 预估费用 (read back, twice at most) while it syncs. The sync ends with the backend
+# reading the usage again, 10 % more spend: 预估费用 reads its new figure on the same button, the
+# keyboard stays on it, and no control of the card is replaced (the periods, 筛选, 「› 详情」, Token /
+# 费用, the four figures, 「其余 N 个」 keep their runtime ids); the card is not drawn again.
+function Invoke-Named([int]$ProcessId, [string]$Name, [switch]$Focus) {
+    $extra = @()
+    if ($Focus) { $extra += '-Focus' }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $ProcessId -WindowName 'Vibe Usage' -Name $Name @extra |
+        ForEach-Object { Write-Host "uia $Name $extra -> $_" }
+}
+function Wait-Ui([int]$ProcessId, [scriptblock]$Done, [int]$Seconds = 15) {
+    $end = [DateTime]::UtcNow.AddSeconds($Seconds)
+    do {
+        Pump 300
+        $ui = Elements $ProcessId
+        if (& $Done $ui) { return $ui }
+    } while ([DateTime]::UtcNow -lt $end)
+    Write-Host "wait: end state not reached in $Seconds s"
+    return $ui
+}
+$proc = Start-Scene 'win-details-many'
+New-LogLines | Out-Null
+Invoke-Named $proc.Id '更新数据'
+$figureTrail = @()
+$before = $null
+for ($try = 1; $try -le 2; $try++) {
+    Invoke-Named $proc.Id '预估费用 ' -Focus
+    Pump 300
+    $read = Elements $proc.Id
+    $f = $read | Where-Object { $_.Focused } | Select-Object -First 1
+    $figureTrail += "try $try`: '$($f.Name)'"
+    if ($f.Name -match '^预估费用 ') { $before = $read; break }
+}
+$watch = @('^今天$', '^24H$', '^7D$', '^筛选$', '^详情$', '^Token$', '^费用$', '^预估费用 ', '^总 Token ', '^缓存 Token ', '^活跃时长 ', '^其余 \d+ 个$')
+if ($before) {
+    $costBefore = FindButton $before '^预估费用 '
+    $focusBefore = $before | Where-Object { $_.Focused } | Select-Object -First 1
+    $after = Wait-Ui $proc.Id { param($ui) $c = FindButton $ui '^预估费用 '; $c -and $c.Name -ne $costBefore.Name }
+    $l = New-LogLines
+    $kept = @($watch | Where-Object {
+        $b = FindButton $before $_
+        $a = FindButton $after $_
+        $b -and $a -and $b.Id -and $b.Id -eq $a.Id
+    })
+    $costAfter = FindButton $after '^预估费用 '
+    $focusAfter = $after | Where-Object { $_.Focused } | Select-Object -First 1
+    Add-Result 'U19 同步后读数变了（花费多 10%）：预估费用原地换成新数字，键盘还在它上面，周期、筛选、详情、Token/费用、四个数字、其余都没换' (
+        (Any $l 'sync: success') -and $kept.Count -eq $watch.Count -and $costAfter -and $costAfter.Name -ne $costBefore.Name -and
+        $focusAfter -and $focusAfter.Id -eq $focusBefore.Id -and -not (Any $l 'usage card: new frame')) @(
+        @($l) + $figureTrail + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "cost: '$($costBefore.Name)' -> '$($costAfter.Name)'" +
+        "focus: '$($focusBefore.Name)' ($($focusBefore.Id)) -> '$($focusAfter.Name)' ($($focusAfter.Id))")
+    Shot 'sync-moves-usage'
+} else {
+    Add-Result 'U19 同步后读数变了（花费多 10%）：预估费用原地换成新数字，键盘还在它上面，周期、筛选、详情、Token/费用、四个数字、其余都没换' $false (
+        @('the keyboard never got onto 预估费用') + $figureTrail)
+}
+
+# The classic panel: its 「更新数据」 syncs (and reads the quotas); the usage read again after the sync
+# draws its usage part alone, with the new spend. The header's 「设置」, the footer's 「更新数据」 and
+# 「关闭」 stay, its sync words change in the same element.
+$proc = Start-Scene 'classic-sync'
+$before = Elements $proc.Id
+$moneyBefore = @($before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^\$\d\S*$' } | ForEach-Object { $_.Name }) -join ' '
+New-LogLines | Out-Null
+Invoke-Named $proc.Id '更新数据'
+$after = Wait-Ui $proc.Id { param($ui)
+    (@($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^\$\d\S*$' } | ForEach-Object { $_.Name }) -join ' ') -ne $moneyBefore } 20
+$l = New-LogLines
+$watch = @('^设置$', '^更新数据$', '^关闭$')
+$kept = @($watch | Where-Object {
+    $b = FindButton $before $_
+    $a = FindButton $after $_
+    $b -and $a -and $b.Id -and $b.Id -eq $a.Id
+})
+$syncBefore = $before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^上次同步: ' } | Select-Object -First 1
+$syncAfter = if ($syncBefore) { $after | Where-Object { $_.Id -eq $syncBefore.Id } | Select-Object -First 1 }
+$moneyAfter = @($after | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^\$\d\S*$' } | ForEach-Object { $_.Name }) -join ' '
+Add-Result 'U20 经典面板同步后读数变了：只重画用量区（花费换了），页头设置、页脚更新数据和关闭都没换，同步时间原地换字' (
+    (Any $l 'sync: success') -and (Any $l 'classic usage: drawn again alone') -and $kept.Count -eq $watch.Count -and
+    $moneyAfter -ne $moneyBefore -and $syncAfter -and $syncAfter.Name -eq '上次同步: 刚刚') @(
+    @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "money: '$moneyBefore' -> '$moneyAfter'" +
+    "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))")
+Shot 'classic-sync-moves-usage'
+
 # --- The subscription chip: 「Codex ×」 beside the title, × back to all --------------------------
 $proc = Start-Scene 'win-usage-subscription-active'
 $ui = Elements $proc.Id

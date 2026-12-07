@@ -117,6 +117,7 @@ internal sealed partial class PanelWindow
         classicSyncLine = null;
         classicFooterRefresh = null;
         classicQuotaSection = null;
+        classicBanner = null;
         classicAnchor = null;
         menuLayer.Children.Clear();
         if (!drawingClassic)
@@ -139,35 +140,53 @@ internal sealed partial class PanelWindow
         cards.Spacing = model.IsConfigured ? 14 : 16;
         headerHost.Children.Add(Vertical(0, ClassicHeader(), ClassicDivider()));
         footerHost.Children.Add(Vertical(0, ClassicDivider(), ClassicFooter()));
-        if (StylePreference.InviteBannerEnabled && model.Style.Invite) cards.Children.Add(StyleBanner(true));
-        if (model.IsConfigured && model.ClassicError is { } error)
-        {
-            var alert = ClassicText("用量刷新失败，当前显示可能是旧数据：" + error, 11, Classic.RefreshError);
-            alert.TextWrapping = TextWrapping.Wrap;
-            alert.MaxLines = 2;
-            ToolTipService.SetToolTip(alert, error);
-            cards.Children.Add(alert);
-        }
+        classicBanner = StylePreference.InviteBannerEnabled && model.Style.Invite ? StyleBanner(true) : null;
+        if (classicBanner != null) cards.Children.Add(classicBanner);
+        if (ClassicAlert() is { } alert) cards.Children.Add(alert);
         // 「显示订阅配额」 off: no quota section and no rule under it (Mac PopoverView.rateLimitSection).
-        bool quotas = model.ShowQuotaSection;
-        classicQuotaSection = quotas ? ClassicQuotas() : null;
+        classicQuotaSection = model.ShowQuotaSection ? ClassicQuotas() : null;
         if (classicQuotaSection != null) cards.Children.Add(classicQuotaSection);
+        foreach (var part in ClassicUsageParts()) cards.Children.Add(part);
+        ClassicUsageState();
+    }
+
+    /// <summary>The invite banner as drawn (its buttons stay when the usage part is drawn again).</summary>
+    private FrameworkElement? classicBanner;
+
+    /// <summary>A refresh that failed: the figures shown may be old (above the quotas, as in the frozen panel).</summary>
+    private TextBlock? ClassicAlert()
+    {
+        if (!model.IsConfigured || model.ClassicError is not { } error) return null;
+        var alert = ClassicText("用量刷新失败，当前显示可能是旧数据：" + error, 11, Classic.RefreshError);
+        alert.TextWrapping = TextWrapping.Wrap;
+        alert.MaxLines = 2;
+        ToolTipService.SetToolTip(alert, error);
+        return alert;
+    }
+
+    /// <summary>
+    /// The usage part under the quotas: the rule, then sign-in, the figures (controls,
+    /// summary, trend, distributions), 暂无数据, or the blocks of a first read.
+    /// </summary>
+    private List<UIElement> ClassicUsageParts()
+    {
+        var parts = new List<UIElement>();
+        bool quotas = model.ShowQuotaSection;
+        classicUsageShape = null;
         if (!model.IsConfigured)
         {
-            if (quotas) cards.Children.Add(ClassicDivider());
-            cards.Children.Add(ClassicLogin());
+            if (quotas) parts.Add(ClassicDivider());
+            parts.Add(ClassicLogin());
         }
         else if (model.ClassicHasData == true)
         {
-            if (quotas) cards.Children.Add(ClassicDivider());
-            cards.Children.Add(ClassicControls());
+            if (quotas) parts.Add(ClassicDivider());
+            parts.Add(ClassicControls());
             var data = ClassicFiguresShown();
             classicUsageShape = ClassicClock.UsageShape(data);
-            cards.Children.Add(ClassicSummary(data));
-            cards.Children.Add(ClassicTrend(data));
-            cards.Children.Add(ClassicDistributions(data));
-            if (model.ClassicLoading)
-                foreach (UIElement child in cards.Children) child.Opacity = .72;
+            parts.Add(ClassicSummary(data));
+            parts.Add(ClassicTrend(data));
+            parts.Add(ClassicDistributions(data));
         }
         else if (model.ClassicHasData == false || model.ClassicError != null)
         {
@@ -176,16 +195,31 @@ internal sealed partial class PanelWindow
             empty.HorizontalAlignment = HorizontalAlignment.Center;
             foreach (FrameworkElement child in empty.Children) child.HorizontalAlignment = HorizontalAlignment.Center;
             empty.VerticalAlignment = VerticalAlignment.Center;
-            cards.Children.Add(Body(200, empty));
+            parts.Add(Body(200, empty));
         }
         else
         {
-            if (quotas) cards.Children.Add(ClassicDivider());
+            if (quotas) parts.Add(ClassicDivider());
             Border Block(double h) => ClassicBox(new Grid { Height = h - 2 }, new Thickness(0));
-            cards.Children.Add(EqualColumns(8, Block(70), Block(70), Block(70), Block(70)));
-            cards.Children.Add(Block(238));
-            cards.Children.Add(Vertical(10, EqualColumns(10, Block(190), Block(190)), EqualColumns(10, Block(190), Block(190))));
+            parts.Add(EqualColumns(8, Block(70), Block(70), Block(70), Block(70)));
+            parts.Add(Block(238));
+            parts.Add(Vertical(10, EqualColumns(10, Block(190), Block(190)), EqualColumns(10, Block(190), Block(190))));
         }
+        return parts;
+    }
+
+    /// <summary>
+    /// What the usage part's state puts over the cards: while a period loads over figures,
+    /// every card at 72 % and the 加载中 pill over the scrolling middle; a filter list
+    /// whose button is gone closes.
+    /// </summary>
+    private void ClassicUsageState()
+    {
+        if (model.IsConfigured && model.ClassicHasData == true && model.ClassicLoading)
+            foreach (UIElement child in cards.Children) child.Opacity = .72;
+        else
+            foreach (var kept in new[] { classicBanner, classicQuotaSection }) if (kept != null) kept.Opacity = 1;
+        rowHost.Children.Clear();
         if (model.IsConfigured && (model.ClassicLoading || model.ClassicHasData == null && model.ClassicError == null))
         {
             var pill = ClassicBox(Across(8, Icons.Spinner(14, Classic.Spinner), ClassicText("加载中", 12, Classic.LoadingLabel)), new Thickness(12, 8, 12, 8),
@@ -201,6 +235,31 @@ internal sealed partial class PanelWindow
         }
         else ResetClassicOverlay();
         if (classicDropdown != null && classicAnchor == null) CloseMenu(redraw: false);
+    }
+
+    /// <summary>
+    /// A usage or activity reading reaches the classic panel (#163): its usage part (the
+    /// alert, the figures and their controls) is drawn again alone; the header, the invite
+    /// banner, the quotas and the footer stay. The keyboard goes back by its key; an open
+    /// filter list hangs from its new button.
+    /// </summary>
+    private void RefreshClassicUsage()
+    {
+        var previousKey = focusKey;
+        bool previousKeyboard = focusByKeyboard;
+        bool had = HasFocusWithin(cards) && !(classicQuotaSection != null && HasFocusWithin(classicQuotaSection)) && !(classicBanner != null && HasFocusWithin(classicBanner));
+        for (int i = cards.Children.Count - 1; i >= 0; i--)
+        {
+            var child = cards.Children[i];
+            if (!ReferenceEquals(child, classicQuotaSection) && !ReferenceEquals(child, classicBanner)) cards.Children.RemoveAt(i);
+        }
+        classicAnchor = null;
+        menuLayer.Children.Clear();
+        if (ClassicAlert() is { } alert) cards.Children.Insert(classicBanner != null ? 1 : 0, alert);
+        foreach (var part in ClassicUsageParts()) cards.Children.Add(part);
+        ClassicUsageState();
+        if (had) RestoreFocus(previousKey, previousKeyboard);
+        ShellLog.Write("classic usage: drawn again alone");
     }
 
     private void ResetClassicOverlay()
@@ -305,6 +364,7 @@ internal sealed partial class PanelWindow
             Render();
             return;
         }
+        if (area.HasFlag(PanelArea.UsageData)) RefreshClassicUsage();
         // Read before the old controls go: taking one away hands the keyboard to a neighbour, which takes the key.
         var previousKey = focusKey;
         bool previousKeyboard = focusByKeyboard;

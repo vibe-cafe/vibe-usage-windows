@@ -260,7 +260,7 @@ internal sealed partial class AppModel
         if (query == null || !displayReads.TryGetValue(query, out var read)) return;
         if (shortcut.Activity is { } activity)
         {
-            if (ReceiveActivity(activity, read)) NotifyChanged(usageOnly: true);
+            if (ReceiveActivity(activity, read)) NotifyChanged(PanelArea.UsageData);
             return;
         }
         if (shortcut.Usage is not { } usage) return;
@@ -274,7 +274,7 @@ internal sealed partial class AppModel
             result.Figures(now, zone, filters);
             return result;
         });
-        if (InDisplayContext(shortcut.Context) && Accept(read, usage.Data, prepared) && read.Range == Panel.Range) NotifyChanged(usageOnly: true);
+        if (InDisplayContext(shortcut.Context) && Accept(read, usage.Data, prepared) && read.Range == Panel.Range) NotifyChanged(PanelArea.UsageData);
     }
 
     // -- account ------------------------------------------------------------------------------
@@ -450,25 +450,26 @@ internal sealed partial class AppModel
         var filters = RequestActivity(key);
         bool classic = Classic;
         if (classic && IsConfigured) classicRefreshing = read;
-        if (selectionChanged || classic) NotifyChanged(usageOnly: true);
+        // A new selection draws the card for it; the classic panel's refresh only shows it is reading.
+        if (selectionChanged || classic) NotifyChanged(selectionChanged ? PanelArea.Usage : PanelArea.UsageData);
         try
         {
             results.TryGetValue(read.Key, out var current);
             var data = await backend.SelectPeriodAsync(read.Query, filters, current?.ReadId, ContextFor(read), classic);
-            if (!disposed && data != null && Accept(read, data)) NotifyChanged(usageOnly: true);
+            if (!disposed && data != null && Accept(read, data)) NotifyChanged(PanelArea.UsageData);
         }
         catch (Exception ex)
         {
             if (!IsConfigured) return;
             ShellLog.Write($"select_period failed: {(ex is BackendException b ? b.Code : ex.GetType().Name)}");
-            Set(() => Fail(read, ActionError(ex)), usageOnly: true);
+            Set(() => Fail(read, ActionError(ex)), PanelArea.UsageData);
         }
         finally
         {
             if (ReferenceEquals(classicRefreshing, read))
             {
                 classicRefreshing = null;
-                if (!disposed && Classic) NotifyChanged(usageOnly: true);
+                if (!disposed && Classic) NotifyChanged(PanelArea.UsageData);
             }
         }
     }

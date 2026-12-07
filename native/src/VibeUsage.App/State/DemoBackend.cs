@@ -385,16 +385,30 @@ internal sealed class DemoData
 
     private async Task FinishSync(FakeBackend fake)
     {
-        await Task.Delay(1500).ConfigureAwait(false);
+        // A scene whose sync brings more spend syncs for 5 s: time for CI to put the keyboard on a figure first.
+        await Task.Delay(scene.SyncMovesUsage ? 5000 : 1500).ConfigureAwait(false);
         lastSync = now;
         try
         {
             fake.Publish(new BackendEvent.SyncChanged(new SyncState("success", null, (ulong)lastSync.ToUnixTimeMilliseconds())));
+            // A sync ends with the backend reading the panel's usage again (sync_engine.rs).
+            if (ResyncedUsage() is { } snapshot) fake.Publish(new BackendEvent.UsageChanged(snapshot));
         }
         catch (ObjectDisposedException)
         {
             // The app quit during the pretend sync.
         }
+    }
+
+    /// <summary>The panel's last usage read answered again; a scene's sync can bring more spend (<see cref="DemoScene.SyncMovesUsage"/>).</summary>
+    private UsageSnapshot? ResyncedUsage()
+    {
+        if (cachedUsage is not { } cached) return null;
+        var snapshot = JsonNode.Parse(cached.GetRawText())!.AsObject();
+        if (scene.SyncMovesUsage && snapshot["data"]?["buckets"] is JsonArray buckets)
+            foreach (var bucket in buckets.OfType<JsonObject>())
+                if (bucket["estimatedCost"] is JsonValue cost) bucket["estimatedCost"] = Math.Round(cost.GetValue<double>() * 1.1, 6);
+        return Typed(snapshot, b => b.CachedUsageAsync());
     }
 
     private JsonObject SyncState(string status)
