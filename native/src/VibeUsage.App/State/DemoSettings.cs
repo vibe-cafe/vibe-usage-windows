@@ -53,8 +53,8 @@ public static class DemoSettings
     [
         // 通用 (Mac 138a)
         new("general", "通用", "general"),
-        // 外观 (Mac 0.10.0 SettingsAppearancePage, without skins or the light / dark choice)
-        new("appearance", "外观", "appearance"),
+        // 外观 (Mac 0.10.0 SettingsAppearancePage with the 浅色 / 深色 / 跟随系统 choice, without skins)
+        new("appearance-picker", "外观", "appearance"),
         // 订阅配额 (Mac 138b, 140)
         new("quotas", "订阅配额", "quotas", 560),
         new("quotas-zcode", "ZCode 展开：区域和 Key", "quotas", 600) { Expanded = ["zcode"] },

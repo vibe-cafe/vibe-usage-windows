@@ -69,8 +69,16 @@ public partial class ShellApp : Application
 
         var context = SynchronizationContext.Current ?? new DispatcherQueueSynchronizationContext(dispatcher);
         var (roaming, local) = options.DataFolders(AppIdentity.RoamingConfig, AppIdentity.LocalData);
+        // The appearance's default needs to know about an earlier install before the style saves its first choice.
+        bool earlierInstall = !options.FakeBackend && StylePreference.EarlierInstall(roaming, local);
         var style = options.FakeBackend ? new StylePreference(options.Demo.Classic) : new StylePreference(roaming, local);
-        model = new AppModel(BackendHost.Create(options, context, style.Style == InterfaceStyle.Classic), options.Autostart, style);
+        var appearance = options.FakeBackend
+            ? new AppearancePreference(AppearancePreference.Parse(options.Appearance), SystemTheme.AppsUseLight)
+            : new AppearancePreference(roaming, earlierInstall, SystemTheme.AppsUseLight);
+        Theme.Palette = Palette.For(appearance.Light);
+        tray.ThemeChanged += appearance.SystemChanged;
+        appearance.Changed += () => ApplyAppearance(appearance.Light);
+        model = new AppModel(BackendHost.Create(options, context, style.Style == InterfaceStyle.Classic), options.Autostart, style, appearance);
         if (options.ClockRate > 0 && model.Demo is { } demo)
         {
             // CI: the demo's 15:42 moves on, faster than real time, from here.
@@ -117,6 +125,16 @@ public partial class ShellApp : Application
         // --autostart (the sign-in entry) stays in the tray. A settings scene (CI) opens Settings instead.
         flyout.WarmUp(openAfterwards: !options.Autostart && options.SettingsScene == null);
         if (options.SettingsScene is string scene) OpenSettingsScene(scene);
+    }
+
+    /// <summary>Light or dark changed: every window repaints in the new palette.</summary>
+    private void ApplyAppearance(bool light)
+    {
+        var palette = Palette.For(light);
+        if (palette == Theme.Palette) return;
+        Theme.Palette = palette;
+        panel?.ThemeChanged();
+        settings?.ThemeChanged();
     }
 
     private void OnTrayContextMenu(Win32.POINT anchor, bool keyboard)

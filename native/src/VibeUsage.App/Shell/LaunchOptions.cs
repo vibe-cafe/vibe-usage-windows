@@ -78,6 +78,9 @@ public sealed class LaunchOptions
     /// <summary>After the settings window shows, write its handle, client area and visible frame here.</summary>
     public string? SettingsRectFile { get; private set; }
 
+    /// <summary>The fake backend's appearance: light, dark (the default, as before the choice existed) or system (follow the runner's app mode).</summary>
+    public string? Appearance { get; private set; }
+
     /// <summary>Pretend the first N tray icon adds failed, to exercise the retry.</summary>
     public int TrayAddFailures { get; private set; }
 
@@ -124,6 +127,7 @@ public sealed class LaunchOptions
             }
             else if (Value(a, "--test-settings-rect-file=") is string settingsRect) o.SettingsRectFile = settingsRect;
             else if (Value(a, "--test-icon-file=") is string icon) o.IconFile = icon;
+            else if (Value(a, "--test-appearance=") is string appearance) o.Appearance = appearance;
             else if (Value(a, "--test-clock-rate=") is string rate
                      && int.TryParse(rate, NumberStyles.None, CultureInfo.InvariantCulture, out var times))
                 o.ClockRate = times;
