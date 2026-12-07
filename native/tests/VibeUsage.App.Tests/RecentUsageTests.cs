@@ -725,10 +725,10 @@ public class AppModelUsageTests
         model.PanelOpening();
         now = Local(29, 0, 5);
         var drawn = new List<(bool UsageOnly, FiguresState State, double? Cost)>();
-        model.PanelChanged += usageOnly =>
+        model.PanelChanged += area =>
         {
             var figures = model.Figures(now);
-            drawn.Add((usageOnly, figures.State, figures.Snapshot?.Total.Cost));
+            drawn.Add((area == PanelArea.Usage, figures.State, figures.Snapshot?.Total.Cost));
         };
         model.PanelClockTick();
         Assert.NotEmpty(drawn);

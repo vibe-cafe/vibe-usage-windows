@@ -46,6 +46,8 @@ public sealed partial record DemoScene
     public Provider? HoveredBadge { get; init; }
     /// <summary>「其余 N 个」 opened.</summary>
     public bool FoldOpen { get; init; }
+    /// <summary>Each 「刷新额度」 answers with Codex's 5h five points further on (CI: a reading that changes rows in place, #163).</summary>
+    public bool RefreshMoves { get; init; }
 }
 
 public static partial class DemoScenes
@@ -77,7 +79,7 @@ public static partial class DemoScenes
             new("04", "8 个订阅：收起成其余 5 个") { Subscriptions = eight },
             new("05", "用完了、要登录、读不到、不走订阅") { Subscriptions = ["codex", "claudeCode", "cursor", "kimi-code"], Quotas = DemoQuotas.Special },
             new("06", "还没有订阅") { Subscriptions = [] },
-            new("07", "8 个订阅：点开其余") { Subscriptions = eight, FoldOpen = true },
+            new("07", "8 个订阅：点开其余") { Subscriptions = eight, FoldOpen = true, RefreshMoves = true },
             new("08", "点开其余后指着 Kimi") { Subscriptions = eight, FoldOpen = true, HoveredBadge = Provider.KimiCode },
             new("09", "指着 Codex：浮层") { HoveredBadge = Provider.Codex },
             new("10", "指着 Claude：5h、7d、Fable、额外") { Quotas = DemoQuotas.ClaudeExtra, HoveredBadge = Provider.ClaudeCode },
