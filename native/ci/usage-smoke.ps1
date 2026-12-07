@@ -39,7 +39,7 @@ function Elements([int]$ProcessId) {
     if (-not (Test-Path $file)) { return @() }
     return @(Get-Content $file -Encoding utf8 | ForEach-Object {
         $f = $_.Split("`t")
-        [pscustomobject]@{ Type = $f[0]; Name = $f[1]; X = [int]$f[2]; Y = [int]$f[3]; W = [int]$f[4]; H = [int]$f[5]; Enabled = $f[6] -eq 'True'; Focusable = $f[7] -eq 'True' }
+        [pscustomobject]@{ Type = $f[0]; Name = $f[1]; X = [int]$f[2]; Y = [int]$f[3]; W = [int]$f[4]; H = [int]$f[5]; Enabled = $f[6] -eq 'True'; Focusable = $f[7] -eq 'True'; Status = $f[8] }
     })
 }
 # Reads the tree again until the named texts and buttons are all in it, or the
@@ -67,15 +67,22 @@ function Center($E) { return @([int]($E.X + $E.W / 2), [int]($E.Y + $E.H / 2)) }
 function Tap($E) { if ($E) { $c = Center $E; Click $c[0] $c[1]; Pump 700 } }
 # Taps a button on a fresh read until the app logs the click (its 「click <id>」 line), twice at
 # most. The panel's 30 s redraw can replace the button between the read and the click; the tap
-# then finds nothing or presses the one going away. A retry is written out. Returns the log lines.
-function Tap-Logged([int]$ProcessId, [string]$Button, [string]$Clicked) {
+# then finds nothing or presses the one going away. A retry is a workflow warning, so a first
+# tap that stops working shows on the run page. A button already in -Done (say 「› 详情」 already
+# 已展开: the first tap worked, its log was slow) is not tapped again. Returns the log lines.
+function Tap-Logged([int]$ProcessId, [string]$Button, [string]$Clicked, [string]$Done = '') {
     $lines = @()
     for ($try = 1; $try -le 2; $try++) {
         $target = FindButton (Elements $ProcessId) $Button
+        if ($try -gt 1 -and $Done -and $target.Status -eq $Done) {
+            Write-Host "tap $Button`: already $Done, not tapping again"
+            $lines += @(New-LogLines)
+            break
+        }
         Tap $target
         $lines += @(New-LogLines)
         if (Any $lines $Clicked) { break }
-        Write-Host "tap $Button not logged (button found: $([bool]$target)); $(if ($try -eq 1) { 'tapping again on a fresh read' } else { 'giving up' })"
+        Write-Host "::warning::usage smoke: tap $Button not logged (button found: $([bool]$target)); $(if ($try -eq 1) { 'tapping again on a fresh read' } else { 'giving up' })"
     }
     return ,$lines
 }
@@ -185,7 +192,7 @@ Shot 'custom-applied'
 
 # 「› 详情」: AI 工时 and the four distributions in the box, then the one Token / 费用 switch.
 # These steps fall about 30 s after the scene opened, when the panel's clock redraws it.
-$l = Tap-Logged $proc.Id '^详情$' 'click details'
+$l = Tap-Logged $proc.Id '^详情$' 'click details' -Done '已展开'
 $boxParts = @('AI 工时', '模型分布', 'Token 构成', '终端分布', '工具分布')
 $ui = Wait-Elements $proc.Id -Texts $boxParts -Buttons @('费用')
 $texts2 = @($ui | Where-Object { $_.Type -eq 'Text' } | ForEach-Object { $_.Name })
