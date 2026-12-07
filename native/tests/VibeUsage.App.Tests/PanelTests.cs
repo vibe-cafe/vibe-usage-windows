@@ -35,18 +35,19 @@ public class SyncLabelTests
     private static readonly DateTimeOffset Now = new(2026, 11, 28, 15, 0, 0, TimeSpan.FromHours(8));
 
     [Fact]
-    public void SyncedSetsTheNumberApart()
+    public void SyncedSaysWhenItLastSucceeded()
     {
-        Assert.Equal(new SyncLabel.Synced("26", " 分钟前同步"), SyncLabel.Make("idle", null, Now.AddMinutes(-26), Now));
-        Assert.Equal(new SyncLabel.Synced("3", " 小时前同步"), SyncLabel.Make("success", null, Now.AddHours(-3.5), Now));
-        Assert.Equal(new SyncLabel.Synced(null, "刚刚同步"), SyncLabel.Make("idle", null, Now.AddSeconds(-20), Now));
+        Assert.Equal("上次同步 26 分钟前", Assert.IsType<SyncLabel.Synced>(SyncLabel.Make("idle", null, Now.AddMinutes(-26), Now)).Text);
+        Assert.Equal("上次同步 3 小时前", Assert.IsType<SyncLabel.Synced>(SyncLabel.Make("success", null, Now.AddHours(-3.5), Now)).Text);
+        Assert.Equal("上次同步 刚刚", Assert.IsType<SyncLabel.Synced>(SyncLabel.Make("idle", null, Now.AddSeconds(-20), Now)).Text);
     }
 
     [Fact]
-    public void NeverSyncedAndSyncing()
+    public void NeverSyncedAndSyncingKeepTheLastSuccess()
     {
         Assert.Equal(new SyncLabel.Never(), SyncLabel.Make("idle", null, null, Now));
-        Assert.Equal(new SyncLabel.Syncing(), SyncLabel.Make("syncing", null, Now.AddMinutes(-5), Now));
+        Assert.Equal("同步中 · 上次同步 5 分钟前", Assert.IsType<SyncLabel.Syncing>(SyncLabel.Make("syncing", null, Now.AddMinutes(-5), Now)).Text);
+        Assert.Equal("同步中", Assert.IsType<SyncLabel.Syncing>(SyncLabel.Make("syncing", null, null, Now)).Text);
     }
 
     [Fact]

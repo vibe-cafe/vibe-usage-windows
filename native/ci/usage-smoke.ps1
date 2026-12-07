@@ -3,8 +3,8 @@
 # Automation (what Narrator reads): Narrator names, picking a period, the
 # curve figure's unit, picking another figure (缓存 too), the curve's hover,
 # the subscription chip's ×, the
-# filter menu (a tool, Esc closing only the menu), custom dates, 展开详情,
-# a card's Token / 费用 switch, 「其余 N 个」 and a click outside it, and the
+# filter menu (a tool, Esc closing only the menu), custom dates, 「› 详情」,
+# its one Token / 费用 switch, the footer's 「更新数据」, 「其余 N 个」 and a click outside it, and the
 # tool locked inside a subscription. Runner only (see common.ps1).
 param(
     [Parameter(Mandatory = $true)][string]$AppDir,
@@ -62,9 +62,9 @@ function Start-Scene([string]$Scene) {
 $proc = Start-Scene 'win-usage-today'
 $ui = Elements $proc.Id
 $ui | Where-Object { $_.Type -eq 'Button' } | ForEach-Object { Write-Host ("  {0}  ({1},{2} {3}x{4}) enabled={5}" -f $_.Name, $_.X, $_.Y, $_.W, $_.H, $_.Enabled) }
-$names = @('^预估费用 \$41\.2$', '^总 Token 65\.5M$', '^缓存 Token 62\.5M$', '^活跃时长 3\.2h$', '^今天$', '^24H$', '^7D$', '^30D$', '^90D$', '^筛选$', '^展开详情$')
+$names = @('^预估费用 \$41\.2$', '^总 Token 65\.5M$', '^缓存 Token 62\.5M$', '^活跃时长 3\.2h$', '^今天$', '^24H$', '^7D$', '^30D$', '^90D$', '^筛选$', '^详情$', '^更新数据$', '^退出 Vibe Usage$')
 $missing = @($names | Where-Object { -not (Find $ui $_) })
-Add-Result "U1 讲述人名字：四个数字、周期、筛选、展开详情都在，缺 $($missing.Count) 个" ($missing.Count -eq 0) $missing
+Add-Result "U1 讲述人名字：四个数字、周期、筛选、详情、更新数据、退出都在，缺 $($missing.Count) 个" ($missing.Count -eq 0) $missing
 $texts = @($ui | Where-Object { $_.Type -eq 'Text' } | ForEach-Object { $_.Name })
 Add-Result 'U2 当日数字照 Mac 样例：一位小数 $ 41.2、65.5 M、62.5 M、3.2 h，峰值 $9.4，坐标「现在」' ((@('$ 41.2', '65.5 M', '62.5 M', '3.2 h', '现在', '$9.4') | Where-Object { $texts -notcontains $_ }).Count -eq 0) ($texts | Select-Object -First 30)
 
@@ -140,21 +140,31 @@ $l = New-LogLines
 Add-Result 'U9 自定义日期：点应用，按所选日期读' (Any $l 'usage period 自定义日期') $l
 Shot 'custom-applied'
 
-# 展开详情, a card's switch.
+# 「› 详情」: AI 工时 and the four distributions in the box, then the one Token / 费用 switch.
 $ui = Elements $proc.Id
-Tap (FindButton $ui '^展开详情$')
+Tap (FindButton $ui '^详情$')
 Pump 600
 $ui = Elements $proc.Id
-$cards = @('^模型分布$', '^Token 构成$', '^终端分布$', '^工具分布$') | Where-Object { $texts2 = $ui | Where-Object { $_.Type -eq 'Text' }; Find $texts2 $_ }
-Add-Result "U10 展开详情：四张卡（找到 $($cards.Count) 张）" ($cards.Count -eq 4) @()
+$texts2 = @($ui | Where-Object { $_.Type -eq 'Text' } | ForEach-Object { $_.Name })
+$parts = @('AI 工时', '模型分布', 'Token 构成', '终端分布', '工具分布') | Where-Object { $texts2 -contains $_ }
+$l = New-LogLines
+Add-Result "U10 点「› 详情」：盒子里有 AI 工时和四块分布（找到 $($parts.Count) 个）" ((Any $l 'details expanded') -and $parts.Count -eq 5) $parts
 $cost = @($ui | Where-Object { $_.Type -eq 'Button' -and $_.Name -eq '费用' }) | Select-Object -First 1
 Tap $cost
 $l = New-LogLines
-Add-Result 'U11 模型分布换成费用' (Any $l 'details Model by Cost') $l
+Add-Result 'U11 详情的开关换成费用：三块分布一起换' (Any $l 'details metric Cost') $l
 Shot 'details'
 
-# --- 135-many: 其余 N 个 ----------------------------------------------------------------------
-$proc = Start-Scene '135-many'
+# The footer's 「更新数据」: a usage sync, like the tray menu's 「立即同步」, no quota read.
+$ui = Elements $proc.Id
+Tap (FindButton $ui '^更新数据$')
+Pump 1500
+$l = New-LogLines
+Add-Result 'U18 页脚「更新数据」：同步用量，不刷新额度' ((Any $l 'sync requested') -and (Any $l 'sync: syncing') -and -not (Any $l 'quota refresh requested')) $l
+Shot 'footer-update'
+
+# --- win-details-many: 其余 N 个 ------------------------------------------------------------
+$proc = Start-Scene 'win-details-many'
 $ui = Elements $proc.Id
 $rest = @($ui | Where-Object { $_.Type -eq 'Button' -and $_.Name -match '^其余 \d+ 个$' }) | Select-Object -First 1
 Tap $rest

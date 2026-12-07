@@ -82,13 +82,14 @@ public class ModernDetailsTests
     }
 
     [Fact]
-    public void cardMetricsAreSeparateAndOutliveAnOpen()
+    public void oneDistributionSwitchOutlivesAnOpenButNotTheApp()
     {
-        var state = new UsagePanelState();
-        Assert.Equal(Metric.Tokens, state[Dimension.Model]);
-        state[Dimension.Model] = Metric.Cost;
+        var state = new UsagePanelState { DetailsExpanded = true };
+        Assert.Equal(Metric.Tokens, state.DistributionMetric);
+        state.DistributionMetric = Metric.Cost;
         state.PanelDidOpen();
-        Assert.Equal((Metric.Cost, Metric.Tokens, Metric.Tokens), (state[Dimension.Model], state[Dimension.Terminal], state[Dimension.Tool]));
+        Assert.Equal((Metric.Cost, false), (state.DistributionMetric, state.DetailsExpanded));
+        Assert.Equal(Metric.Tokens, new UsagePanelState().DistributionMetric);
     }
 
     [Fact]

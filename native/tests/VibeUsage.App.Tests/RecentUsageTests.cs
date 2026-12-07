@@ -95,6 +95,23 @@ public class DemoUsageTests
     }
 
     [Fact]
+    public async Task FooterScenesReportTheirSyncStateAndDetailsKeepOneSwitch()
+    {
+        var (syncing, _) = Start("30");
+        using var a = syncing;
+        Assert.Equal("syncing", (await syncing.GetSyncStateAsync()).Status);
+        var (failed, _) = Start("31");
+        using var b = failed;
+        var state = await failed.GetSyncStateAsync();
+        Assert.Equal(("error", "同步失败: 连不上服务器"), (state.Status, state.Message));
+        var (unlinked, _) = Start("55");
+        using var c = unlinked;
+        Assert.False((await unlinked.GetAppStatusAsync()).Configured);
+        Assert.Equal(Metric.Cost, DemoScenes.DetailScenes.Single(s => s.Id == "12").DistributionMetric);
+        Assert.All(DemoScenes.DetailScenes, s => Assert.Matches(@"^(\d{2}|win-details-[a-z0-9-]+)$", s.Id));
+    }
+
+    [Fact]
     public async Task NinetyDaysAreDrawnByTheWeek()
     {
         var (backend, demo) = Start("52");
@@ -121,9 +138,9 @@ public class DemoUsageTests
     [Fact]
     public async Task EveryUsageSceneAnswersThroughTheContract()
     {
-        foreach (var scene in DemoScenes.UsageScenes.Concat(DemoScenes.All.Where(s => s.Id.StartsWith("135"))))
+        foreach (var scene in DemoScenes.UsageScenes.Concat(DemoScenes.DetailScenes))
         {
-            if (scene.UsageHangs || scene.UsageFails) continue;
+            if (scene.UsageHangs || scene.UsageFails || scene.Linked == false) continue;
             var (backend, demo) = Start(scene.Id);
             using var _ = backend;
             var range = scene.Period == Period.Custom ? demo.Usage.CustomRange(scene.SingleCustomDay) : new UsageRange(scene.Period);

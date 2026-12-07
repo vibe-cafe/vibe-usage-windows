@@ -542,11 +542,12 @@ internal sealed partial class AppModel
         NotifyChanged(usageOnly: true);
     }
 
-    public void SetMetric(Dimension card, Metric metric)
+    /// <summary>「› 详情」's Token / 费用 switch: all three distributions follow it.</summary>
+    public void SetDistributionMetric(Metric metric)
     {
-        if (Panel[card] == metric) return;
-        Panel[card] = metric;
-        ShellLog.Write($"details {card} by {metric}");
+        if (Panel.DistributionMetric == metric) return;
+        Panel.DistributionMetric = metric;
+        ShellLog.Write($"details metric {metric}");
         NotifyChanged(usageOnly: true);
     }
 }

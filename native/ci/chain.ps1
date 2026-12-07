@@ -465,6 +465,30 @@ try {
         $detail -eq 'invoked' -and $refresh -eq 'invoked' -and $finished -and $codexOnly.Count -eq 1 -and $tls.Count -eq 1 -and
         $codexProxy.Count -eq 1 -and $kimiProxy.Count -gt 0 -and $otherProxy -eq 0 -and
         $activity.fake.Count -eq 0 -and $activity.direct.Count -eq 0)
+
+    # The footer's 「更新数据」 (Mac #258 layout): a usage sync through the managed CLI, like the
+    # tray menu's 「立即同步」; no quota is read. The sync is let finish before the settings round.
+    New-LogLines | Out-Null
+    $tU = Get-Date
+    # After a failed sync (the start-up one here: the held registry) the button reads 「重试更新」.
+    $updated = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $invoke -ProcessId $app.Id -WindowName 'Vibe Usage' -Name '更新数据'
+    if ($updated -ne 'invoked') { $updated = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $invoke -ProcessId $app.Id -WindowName 'Vibe Usage' -Name '重试更新' }
+    $updateLines = @()
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        Watch-Wait 500
+        $updateLines += @(New-LogLines)
+    } while ((Get-Date) -lt $deadline -and -not (($updateLines -join "`n") -match 'sync: (success|error)'))
+    Watch-Wait 1500
+    $updateActivity = Get-Activity $tU (Get-Date)
+    $syncNodes = @($updateActivity.nodes | Where-Object sync)
+    $quotaNodes = @($updateActivity.nodes | Where-Object kimi)
+    $vendor = @($updateActivity.https | Where-Object { $_.sni -eq 'chatgpt.com' }) + @($updateActivity.proxy | Where-Object { $_.host -eq 'chatgpt.com' })
+    Show-Rows 'Q2 外壳日志' $updateLines
+    Show-Activity 'Q2 页脚更新数据' $updateActivity
+    Add-Result "Q2 页脚「更新数据」只同步用量：同步子进程 $($syncNodes.Count) 个，额度请求 $($vendor.Count) 次、额度 CLI $($quotaNodes.Count) 个（都应为 0），防火墙外连 $($updateActivity.direct.Count)" (
+        $updated -eq 'invoked' -and (Any $updateLines 'sync requested') -and -not (Any $updateLines 'quota refresh requested') -and
+        $syncNodes.Count -ge 1 -and $vendor.Count -eq 0 -and $quotaNodes.Count -eq 0 -and $updateActivity.direct.Count -eq 0) $updateLines
     Key 0x1B
     Pump 500
 

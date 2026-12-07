@@ -349,18 +349,19 @@ try {
     }
 } finally { Set-DarkTheme }
 
-# X: 展开详情 inside the non-activated panel: it stays open and grows away from the taskbar.
+# X: 「› 详情」 inside the non-activated panel: it stays open and grows away from the taskbar.
+# The row closes 近期消耗, 16 DIP above the card's bottom and the 38 DIP footer: its centre 64 DIP up.
 Click $ix $iy
 Pump 1500
 New-LogLines | Out-Null
 $before = Get-PanelRect
-Click ($before[0] + [int](48 * $s)) ($before[1] + $before[3] - [int](19 * $s))
+Click ($before[0] + [int](48 * $s)) ($before[1] + $before[3] - [int](64 * $s))
 Pump 1500
 $l = New-LogLines
 $after = Get-PanelRect
 $pass = (Any $l 'details expanded') -and -not (Any $l 'hide reason=') -and
     [Math]::Abs(($after[1] + $after[3]) - ($before[1] + $before[3])) -le 1 -and $after[1] -lt $before[1]
-Add-Result "X 点面板里的「展开详情」：不收起，底边不动往上长（$($before -join ',') → $($after -join ',')）" $pass $l
+Add-Result "X 点面板里的「› 详情」：不收起，底边不动往上长（$($before -join ',') → $($after -join ',')）" $pass $l
 Save-Screen (Join-Path $OutDir "$Tag-7-expanded-in-place.png")
 
 # W: the wheel scrolls the middle of the non-activated panel. Since the 订阅配额 rows (#145 W2)

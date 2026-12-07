@@ -24,14 +24,7 @@
 
     # 近期消耗 (usage job): renamed to the Mac numbers (#145 W3), nothing left here.
 
-    # 展开详情 (usage job)
-    '135a'                        = '11'  # 点开详情
-    '135c'                        = '12'  # 详情切到费用
-    '135d'                        = '13'  # 模型分布点开其余 3 个
-    '135-loading'                 = '22'  # 第一次打开，还没读出来（详情展开）
-    '135-empty'                   = '23'  # 这段时间没有用量（详情展开）
-    '135-unavailable'             = '24'  # 读取失败（详情展开）
-    '135-cost-large'              = '25'  # 花了 71711 美元
+    # 展开详情 and the footer (usage job): renamed to the Mac numbers (#145 W4), nothing left here.
 
     # 登录和顶栏 (ui job, actions-smoke.ps1)
     '136j'                        = '26'  # 没登录

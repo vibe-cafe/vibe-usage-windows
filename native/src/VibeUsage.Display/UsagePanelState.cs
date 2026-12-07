@@ -43,12 +43,12 @@ public sealed class UsagePanelState
     /// <summary>Both styles start on the rolling 24 hours (Mac 12-04).</summary>
     public UsageRange Range { get; set; } = new(Period.RollingDay);
     public UsageFilters Filters { get; set; } = new();
-    private readonly Dictionary<Dimension, Metric> metrics = [];
-    public Metric this[Dimension card]
-    {
-        get => metrics.GetValueOrDefault(card);
-        set => metrics[card] = value;
-    }
+    /// <summary>
+    /// The one Token / 费用 switch on 「› 详情」, shared by the three distributions
+    /// (Mac <c>distributionMetric</c>, 12-04 design): it lasts for this run of the
+    /// app, through closing and opening the panel.
+    /// </summary>
+    public Metric DistributionMetric { get; set; } = Metric.Tokens;
 
     public void PanelDidOpen()
     {

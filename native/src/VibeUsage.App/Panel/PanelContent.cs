@@ -98,17 +98,11 @@ internal sealed partial class PanelWindow
         {
             while (cards.Children.Count > fixedCards) cards.Children.RemoveAt(cards.Children.Count - 1);
         }
+        // 近期消耗 carries 「› 详情」 and, open (or folding away), the box in detailHost.
         cards.Children.Add(UsageCard(now));
-        if (model.IsConfigured && model.Panel.DetailsExpanded)
+        if (!(model.IsConfigured && model.Panel.DetailsExpanded))
         {
-            detailHost.Children.Clear();
-            detailHost.Children.Add(Details(now));
-            cards.Children.Add(detailHost);
-        }
-        else
-        {
-            if (retainDetails) cards.Children.Add(detailHost);
-            else detailHost.Children.Clear();
+            if (!retainDetails) detailHost.Children.Clear();
             if (openRemainder != null)
             {
                 openRemainder = null;
@@ -273,98 +267,140 @@ internal sealed partial class PanelWindow
         return g;
     }
 
-    // -- footer (136c–136j) -----------------------------------------------------------------------
+    // -- footer (Mac ModernFooterBar, #258) ------------------------------------------------------
 
+    /// <summary>
+    /// Left, only shown: when the last sync succeeded, 同步中, or 同步出错 and
+    /// its reason (Mac <c>ModernSyncStatus</c>). Right: 「更新数据」 (「重试更新」
+    /// after an error), a rule and 「退出」. Signed out, only 「退出」.
+    /// </summary>
     private UIElement Footer()
     {
         var g = new Grid { Height = 38, Padding = new Thickness(Theme.TextInset, 10, Theme.TextInset, 10) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var right = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
-
+        Grid.SetColumn(right, 1);
         if (model.IsConfigured)
         {
-            bool expanded = model.Panel.DetailsExpanded;
-            string detailsText = expanded ? "收起详情" : "展开详情";
-            var label = Theme.T(detailsText, 13, Face.Text, Wt.Regular, Theme.Text);
-            var chevron = Icons.Chevron(expanded, new SolidColorBrush(Theme.TextC(0.7)));
-            chevron.VerticalAlignment = VerticalAlignment.Top;
-            chevron.Margin = new Thickness(8, 9 - chevron.Height / 2, 0, 0);
-            var left = new StackPanel { Orientation = Orientation.Horizontal };
-            left.Children.Add(Theme.AtBaseline(label, Theme.BaselineIn(18, (13, Face.Text))));
-            left.Children.Add(chevron);
-            var details = Bare(Sized(left, 18), "details", detailsText, ToggleDetails);
-            details.HorizontalAlignment = HorizontalAlignment.Left;
-            g.Children.Add(details);
-
-            right.Children.Add(SyncButton());
+            var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, model.Now);
+            var status = SyncStatus(label);
+            status.Margin = new Thickness(0, 0, 12, 0);
+            g.Children.Add(status);
+            bool syncing = label is SyncLabel.Syncing;
+            string title = label is SyncLabel.Failed ? "重试更新" : "更新数据";
+            var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData);
+            update.IsEnabled = !syncing;
+            update.Opacity = syncing ? 0.48 : 1;
+            right.Children.Add(update);
             var sep = VRule(12);
             sep.Margin = new Thickness(10, 0, 10, 0);
             right.Children.Add(sep);
         }
-
-        var power = Icons.Fluent(Icons.Power, 10, Theme.Secondary);
-        var powerBox = new Grid { Width = 12, Height = 18, Background = Theme.Transparent };
-        powerBox.Children.Add(power);
-        right.Children.Add(Bare(powerBox, "quit", "退出 Vibe Usage", QuitFromFooter,
-            Lights(Theme.Secondary, b => power.Foreground = b), "退出 Vibe Usage"));
+        right.Children.Add(FooterAction("退出", Icons.Power, "quit", "退出 Vibe Usage", QuitFromFooter, "退出 Vibe Usage"));
         g.Children.Add(right);
         return g;
     }
 
-    /// <summary>「同步用量」: usage only, never quotas (Mac <c>ModernSyncButton</c>). Narrator hears its state change.</summary>
-    private Button SyncButton()
+    /// <summary>「更新数据」: syncs usage, like the tray menu's 「立即同步」.</summary>
+    private void UpdateData() => model.TriggerSync();
+
+    /// <summary>A footer button: a 10 DIP icon in a 12 DIP column, 4 DIP, the 11 DIP title; light grey, white under the pointer.</summary>
+    private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip = null)
     {
-        var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, model.Now);
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        double baseline = Theme.BaselineIn(18, (11, Face.Mono), (11, Face.Text));
-        TextBlock text;
+        var icon = Icons.Fluent(glyph, 10, Theme.Strong);
+        var iconBox = new Grid { Width = 12, Height = 18 };
+        iconBox.Children.Add(icon);
+        var text = Theme.T(title, 11, Face.Text, Wt.Regular, Theme.Strong);
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+        content.Children.Add(iconBox);
+        content.Children.Add(Theme.AtBaseline(text, Theme.BaselineIn(18, (11, Face.Text))));
+        return Bare(Sized(content, 18), key, name, action, Lights(Theme.Strong, b => text.Foreground = b, b => icon.Foreground = b), tooltip);
+    }
+
+    /// <summary>
+    /// The sync state at the footer's left (Mac <c>ModernSyncStatus</c>): a clock and
+    /// 「上次同步 26 分钟前」, a spinner and 「同步中 · 上次同步 …」, or the pale
+    /// yellow mark, 「同步出错」 and the reason's first line, cut to fit (the whole
+    /// message on hover). Narrator hears it change.
+    /// </summary>
+    private FrameworkElement SyncStatus(SyncLabel label)
+    {
+        var g = new Grid { Height = 18, ColumnSpacing = 6, Background = Theme.Transparent };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        double baseline = Theme.BaselineIn(18, (11, Face.Text));
+        FrameworkElement Clock()
+        {
+            var box = new Grid { Width = 12, Height = 12, VerticalAlignment = VerticalAlignment.Center };
+            box.Children.Add(Icons.Fluent(Icons.Clock, 10, Theme.Secondary));
+            return box;
+        }
+        FrameworkElement icon;
+        TextBlock lead;
+        TextBlock? reason = null;
         string spoken;
-        string help = "同步用量";
-        Action<bool>? hover = null;
         switch (label)
         {
-            case SyncLabel.Syncing:
-                content.Children.Add(Icons.Spinner(12));
-                text = Theme.T("同步中", 11, Face.Text, Wt.Regular, Theme.Secondary);
-                spoken = "同步中";
+            case SyncLabel.Syncing syncing:
+                icon = Icons.Spinner(12);
+                lead = Theme.T(syncing.Text, 11, Face.Text, Wt.Regular, Theme.Secondary);
+                spoken = syncing.Text;
                 break;
             case SyncLabel.Failed failed:
-                content.Children.Add(Icons.Alert(Theme.RedBrush));
-                text = Theme.Block(Theme.R("同步出错", 11, Face.Text, Wt.Regular, Theme.Strong));
-                if (failed.Reason.Length > 0) text.Inlines.Add(Theme.R("  " + failed.Reason, 11, Face.Text, Wt.Regular, Theme.Secondary));
-                text.Inlines.Add(Theme.R("  重试", 11, Face.Text, Wt.Medium, Theme.Text));
-                text.MaxWidth = 300;
-                text.TextTrimming = TextTrimming.CharacterEllipsis;
-                spoken = failed.Reason.Length > 0 ? $"同步出错，{failed.Reason}，重试" : "同步出错，重试";
-                help = failed.Detail;
+                icon = Icons.AlertFilled();
+                icon.VerticalAlignment = VerticalAlignment.Center;
+                lead = Theme.T("同步出错", 11, Face.Text, Wt.Regular, Theme.Strong);
+                if (failed.Reason.Length > 0) reason = Theme.T(failed.Reason, 11, Face.Text, Wt.Regular, Theme.Secondary);
+                spoken = failed.Reason.Length > 0 ? $"同步出错，{failed.Reason}" : "同步出错";
+                if (failed.Detail.Length > 0)
+                {
+                    var tip = new ToolTip { Content = failed.Detail };
+                    tip.Opened += (_, _) => Note("tooltip", "sync");
+                    ToolTipService.SetToolTip(g, tip);
+                }
+                break;
+            case SyncLabel.Synced synced:
+                icon = Clock();
+                lead = Theme.T(synced.Text, 11, Face.Text, Wt.Regular, Theme.Secondary);
+                spoken = synced.Text;
                 break;
             default:
-            {
-                var icon = Icons.Sort(Theme.Secondary);
-                content.Children.Add(icon);
-                text = label is SyncLabel.Synced synced
-                    ? Theme.Block(Theme.R(synced.Number ?? "", 11, Face.Mono), Theme.R(synced.Text, 11))
-                    : Theme.Block(Theme.R("还没同步过", 11));
-                text.Foreground = Theme.Secondary;
-                spoken = label is SyncLabel.Synced s ? (s.Number ?? "") + s.Text : "还没同步过";
-                var t = text;
-                hover = Lights(Theme.Secondary, b => t.Foreground = b, b => { foreach (var p in icon.Children.OfType<Path>()) p.Stroke = b; });
+                icon = Clock();
+                lead = Theme.T(SyncLabel.Never.Text, 11, Face.Text, Wt.Regular, Theme.Secondary);
+                spoken = SyncLabel.Never.Text;
                 break;
-            }
         }
-        content.Children.Add(Theme.AtBaseline(text, baseline));
-        var button = Bare(Sized(content, 18), "sync", "同步用量，" + spoken, model.TriggerSync, hover, help);
-        button.IsEnabled = label is not SyncLabel.Syncing;
-        AutomationProperties.SetLiveSetting(button, AutomationLiveSetting.Polite);
+        g.Children.Add(icon);
+        var leadBox = Theme.AtBaseline(lead, baseline);
+        Grid.SetColumn(leadBox, 1);
+        g.Children.Add(leadBox);
+        if (reason != null)
+        {
+            reason.TextTrimming = TextTrimming.CharacterEllipsis;
+            var reasonBox = Theme.AtBaseline(reason, baseline);
+            Grid.SetColumn(reasonBox, 2);
+            g.Children.Add(reasonBox);
+        }
+        else
+        {
+            // A long 「同步中 · 上次同步 …」 gives way like the reason does.
+            Grid.SetColumnSpan(leadBox, 2);
+            lead.TextTrimming = TextTrimming.CharacterEllipsis;
+        }
+        AutomationProperties.SetName(lead, spoken);
+        AutomationProperties.SetLiveSetting(lead, AutomationLiveSetting.Polite);
 
         string kind = label.GetType().Name;
         if (lastSyncKind != null && lastSyncKind != kind && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
         {
             DispatcherQueue.TryEnqueue(() =>
-                FrameworkElementAutomationPeer.CreatePeerForElement(button)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged));
+                FrameworkElementAutomationPeer.CreatePeerForElement(lead)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged));
         }
         if (lastSyncKind != kind) ShellLog.Write($"sync label {kind}");
         lastSyncKind = kind;
-        return button;
+        return g;
     }
 
     // -- small parts ------------------------------------------------------------------------------

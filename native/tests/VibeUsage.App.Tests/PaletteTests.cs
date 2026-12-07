@@ -31,6 +31,8 @@ public sealed class PaletteTests
         yield return new object[] { "BlockTop", p.BlockTop, Drawn(0x2A2E34) };
         yield return new object[] { "BlockBottom", p.BlockBottom, Drawn(0x22262B) };
         yield return new object[] { "MarkerFill", p.MarkerFill, Drawn(0x1B1E23) };
+        yield return new object[] { "SyncAlert", p.SyncAlert, Drawn(0xD9C28B) };
+        yield return new object[] { "SyncAlertMark", p.SyncAlertMark, Drawn(0x413A2C) };
         yield return new object[] { "Text", p.Text, Drawn(0xE7EBEE) };
         yield return new object[] { "Strong", p.Strong, Drawn(0xE7EBEE, 0.86) };
         yield return new object[] { "Secondary", p.Secondary, Drawn(0xE7EBEE, 0.62) };
