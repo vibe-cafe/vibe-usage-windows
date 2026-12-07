@@ -73,6 +73,16 @@ internal sealed class PanelMotion(Action<Pop, Action> animate, Action<Pop> snap)
 /// and <c>PanelHeightAnimator</c> do. A new target while moving starts from the
 /// height on screen with its speed (normalized to the new distance).
 /// </summary>
+/// <summary>Which disclosure is opening or closing: 「› 详情」 or 「› 其余 N 个」.</summary>
+internal enum DisclosureKind { None, Details, Fold }
+
+/// <summary>
+/// A disclosure still on its way: which one, the content height it moves from and to
+/// (physical px), its starting velocity (distances per second), the seconds since it
+/// started and its box's opacity now.
+/// </summary>
+internal readonly record struct DisclosureMotion(DisclosureKind Kind, double WantedFrom, double WantedTo, double Velocity, double Seconds, double Opacity);
+
 internal static class DisclosureSpring
 {
     public const double Duration = 0.2, Bounce = 0.15;
@@ -112,6 +122,28 @@ internal static class DisclosureSpring
     public static double Progress(double seconds, double velocity, bool animations) => animations ? Value(seconds, velocity) : 1;
 
     public static bool Settled(double seconds, bool animations) => !animations || seconds >= SettlingSeconds;
+
+    /// <summary>
+    /// Where a disclosure starts: the content height to move from, the speed (px per
+    /// second) it already has and its box's opacity. Still: the settled height, from rest,
+    /// the box closed (0) or open (1). The same disclosure turning back: the height on its
+    /// way, its speed and its opacity carry on (Mac PanelHeightAnimator). Another one still
+    /// moving: its content took its end at once, so this one starts where the card is on
+    /// screen, from rest, its own box closed or open; the other's speed and opacity belong
+    /// to a different distance and a different box.
+    /// </summary>
+    public static (double WantedFrom, double Speed, double Opacity) Begin(DisclosureKind kind, bool expand, double settledWanted,
+        double cardHeight, DisclosureMotion? moving)
+    {
+        if (moving is not { } m) return (settledWanted, 0, expand ? 0 : 1);
+        if (m.Kind != kind) return (cardHeight, 0, expand ? 0 : 1);
+        double way = m.WantedTo - m.WantedFrom;
+        return (m.WantedFrom + way * Value(m.Seconds, m.Velocity), way * Velocity(m.Seconds, m.Velocity), m.Opacity);
+    }
+
+    /// <summary>A speed in px per second as distances per second of the way ahead (none over a vanishing way).</summary>
+    public static double Normalized(double speed, double wantedFrom, double wantedTo) =>
+        Math.Abs(wantedTo - wantedFrom) >= 0.5 ? speed / (wantedTo - wantedFrom) : 0;
 
     /// <summary>
     /// The card's share of its way from <paramref name="fromHeight"/> to

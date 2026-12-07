@@ -757,17 +757,18 @@ try {
     $n = Start-MotionFixture @('--test-demo=04')
     . "$PSScriptRoot/panel-motion.ps1" -Rect $n[1..4] -PanelHandle ([IntPtr]$n[0]) -Scale $s -IconX $ic[0] -IconY $ic[1] -Prefix (Join-Path $OutDir "$Tag-fold-motion") `
         -Steps @('show', 'fold-expand', 'fold-collapse', 'snap-fold-expand', 'snap-fold-collapse') -SkipGutter
-    # The same panel with 64 DIP left above it (a 1080p laptop at 150 % can have less than the
-    # box's 184 DIP): the screen starts that much lower for the app.
+    # The same panel with at most 64 DIP left above it, less than the box's 184 DIP (a 1080p
+    # laptop at 150 % has about 60 already): the screen starts lower for the app where needed.
     $usable = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Top
-    $screenTop = [int][Math]::Floor(($n[2] - $usable) / $s) - 8 - 64
+    $room = [int][Math]::Floor(($n[2] - $usable) / $s) - 8
+    $screenTop = [Math]::Max(0, $room - 64)
     Stop-App
-    if ($screenTop -gt 0) {
+    if ($room -ge 24) {
         $n = Start-MotionFixture @('--test-demo=04', "--test-screen-top=$screenTop")
         . "$PSScriptRoot/panel-motion.ps1" -Rect $n[1..4] -PanelHandle ([IntPtr]$n[0]) -Scale $s -IconX $ic[0] -IconY $ic[1] -Prefix (Join-Path $OutDir "$Tag-fold-limited") `
             -Steps @('show', 'fold-limited') -SkipGutter -ScreenTopDip $screenTop
     } else {
-        Add-Result "其余 上方空间不够时（面板上方本来就不到 64 DIP：$screenTop）" $false
+        Add-Result "其余 上方空间不够时（面板上方只剩 $room DIP，看不出顶边先跟着长）" $false
     }
 } finally {
     Stop-App

@@ -147,7 +147,8 @@ internal sealed partial class PanelWindow
             {
                 // The folded rows in a box sunk into the card, reaching 8 DIP past the rows on both sides.
                 // Opening or closing, the box takes the height on screen and clips its rows.
-                var box = new Grid { Margin = new Thickness(-8, 4, -8, 0) };
+                // Closing, it takes no pointer: a row shrinking away hangs no popover.
+                var box = new Grid { Margin = new Thickness(-8, 4, -8, 0), IsHitTestVisible = quotaFoldOpen };
                 var layer = new Canvas { IsHitTestVisible = false };
                 var rows = new StackPanel { Margin = new Thickness(8, 6, 8, 6) };
                 for (int i = 0; i < fold.HiddenRows.Count; i++)
@@ -598,7 +599,7 @@ internal sealed partial class PanelWindow
         quotaFoldOpen = expand;
         ShellLog.Write($"quota fold {(expand ? "opened" : "closed")}");
         Render();
-        DetailsToggled?.Invoke(expand);
+        DetailsToggled?.Invoke(DisclosureKind.Fold, expand);
     }
 
     /// <summary>The box at the height and opacity on screen: its margin opens with it, so nothing moves by a step.</summary>
@@ -646,6 +647,8 @@ internal sealed partial class PanelWindow
             return;
         }
         foreach (var part in foldClosedParts) part.Opacity = 1;
+        // A popover of a row leaving with the box goes with it.
+        if (quotaFloat is { } owner && foldProviders.Contains(owner)) HideTooltip();
         (foldBox?.Parent as Microsoft.UI.Xaml.Controls.Panel)?.Children.Remove(foldBox);
         foldBox = null;
         foreach (var p in foldProviders)

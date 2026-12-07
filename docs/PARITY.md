@@ -18,7 +18,7 @@
 | Donut 色板 | `#3B82F6 #0FBA83 #F59E0B #F04545 #8C5CF5 #ED4D99`，其他 `#525252` | `DistributionChartsView` |
 | 开启动画 | 220ms `cubic-bezier(0.22,1,0.36,1)`，scale 0.9→1 + y4 + 70% 淡入 | `animateOpen` |
 | 关闭动画 | 140ms `cubic-bezier(0.5,0,0.9,0.4)`，scale→0.94 | `animateClose` |
-| 展开动画 | 「› 详情」和「› 其余 N 个」走同一条弹簧（时长 0.2 s、回弹 0.15，约 0.28 s 停稳）：盒子淡入淡出，箭头转 90°，面板远离任务栏的那条边从点击那一刻起跟着同一条弹簧走；没停稳又点一次，从屏上的高度和速度掉头 | `ModernPanelMotion.disclosure`（`Spring.snappy(duration: 0.2)`）、`PanelHeightAnimator`、`ModernDisclosureChevron` |
+| 展开动画 | 「› 详情」和「› 其余 N 个」走同一条弹簧（时长 0.2 s、回弹 0.15，约 0.28 s 停稳）：盒子淡入淡出，箭头转 90°，面板远离任务栏的那条边从点击那一刻起跟着同一条弹簧走；工作区放不下时，「其余」的顶边先跟着盒子长到工作区边上再停住，下面的内容在碰边以前不动；没停稳又点同一个，从屏上的高度和速度掉头，点另一个则从静止起步 | `ModernPanelMotion.disclosure`（`Spring.snappy(duration: 0.2)`）、`PanelHeightAnimator`、`ModernDisclosureChevron` |
 | 标题栏 | 两个窗口都固定深色（`tauri.conf.json` 的 `theme: "Dark"`，设置窗口的恢复建窗代码同样设置），Windows 浅色主题下也不会出现一条白色标题栏 | 面板无边框深色；设置窗口 `NSAppearance(named: .darkAqua)` |
 | 品牌图形 | 单色，开启用 `#E9E9E9`、未开启变灰（面板图标行 45% 不透明度，设置里 `#9C9C9C` 再乘 72%）；面板图标行、卡片标题、设置共用 | `ProviderGlyph`，`SettingsTheme.text` / `secondaryText` |
 

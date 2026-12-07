@@ -157,7 +157,6 @@ internal sealed partial class PanelWindow
     public void EnableCard(bool enable) => surface.IsHitTestVisible = enable;
 
     /// <summary>Which disclosure the card is moving for: 「› 详情」 or 「› 其余 N 个」.</summary>
-    private enum DisclosureKind { None, Details, Fold }
     private DisclosureKind disclosure;
     /// <summary>「› 详情」's chevron as last drawn, turned with the box.</summary>
     private Canvas? detailsChevron;
@@ -180,7 +179,7 @@ internal sealed partial class PanelWindow
         scrollAtFold = scroller.VerticalOffset;
         detailHost.IsHitTestVisible = expand;
         model.ToggleDetails();
-        DetailsToggled?.Invoke(expand);
+        DetailsToggled?.Invoke(DisclosureKind.Details, expand);
     }
 
     /// <summary>

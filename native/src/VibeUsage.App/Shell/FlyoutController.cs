@@ -77,7 +77,7 @@ internal sealed partial class FlyoutController : IDisposable
     /// <c>PanelHeightAnimator</c>), its far edge moving from <paramref name="From"/>, so it
     /// keeps pace with the box until it meets the edge.
     /// </summary>
-    private sealed record DetailResize(Box From, bool Expand, double FromOpacity, long Started, double Velocity, double WantedFrom);
+    private sealed record DetailResize(DisclosureKind Kind, Box From, bool Expand, double FromOpacity, long Started, double Velocity, double WantedFrom);
     private DetailResize? detailResize;
     private double detailOpacity;
 
@@ -490,29 +490,22 @@ internal sealed partial class FlyoutController : IDisposable
         if (detailResize == null) WriteRectFile();
     }
 
-    private void OnDetailsToggled(bool expand)
+    private void OnDetailsToggled(DisclosureKind kind, bool expand)
     {
         if (!visible)
         {
             panel.FinishDisclosure();
             return;
         }
-        double fromOpacity = detailResize == null ? (expand ? 0 : 1) : detailOpacity;
-        // The content's height now. Moving already (a second click before it settled): the height
-        // on its way and its speed, carried into the new distance (Mac PanelHeightAnimator).
-        double wanted = layout.Wanted, speed = 0;
-        if (detailResize is { } moving)
-        {
-            double elapsed = Stopwatch.GetElapsedTime(moving.Started).TotalSeconds / options.PanelMotionTimeScale;
-            double way = layout.Wanted - moving.WantedFrom;
-            wanted = moving.WantedFrom + way * DisclosureSpring.Value(elapsed, moving.Velocity);
-            speed = way * DisclosureSpring.Velocity(elapsed, moving.Velocity);
-        }
+        // Still, the same one turning back, or another one taking over (DisclosureSpring.Begin).
+        DisclosureMotion? moving = detailResize is { } m
+            ? new(m.Kind, m.WantedFrom, layout.Wanted, m.Velocity, Stopwatch.GetElapsedTime(m.Started).TotalSeconds / options.PanelMotionTimeScale, detailOpacity)
+            : null;
+        var (wanted, speed, fromOpacity) = DisclosureSpring.Begin(kind, expand, layout.Wanted, card.H, moving);
         // Set before the new layout, so placing it keeps the card where it is on screen.
-        detailResize = new(card, expand, fromOpacity, Stopwatch.GetTimestamp(), 0, wanted);
+        detailResize = new(kind, card, expand, fromOpacity, Stopwatch.GetTimestamp(), 0, wanted);
         Place(ComputeLayout(anchor));
-        double distance = layout.Wanted - wanted;
-        if (Math.Abs(distance) >= 0.5) detailResize = detailResize with { Velocity = speed / distance };
+        detailResize = detailResize with { Velocity = DisclosureSpring.Normalized(speed, wanted, layout.Wanted) };
         if (!ticking)
         {
             ticking = true;
@@ -530,8 +523,14 @@ internal sealed partial class FlyoutController : IDisposable
         bool animations = Win32.AnimationsEnabled;
         double t = DisclosureSpring.Progress(elapsed, resize.Velocity, animations);
         var end = layout.Card;
-        // The card follows its content's height up to the cap; its share of the way places both edges.
-        double share = DisclosureSpring.CardShare(resize.From.H, end.H, resize.WantedFrom, layout.Wanted, layout.Cap, t);
+        // 「› 其余 N 个」 grows mid-card: the card follows its content's height up to the cap, so what
+        // is under the box stays put. 「› 详情」's box is laid out whole at the card's foot and
+        // revealed as the card grows, with nothing under it to slide: the card eases over the
+        // whole spring to its capped end, which a cap close above would otherwise reach in a
+        // frame. The share of the way places both edges.
+        double share = resize.Kind == DisclosureKind.Fold
+            ? DisclosureSpring.CardShare(resize.From.H, end.H, resize.WantedFrom, layout.Wanted, layout.Cap, t)
+            : t;
         // Interpolate edges in physical pixels so rounding preserves the anchored edge.
         double y = Math.Max(layout.Host.Y, Math.Round(PanelMotion.Lerp(resize.From.Y, end.Y, share)));
         double bottom = Math.Min(layout.Host.Bottom, Math.Round(PanelMotion.Lerp(resize.From.Bottom, end.Bottom, share)));

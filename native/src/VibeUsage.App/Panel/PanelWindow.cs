@@ -45,7 +45,7 @@ internal sealed partial class PanelWindow : Window
     public bool AllowClose { get; set; }
 
     public event Action? ContentHeightChanged;
-    public event Action<bool>? DetailsToggled;
+    public event Action<DisclosureKind, bool>? DetailsToggled;
     public event Action<Settings.SettingsDestination>? SettingsRequested;
 
     public PanelWindow(AppModel model, LaunchOptions options)

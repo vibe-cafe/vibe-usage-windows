@@ -162,6 +162,40 @@ public class PanelMotionTests
         Assert.Equal(1, DisclosureSpring.CardShare(cap, end, wantedFrom, end, cap, 1), 9);
     }
 
+    /// <summary>
+    /// 「› 详情」 half folded away when 「› 其余 N 个」 is clicked: the new box starts closed
+    /// and from rest where the card is on screen, so its progress stays within the
+    /// spring's own small bounce. Borrowing the card's speed over the box's unrelated
+    /// distance sent it to many times its height (Neon on #157).
+    /// </summary>
+    [Fact]
+    public void AnotherDisclosureStartsFromRestWithItsOwnBox()
+    {
+        var details = new DisclosureMotion(DisclosureKind.Details, 1173, 897, 0, 0.05, 0.49);
+        var (from, speed, opacity) = DisclosureSpring.Begin(DisclosureKind.Fold, expand: true, settledWanted: 897, cardHeight: 1040, details);
+        Assert.Equal(1040, from);
+        Assert.Equal(0, speed);
+        Assert.Equal(0, opacity);
+        double velocity = DisclosureSpring.Normalized(speed, from, 1061);
+        for (double t = 0; t <= DisclosureSpring.SettlingSeconds; t += 0.001)
+            Assert.InRange(DisclosureSpring.Value(t, velocity), 0, 1.0064);
+        Assert.Equal(1, DisclosureSpring.Begin(DisclosureKind.Details, expand: false, 897, 1040,
+            details with { Kind = DisclosureKind.Fold, Opacity = 0.2 }).Opacity);
+    }
+
+    /// <summary>The same disclosure turning back keeps the height on its way, its speed and its box's opacity.</summary>
+    [Fact]
+    public void TheSameDisclosureTurningBackCarriesOn()
+    {
+        var opening = new DisclosureMotion(DisclosureKind.Fold, 897, 1173, 0, 0.05, 0.51);
+        var (from, speed, opacity) = DisclosureSpring.Begin(DisclosureKind.Fold, expand: false, settledWanted: 1173, cardHeight: 1000, opening);
+        Assert.Equal(897 + 276 * DisclosureSpring.Value(0.05), from, 9);
+        Assert.Equal(276 * DisclosureSpring.Velocity(0.05), speed, 9);
+        Assert.Equal(0.51, opacity);
+        // Still: the settled height, from rest.
+        Assert.Equal((1173.0, 0.0, 0.0), DisclosureSpring.Begin(DisclosureKind.Fold, expand: true, 1173, 1000, null));
+    }
+
     [Fact]
     public void WithAnimationsOffADisclosureIsAtItsEndAtOnce()
     {
