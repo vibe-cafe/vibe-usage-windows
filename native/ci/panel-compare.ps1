@@ -6,7 +6,7 @@
 #
 # A Windows scene pairs by its id: 「NN」 or 「NN-…」 is the Mac number. Older
 # ids pair through panel-compare-legacy.psd1 until #145 W2–W4 rename them;
-# win-* and the rest have no Mac counterpart and are left out. -Pairs names
+# win-* and the rest have no Mac counterpart and are left out. -PairMap names
 # the pairs outright instead (the classic panel's screenshots beside
 # ClassicPanelSnapshotTests, whose renders have no board: -MacMargin 0). Reads
 # image files only: no app start, no network. Writes <OutDir>/<file>.png,
@@ -20,7 +20,7 @@ param(
     [string]$Label = 'Mac 新版',
     [string]$Legacy = (Join-Path $PSScriptRoot 'panel-compare-legacy.psd1'),
     # Windows id → Mac number; when given, only these pair and the legacy file is not read.
-    [hashtable]$Pairs,
+    [hashtable]$PairMap,
     # Points of design board around the Mac panel in its renders.
     [int]$MacMargin = 24
 )
@@ -43,13 +43,13 @@ foreach ($f in Get-ChildItem -LiteralPath $MacDir -Filter '*.png' -File) {
 }
 if ($mac.Count -eq 0) { Write-Host "::error::no 「NN-<title>.png」 renders in $MacDir"; exit 1 }
 
-$legacyMap = if ($Pairs) { $Pairs } elseif ($Legacy -and (Test-Path -LiteralPath $Legacy)) { Import-PowerShellDataFile -LiteralPath $Legacy } else { @{} }
+$legacyMap = if ($PairMap) { $PairMap } elseif ($Legacy -and (Test-Path -LiteralPath $Legacy)) { Import-PowerShellDataFile -LiteralPath $Legacy } else { @{} }
 foreach ($id in $legacyMap.Keys) {
     if (-not $mac.ContainsKey([string]$legacyMap[$id])) { Write-Host "::warning::panel-compare-legacy.psd1: $id points at Mac $($legacyMap[$id]), which has no render" }
 }
 
 function Get-MacNumber([string]$Id) {
-    if ($Pairs) { return $(if ($Pairs.ContainsKey($Id)) { [string]$Pairs[$Id] } else { $null }) }
+    if ($PairMap) { return $(if ($PairMap.ContainsKey($Id)) { [string]$PairMap[$Id] } else { $null }) }
     if ($Id -match '^(\d{2})(?!\d)') { return $Matches[1] }
     if ($legacyMap.ContainsKey($Id)) { return [string]$legacyMap[$Id] }
     return $null

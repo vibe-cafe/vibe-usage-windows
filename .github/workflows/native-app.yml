@@ -517,9 +517,9 @@ jobs:
           "### Windows beside Mac (classic)" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
           foreach ($tag in 100, 150) {
             foreach ($look in @(@('dark', 'classic', 'Mac 经典'), @('light', 'classic-light', 'Mac 经典浅色'))) {
-              $pairs = @{ "$tag-$($look[1])" = '01'; "$tag-$($look[1])-end" = '09' }
+              $map = @{ "$tag-$($look[1])" = '01'; "$tag-$($look[1])-end" = '09' }
               try {
-                ./native/ci/panel-compare.ps1 -WinDir C:\vu\win\native-ui-results -MacDir "C:\vu\mac\classic-$($look[0])" -OutDir "C:\vu\out\classic-compare-$($look[0])-$tag" -Tag $tag -Label $look[2] -Pairs $pairs -MacMargin 0
+                ./native/ci/panel-compare.ps1 -WinDir C:\vu\win\native-ui-results -MacDir "C:\vu\mac\classic-$($look[0])" -OutDir "C:\vu\out\classic-compare-$($look[0])-$tag" -Tag $tag -Label $look[2] -PairMap $map -MacMargin 0
                 if ($LASTEXITCODE -ne 0) { $failed++ }
               } catch { Write-Host "::error::classic $($look[0]) $tag %: $_"; $failed++ }
             }
