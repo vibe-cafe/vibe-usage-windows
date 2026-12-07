@@ -170,12 +170,17 @@ if ($fold) {
     ClickOn $open
     Pump 1000
     $l = New-LogLines
-    Add-Result 'Q12 再点：收起' ((Any $l 'quota fold closed') -and -not (FindButton (Elements $proc.Id) '^Kimi Code，')) $l
+    # One read for all three, so a tree that came back empty does not pass for a closed box.
+    $ui = Elements $proc.Id
+    $closed = FindButton $ui '^其余 5 个订阅'
+    Add-Result 'Q12 再点：收起' ((Any $l 'quota fold closed') -and [bool]$closed -and $closed.Status -eq '已收起' -and -not (FindButton $ui '^Kimi Code，')) $l
 }
 
 # The keyboard on 「其余 5 个」 with its summary up, Enter opens it: the summary goes, and the first
 # folded row (Kimi Code, now a row of the card) does not hang its popover while the keyboard stays
-# on 「其余」. A fresh open, so each popover's first placement is logged.
+# on 「其余」. Enter again closes it: while Kimi Code's row shrinks away its popover does not show
+# either, and once settled the summary hangs under 「其余」, which keeps the keyboard. A fresh
+# open, so each popover's first placement is logged.
 Move-Cursor 0 0
 $proc = Start-Scene '04'
 $agy = FindButton (Elements $proc.Id) '^Antigravity / AGY，'
@@ -193,6 +198,16 @@ if ($agy) {
     $l = New-LogLines
     Add-Result 'Q12b 键盘停在「其余 5 个」、挂着摘要时回车展开：摘要收起，不换成 Kimi 那一行的浮层' (
         (Any $summary 'panel popover fold') -and (Any $l 'quota fold opened') -and -not (Any $l 'panel popover row-KimiCode')) @(@($summary) + @($l))
+    Key 0x0D
+    Pump 1000
+    $l = New-LogLines
+    $ui = Elements $proc.Id
+    $closed = FindButton $ui '^其余 5 个订阅'
+    # 「OpenCode Go」 is only in the summary: its row says 「OpenCode」, and the box has gone.
+    $summaryUp = [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'OpenCode Go' })
+    Add-Result 'Q12c 再按回车收起：退场的 Kimi 那一行不挂浮层，停稳后摘要挂在「其余 5 个」下面' (
+        (Any $l 'quota fold closed') -and -not (Any $l 'panel popover row-KimiCode') -and [bool]$closed -and $closed.Status -eq '已收起' -and
+        -not (FindButton $ui '^Kimi Code，') -and $summaryUp) @(@($l) + "summary=$summaryUp fold=$($closed.Status)")
 } else {
     Add-Result 'Q12b 键盘停在「其余 5 个」、挂着摘要时回车展开（找不到 Antigravity 那一行）' $false
 }

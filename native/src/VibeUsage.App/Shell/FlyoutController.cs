@@ -80,6 +80,8 @@ internal sealed partial class FlyoutController : IDisposable
     private sealed record DetailResize(DisclosureKind Kind, Box From, bool Expand, double FromOpacity, long Started, double Velocity, double WantedFrom);
     private DetailResize? detailResize;
     private double detailOpacity;
+    /// <summary>The spring's seconds at the last frame painted: a turn starts from what is on screen.</summary>
+    private double paintedSeconds;
 
     public Func<IntPtr>? SettingsWindowHandle { get; set; }
 
@@ -497,15 +499,17 @@ internal sealed partial class FlyoutController : IDisposable
             panel.FinishDisclosure();
             return;
         }
-        // Still, the same one turning back, or another one taking over (DisclosureSpring.Begin).
+        // Still, the same one turning back, or another one taking over (DisclosureSpring.Begin), all
+        // as of the last frame painted: the box's height, the card's and their speed on screen.
         DisclosureMotion? moving = detailResize is { } m
-            ? new(m.Kind, m.WantedFrom, layout.Wanted, m.Velocity, Stopwatch.GetElapsedTime(m.Started).TotalSeconds / options.PanelMotionTimeScale, detailOpacity)
+            ? new(m.Kind, m.WantedFrom, Target(m.Kind), m.Velocity, paintedSeconds, detailOpacity)
             : null;
-        var (wanted, speed, fromOpacity) = DisclosureSpring.Begin(kind, expand, layout.Wanted, card.H, moving);
+        var (wanted, speed, fromOpacity) = DisclosureSpring.Begin(kind, expand, Target(kind), card.H, moving);
         // Set before the new layout, so placing it keeps the card where it is on screen.
         detailResize = new(kind, card, expand, fromOpacity, Stopwatch.GetTimestamp(), 0, wanted);
+        paintedSeconds = 0;
         Place(ComputeLayout(anchor));
-        detailResize = detailResize with { Velocity = DisclosureSpring.Normalized(speed, wanted, layout.Wanted) };
+        detailResize = detailResize with { Velocity = DisclosureSpring.Normalized(speed, wanted, Target(kind)) };
         if (!ticking)
         {
             ticking = true;
@@ -523,20 +527,16 @@ internal sealed partial class FlyoutController : IDisposable
         bool animations = Win32.AnimationsEnabled;
         double t = DisclosureSpring.Progress(elapsed, resize.Velocity, animations);
         var end = layout.Card;
-        // 「› 其余 N 个」 grows mid-card: the card follows its content's height up to the cap, so what
-        // is under the box stays put. 「› 详情」's box is laid out whole at the card's foot and
-        // revealed as the card grows, with nothing under it to slide: the card eases over the
-        // whole spring to its capped end, which a cap close above would otherwise reach in a
-        // frame. The share of the way places both edges.
-        double share = resize.Kind == DisclosureKind.Fold
-            ? DisclosureSpring.CardShare(resize.From.H, end.H, resize.WantedFrom, layout.Wanted, layout.Cap, t)
-            : t;
+        // The card follows the disclosure's target height up to the cap (Target); its share of
+        // the way places both edges.
+        double share = DisclosureSpring.CardShare(resize.From.H, end.H, resize.WantedFrom, Target(resize.Kind), layout.Cap, t);
         // Interpolate edges in physical pixels so rounding preserves the anchored edge.
         double y = Math.Max(layout.Host.Y, Math.Round(PanelMotion.Lerp(resize.From.Y, end.Y, share)));
         double bottom = Math.Min(layout.Host.Bottom, Math.Round(PanelMotion.Lerp(resize.From.Bottom, end.Bottom, share)));
         SetCard(new(end.X, y, end.W, bottom - y));
         detailOpacity = PanelMotion.Lerp(resize.FromOpacity, resize.Expand ? 1 : 0, Math.Clamp(t, 0, 1));
         panel.PaintDisclosure(detailOpacity, t, share);
+        paintedSeconds = elapsed;
         if (DisclosureSpring.Settled(elapsed, animations) && !panel.DetailFramePending)
         {
             EndResize();
@@ -544,6 +544,16 @@ internal sealed partial class FlyoutController : IDisposable
             WriteRectFile();
         }
     }
+
+    /// <summary>
+    /// The height a disclosure moves the card toward, on the spring. 「› 其余 N 个」 grows
+    /// mid-card: its content's whole height, the card taking it up to the cap
+    /// (<see cref="DisclosureSpring.CardShare"/>), so what is under the box stays put.
+    /// 「› 详情」's box is laid out whole at the card's foot and revealed as the card grows,
+    /// with nothing under it to slide: the card's own capped end, eased over the whole
+    /// spring, which a cap close above would otherwise reach in a frame.
+    /// </summary>
+    private double Target(DisclosureKind kind) => kind == DisclosureKind.Fold ? layout.Wanted : layout.Card.H;
 
     private void EndResize()
     {

@@ -183,17 +183,66 @@ public class PanelMotionTests
             details with { Kind = DisclosureKind.Fold, Opacity = 0.2 }).Opacity);
     }
 
-    /// <summary>The same disclosure turning back keeps the height on its way, its speed and its box's opacity.</summary>
+    /// <summary>The card's height at progress t (FlyoutController.UpdateDetails before rounding).</summary>
+    private static double Card(double fromHeight, double endHeight, double wantedFrom, double wantedTo, double cap, double t) =>
+        fromHeight + (endHeight - fromHeight) * DisclosureSpring.CardShare(fromHeight, endHeight, wantedFrom, wantedTo, cap, t);
+
+    /// <summary>
+    /// 「› 其余 N 个」 at 150 % (a 184 DIP box, 276 px) turned back 50 ms in: the new motion
+    /// starts from the frame painted, so the card does not jump, keeps its speed, and the
+    /// box (painted at the same progress) still matches it, so what is under it stays put.
+    /// </summary>
     [Fact]
-    public void TheSameDisclosureTurningBackCarriesOn()
+    public void AFoldTurningBackStartsFromTheFramePainted()
     {
-        var opening = new DisclosureMotion(DisclosureKind.Fold, 897, 1173, 0, 0.05, 0.51);
-        var (from, speed, opacity) = DisclosureSpring.Begin(DisclosureKind.Fold, expand: false, settledWanted: 1173, cardHeight: 1000, opening);
-        Assert.Equal(897 + 276 * DisclosureSpring.Value(0.05), from, 9);
-        Assert.Equal(276 * DisclosureSpring.Velocity(0.05), speed, 9);
+        const double from = 897, wanted = 1173, cap = 1500, painted = 0.05;
+        double t = DisclosureSpring.Value(painted);
+        double card = Card(from, wanted, from, wanted, cap, t), box = 184 * t;
+        var (start, speed, opacity) = DisclosureSpring.Begin(DisclosureKind.Fold, expand: false, settledWanted: wanted, cardHeight: card,
+            new DisclosureMotion(DisclosureKind.Fold, from, wanted, 0, painted, 0.51));
         Assert.Equal(0.51, opacity);
+        Assert.Equal(card, Card(card, from, start, from, cap, 0), 9);
+        Assert.Equal(box * 1.5, start - from, 9);
+        double velocity = DisclosureSpring.Normalized(speed, start, from);
+        Assert.Equal(276 * DisclosureSpring.Velocity(painted), (from - start) * velocity, 9);
         // Still: the settled height, from rest.
         Assert.Equal((1173.0, 0.0, 0.0), DisclosureSpring.Begin(DisclosureKind.Fold, expand: true, 1173, 1000, null));
+    }
+
+    /// <summary>
+    /// Held at the work area's edge when turned back: the content still moves on, but the
+    /// card's edge, which was not moving, stays at the edge until the content fits again.
+    /// </summary>
+    [Fact]
+    public void AFoldTurningBackAtTheEdgeKeepsTheCardThere()
+    {
+        const double from = 897, wanted = 1173, cap = 993, painted = 0.1;
+        double card = Card(from, cap, from, wanted, cap, DisclosureSpring.Value(painted));
+        Assert.Equal(cap, card, 9);
+        var (start, speed, _) = DisclosureSpring.Begin(DisclosureKind.Fold, expand: false, wanted, card,
+            new DisclosureMotion(DisclosureKind.Fold, from, wanted, 0, painted, 1));
+        Assert.True(start > cap && speed > 0);
+        double velocity = DisclosureSpring.Normalized(speed, start, from);
+        Assert.Equal(cap, Card(card, from, start, from, cap, 0), 9);
+        for (double s = 0.002; s < 0.02; s += 0.002)
+        {
+            double t = DisclosureSpring.Value(s, velocity);
+            if (start + (from - start) * t >= cap) Assert.Equal(cap, Card(card, from, start, from, cap, t), 9);
+            Assert.True(Card(card, from, start, from, cap, t) <= cap);
+        }
+    }
+
+    /// <summary>「› 详情」 turned back eases on from the card painted, toward its own end.</summary>
+    [Fact]
+    public void DetailsTurningBackStartsFromTheCardPainted()
+    {
+        const double from = 909, end = 987, painted = 0.03;
+        double card = Card(from, end, from, end, end, DisclosureSpring.Value(painted));
+        var (start, speed, _) = DisclosureSpring.Begin(DisclosureKind.Details, expand: false, end, card,
+            new DisclosureMotion(DisclosureKind.Details, from, end, 0, painted, 0.4));
+        Assert.Equal(card, start, 9);
+        Assert.Equal(card, Card(card, from, start, from, end, 0), 9);
+        Assert.Equal(78 * DisclosureSpring.Velocity(painted), speed, 9);
     }
 
     [Fact]

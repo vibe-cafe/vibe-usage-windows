@@ -319,7 +319,7 @@ internal sealed partial class PanelWindow
     {
         if (quotaHoverByKeyboard) return;
         FrameworkElement? area = hoveredQuotaRow is { } lit && quotaRows.TryGetValue(lit, out var entry) ? entry.Row
-            : quotaFloat is { } owner && !quotaRows.ContainsKey(owner) ? quotaFoldRow : null;
+            : quotaFloat is { } owner && !InCard(owner) ? quotaFoldRow : null;
         if (area == null || area.XamlRoot == null || area.ActualWidth <= 0) return;
         Rect r;
         try
@@ -536,7 +536,7 @@ internal sealed partial class PanelWindow
         quotaFoldRow = g;
         var first = fold.Providers[0];
         bool Live() => ReferenceEquals(quotaFoldRow, g);
-        bool Showing() => quotaFloat == first && !quotaRows.ContainsKey(first);
+        bool Showing() => quotaFloat == first && !InCard(first);
         void Show(bool keyboard)
         {
             if (!Live() || quotaFoldOpen) return;
@@ -647,8 +647,6 @@ internal sealed partial class PanelWindow
             return;
         }
         foreach (var part in foldClosedParts) part.Opacity = 1;
-        // A popover of a row leaving with the box goes with it.
-        if (quotaFloat is { } owner && foldProviders.Contains(owner)) HideTooltip();
         (foldBox?.Parent as Microsoft.UI.Xaml.Controls.Panel)?.Children.Remove(foldBox);
         foldBox = null;
         foreach (var p in foldProviders)
@@ -657,7 +655,22 @@ internal sealed partial class PanelWindow
             if (hoveredQuotaRow == p) hoveredQuotaRow = null;
         }
         HideBand(ref hoverBand);
+        // The summary (the first folded subscription's) stays, hung under 「其余」 again; a popover
+        // of another row that left with the box goes with it.
+        if (quotaFloat is { } owner && foldProviders.Contains(owner))
+        {
+            if (owner == foldProviders[0]) PlaceTooltip();
+            else HideTooltip();
+        }
     }
+
+    /// <summary>
+    /// A row of the card that stays: closing, the folded rows are still laid out while the
+    /// box shrinks away, but they are leaving. The first folded subscription owns
+    /// 「其余 N 个」's summary, so while it leaves its popover is the summary, not its row's.
+    /// </summary>
+    private bool InCard(Provider provider) =>
+        quotaRows.ContainsKey(provider) && !(foldMoving && !quotaFoldOpen && foldProviders.Contains(provider));
 
     /// <summary>
     /// What the box will still add (or take away) by the end of its motion, for the panel's
@@ -739,13 +752,13 @@ internal sealed partial class PanelWindow
         FrameworkElement block;
         string kind;
         var row = quota.Subscriptions.FirstOrDefault(s => s.Provider == owner);
-        if (row != null && quotaRows.TryGetValue(owner, out var entry))
+        if (row != null && InCard(owner) && quotaRows.TryGetValue(owner, out var entry))
         {
             anchor = entry.Tile;
             block = RowPopover(row);
             kind = "popover row-" + owner;
         }
-        else if (quota.Overview.Remainder is { } fold && quotaFoldAnchor != null && !quotaFoldOpen)
+        else if (quota.Overview.Remainder is { } fold && owner == fold.Providers[0] && quotaFoldAnchor != null && !quotaFoldOpen)
         {
             anchor = quotaFoldAnchor;
             block = FoldPopover(fold);
