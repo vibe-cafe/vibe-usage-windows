@@ -223,9 +223,10 @@ internal static class Icons
         return holder;
     }
 
-    /// <summary>The design's spinner: a faint ring with a bright quarter arc, turning every 0.9 s.</summary>
-    public static FrameworkElement Spinner(double size)
+    /// <summary>The design's spinner: a faint ring with a bright quarter arc, turning every 0.9 s, in <paramref name="palette"/>'s text colour (the current one by default; the classic panel, dark only, passes dark).</summary>
+    public static FrameworkElement Spinner(double size, Palette? palette = null)
     {
+        uint text = (palette ?? Theme.Palette).Text;
         double lw = size * 2.4 / 24;
         double pad = size * 3.5 / 24;
         double r = (size - 2 * pad - lw) / 2;
@@ -234,13 +235,13 @@ internal static class Icons
         {
             Width = size - 2 * pad - lw,
             Height = size - 2 * pad - lw,
-            Stroke = new SolidColorBrush(Theme.TextC(0.18)),
+            Stroke = new SolidColorBrush(Theme.Hex(text, 0.18)),
             StrokeThickness = lw,
             HorizontalAlignment = HorizontalAlignment.Center,
             VerticalAlignment = VerticalAlignment.Center,
         });
         var arcCanvas = new Canvas { Width = size, Height = size };
-        arcCanvas.Children.Add(Geo.Stroke(Geo.Arc(size / 2, size / 2, r, 0, 90), new SolidColorBrush(Theme.TextC()), lw));
+        arcCanvas.Children.Add(Geo.Stroke(Geo.Arc(size / 2, size / 2, r, 0, 90), new SolidColorBrush(Theme.Hex(text)), lw));
         g.Children.Add(arcCanvas);
         Spin(arcCanvas, size, 0.9);
         return g;
@@ -300,7 +301,7 @@ internal static class Icons
         {
             g.Children.Add(new Ellipse
             {
-                Width = 9, Height = 9, Fill = new SolidColorBrush(Theme.TextC(0.22)),
+                Width = 9, Height = 9, Fill = new SolidColorBrush(Theme.LampGlow),
                 HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
             });
         }

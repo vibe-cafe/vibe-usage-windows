@@ -128,6 +128,25 @@ if (!$ClassicOnly) {
 }
 Invoke-Case 'classic' @('--test-demo=classic')
 Invoke-Case 'classic-end' @('--test-demo=classic', '--test-scroll-end')
+# The classic panel has no light palette: chosen light, it is drawn exactly as in dark (compared below).
+if (!$ClassicOnly) {
+    Invoke-Case 'classic-light' @('--test-demo=classic', '--test-appearance=light')
+    $a = Join-Path $OutDir "$Tag-classic.png"; $b = Join-Path $OutDir "$Tag-classic-light.png"
+    if ((Test-Path $a) -and (Test-Path $b)) {
+        $ia = [Drawing.Bitmap]::new($a); $ib = [Drawing.Bitmap]::new($b)
+        try {
+            $diff = 0
+            if ($ia.Width -ne $ib.Width -or $ia.Height -ne $ib.Height) { $diff = -1 }
+            else {
+                for ($y = 0; $y -lt $ia.Height; $y += 3) {
+                    for ($x = 0; $x -lt $ia.Width; $x += 3) { if ($ia.GetPixel($x, $y).ToArgb() -ne $ib.GetPixel($x, $y).ToArgb()) { $diff++ } }
+                }
+            }
+            Write-Host "classic chosen light vs dark: $diff differing samples (-1: other size)"
+            if ($diff -ne 0) { Write-Host "::error::the classic panel changed when light was chosen ($diff samples)"; $script:failed++ }
+        } finally { $ia.Dispose(); $ib.Dispose() }
+    }
+}
 
 $log = Join-Path $logDir 'shell.log'
 if (Test-Path $log) {

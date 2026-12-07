@@ -1,7 +1,8 @@
 # Drives the settings window with real (injected) pointer and keyboard input
 # on the fake backend and judges each step from the app's log and UI
 # Automation (the names Narrator reads): every page's names and keyboard
-# focus, ↑ ↓ between pages, 显示订阅配额 on 外观, a card switch moving its row, the 「没检测到代理时」
+# focus, ↑ ↓ between pages, 显示订阅配额 and 浅色 / 深色 / 跟随系统 on 外观
+# (switching Windows' app mode while following it), a card switch moving its row, the 「没检测到代理时」
 # menu by keyboard and Esc, ZCode's key saved and removed, the Cursor sign-in
 # started and cancelled, dragging a row, the reset confirmation, 复制诊断信息
 # (the clipboard holds what the preview shows), 检查更新…, and the panel's
@@ -165,7 +166,7 @@ $l2 = New-LogLines
 Add-Result 'S12 侧边栏：点数据同步，↓ 到数据目录，↑ 回来' ((Any $l1 'settings page sync') -and (Any $l1 'settings page directories') -and (Any $l2 'settings page sync')) ($l1 + $l2)
 
 # --- 外观: 样式, 订阅额度显示 and 显示订阅配额 in one card -------------------------------------------
-$proc = Start-Settings 'appearance'
+$proc = Start-Settings 'appearance-picker'
 $ui = Elements $proc.Id
 Show-Ui $ui
 $names = @('^新版$', '^经典$', '^已用$', '^剩余$', '^显示订阅配额$')
@@ -175,6 +176,42 @@ Tap (Ctl $ui '^显示订阅配额$')
 $l = New-LogLines
 Add-Result 'S12b 关掉显示订阅配额：写进设置' (Any $l 'settings: change quota section shown') $l
 Shot 'appearance-quotas-off'
+
+# 浅色 / 深色 / 跟随系统: a choice repaints at once; following the system tracks Windows' app mode live.
+# The log names no values, so the screenshot's sidebar tells light from dark.
+function Test-LightShot([string]$Name) {
+    $file = Join-Path $shots "$Name.png"
+    if (-not (Test-Path $file)) { return $null }
+    $bmp = [Drawing.Bitmap]::new($file)
+    try {
+        $p = $bmp.GetPixel([int]($bmp.Width * 90 / 702), [int]($bmp.Height * 0.7))
+        Write-Host "$Name sidebar pixel $($p.R),$($p.G),$($p.B)"
+        return ($p.R + $p.G + $p.B) -gt 450
+    } finally { $bmp.Dispose() }
+}
+$ui = Elements $proc.Id
+$choices = @('^浅色$', '^深色$', '^跟随系统$')
+$missing = @($choices | Where-Object { -not (Ctl $ui $_) })
+Tap (Ctl $ui '^浅色$')
+$l = New-LogLines
+Shot 'appearance-light'
+Add-Result "S12c 外观：浅色、深色、跟随系统都是控件（缺 $($missing.Count) 个），点浅色立刻换成浅色" (
+    $missing.Count -eq 0 -and (Any $l 'appearance: changed') -and (Test-LightShot 'appearance-light') -eq $true) $l
+Tap (Ctl (Elements $proc.Id) '^跟随系统$')
+$l = New-LogLines
+Shot 'appearance-system-dark'
+Add-Result 'S12d 选跟随系统：系统是深色，跟着换回深色' ((Any $l 'appearance: changed') -and (Test-LightShot 'appearance-system-dark') -eq $false) $l
+Set-RunnerTheme -Light
+Pump 1500
+$l = New-LogLines
+Shot 'appearance-system-light'
+Set-DarkTheme
+Pump 1500
+$l2 = New-LogLines
+Shot 'appearance-system-dark-again'
+Add-Result 'S12e 跟随系统时把 Windows 切到浅色再切回深色：设置窗口当场跟着变' (
+    (Any $l 'appearance: system theme changed') -and (Test-LightShot 'appearance-system-light') -eq $true -and
+    (Any $l2 'appearance: system theme changed') -and (Test-LightShot 'appearance-system-dark-again') -eq $false) ($l + $l2)
 
 # --- 数据同步: reset asks first ------------------------------------------------------------
 $proc = Start-Settings 'sync'

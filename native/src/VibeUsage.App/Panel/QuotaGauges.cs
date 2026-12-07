@@ -76,8 +76,10 @@ internal static class Gauges
     /// compositor into <paramref name="host"/>, which sits behind it at the
     /// same place and size.
     /// </summary>
-    public static void DropShadow(FrameworkElement host, Rectangle shape, float blur, float dy, float opacity)
+    public static void DropShadow(FrameworkElement host, Rectangle shape, float blur, float dy, float opacity, Palette? palette = null)
     {
+        // Light shadows are text-coloured and fainter (Mac: black 18 % / text 16 % where dark has black 45–50 %).
+        var p = palette ?? Theme.Palette;
         void Apply()
         {
             try
@@ -86,8 +88,8 @@ internal static class Gauges
                 var shadow = compositor.CreateDropShadow();
                 shadow.BlurRadius = blur;
                 shadow.Offset = new Vector3(0, dy, 0);
-                shadow.Color = Microsoft.UI.Colors.Black;
-                shadow.Opacity = opacity;
+                shadow.Color = Theme.FromArgb(p.ShadowColor);
+                shadow.Opacity = (float)(opacity * p.ShadowStrength);
                 shadow.Mask = shape.GetAlphaMask();
                 var sprite = compositor.CreateSpriteVisual();
                 sprite.RelativeSizeAdjustment = Vector2.One;

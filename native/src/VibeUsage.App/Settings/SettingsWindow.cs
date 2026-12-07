@@ -45,6 +45,9 @@ internal sealed partial class SettingsWindow : Window
     private readonly SettingsModel model;
     private readonly LaunchOptions options;
     private readonly Grid root;
+    private readonly Grid? frame;
+    private readonly TitleBar? caption;
+    private readonly Rectangle sidebarLine;
     private readonly StackPanel sidebarItems = new() { Spacing = 2 };
     private readonly Grid sidebarFooter = new() { Height = 18 };
     private readonly ScrollViewer scroller;
@@ -71,7 +74,7 @@ internal sealed partial class SettingsWindow : Window
         this.options = options;
         Title = AppIdentity.Product + " 设置";
 
-        root = new Grid { RequestedTheme = Theme.ElementTheme, Background = new SolidColorBrush(Theme.Panel), Language = "zh-CN" };
+        root = new Grid { Language = "zh-CN" };
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(SidebarWidth - 1) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
         root.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -85,7 +88,8 @@ internal sealed partial class SettingsWindow : Window
         sidebar.Children.Add(sidebarFooter);
         root.Children.Add(sidebar);
 
-        var line = new Rectangle { Fill = Theme.Rule, IsHitTestVisible = false };
+        sidebarLine = new Rectangle { IsHitTestVisible = false };
+        var line = sidebarLine;
         Grid.SetColumn(line, 1);
         root.Children.Add(line);
 
@@ -108,25 +112,22 @@ internal sealed partial class SettingsWindow : Window
         presenter.IsMaximizable = false;
         AppWindow.SetPresenter(presenter);
         AppWindow.SetIcon(System.IO.Path.Combine(AppContext.BaseDirectory, "Assets", "SettingsIcon.ico"));
-        // Windows 10 keeps its dark title bar; Windows 11 paints it in the window's colour, so the
-        // sidebar and the page run up to it like the Mac window's full-size content.
-        Win32.SetDwmInt(Hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, Theme.Palette.IsDark ? 1 : 0);
         if (AppWindowTitleBar.IsCustomizationSupported())
         {
             // Both pieces of caption ink now use the same DPI-aware WinUI row.
             // TitleBar retains the icon's system menu, drag region and caption buttons.
             ExtendsContentIntoTitleBar = true;
             clientCaptionHeight = CaptionHeight;
-            var caption = new TitleBar
+            caption = new TitleBar
             {
-                Title = Title, Height = CaptionHeight, Foreground = Theme.Text,
+                Title = Title, Height = CaptionHeight,
                 // The ICO's original 32 px frame covers the 16 DIP caption up to 200%.
                 IconSource = new BitmapIconSource { UriSource = new Uri("ms-appx:///Assets/SettingsCaption.png"), ShowAsMonochrome = false },
             };
             caption.Resources["TitleBarLeftHeaderPaddingWidth"] = 6d;
             // The title's visible glyphs sit about 1.5 DIP below the center of its line box.
             caption.Resources["TitleBarIconMargin"] = new Thickness(0, 3, 7, 0);
-            var frame = new Grid { RequestedTheme = Theme.ElementTheme, Background = root.Background, Language = root.Language };
+            frame = new Grid { Language = root.Language };
             frame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(CaptionHeight) });
             frame.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
             frame.Children.Add(caption);
@@ -134,17 +135,9 @@ internal sealed partial class SettingsWindow : Window
             frame.Children.Add(root);
             Content = frame;
             SetTitleBar(caption);
-            var bar = AppWindow.TitleBar;
-            bar.BackgroundColor = bar.InactiveBackgroundColor = Theme.Panel;
-            bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Theme.Panel;
-            bar.ForegroundColor = bar.ButtonForegroundColor = Theme.TextC();
-            bar.InactiveForegroundColor = bar.ButtonInactiveForegroundColor = Theme.TextC(0.5);
-            bar.ButtonHoverBackgroundColor = Theme.Hex(0xFFFFFF, 0.08);
-            bar.ButtonHoverForegroundColor = Theme.TextC();
-            bar.ButtonPressedBackgroundColor = Theme.Hex(0xFFFFFF, 0.12);
-            bar.ButtonPressedForegroundColor = Theme.TextC();
         }
         else Content = root;
+        ApplyTheme();
         AppWindow.Closing += (_, e) =>
         {
             if (AllowClose) return;
@@ -181,6 +174,45 @@ internal sealed partial class SettingsWindow : Window
             Marshal.StructureToPtr(info, lParam, false);
         }
         return result;
+    }
+
+    /// <summary>
+    /// The appearance's colours on what is built once: the roots (and the XAML
+    /// theme of what the system draws in them), the sidebar line, the caption
+    /// and its buttons. Windows 10 keeps its system title bar in the same
+    /// appearance; Windows 11 paints it in the window's colour, so the sidebar
+    /// and the page run up to it like the Mac window's full-size content.
+    /// </summary>
+    private void ApplyTheme()
+    {
+        var background = new SolidColorBrush(Theme.Panel);
+        root.RequestedTheme = Theme.ElementTheme;
+        root.Background = background;
+        if (frame != null)
+        {
+            frame.RequestedTheme = Theme.ElementTheme;
+            frame.Background = background;
+        }
+        sidebarLine.Fill = Theme.SettingsLine;
+        Win32.SetDwmInt(Hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, Theme.Palette.IsDark ? 1 : 0);
+        if (caption == null) return;
+        caption.Foreground = Theme.Text;
+        var bar = AppWindow.TitleBar;
+        bar.BackgroundColor = bar.InactiveBackgroundColor = Theme.Panel;
+        bar.ButtonBackgroundColor = bar.ButtonInactiveBackgroundColor = Theme.Panel;
+        bar.ForegroundColor = bar.ButtonForegroundColor = Theme.TextC();
+        bar.InactiveForegroundColor = bar.ButtonInactiveForegroundColor = Theme.TextC(0.5);
+        bar.ButtonHoverBackgroundColor = Theme.CaptionHover;
+        bar.ButtonHoverForegroundColor = Theme.TextC();
+        bar.ButtonPressedBackgroundColor = Theme.CaptionPressed;
+        bar.ButtonPressedForegroundColor = Theme.TextC();
+    }
+
+    /// <summary>The appearance changed (Settings → 外观, or the system's while following it): repaint now.</summary>
+    public void ThemeChanged()
+    {
+        ApplyTheme();
+        if (model.Visible) Render();
     }
 
     /// <summary>
@@ -334,7 +366,7 @@ internal sealed partial class SettingsWindow : Window
             dot.Margin = new Thickness(0, 0, 2, 0);
             row.Children.Add(dot);
         }
-        var wash = new Border { CornerRadius = new CornerRadius(6), Background = selected ? Theme.Chip : Theme.Transparent, Child = row };
+        var wash = new Border { CornerRadius = new CornerRadius(6), Background = selected ? Theme.Selection : Theme.Transparent, Child = row };
         var b = new RadioButton
         {
             Style = (Style)Application.Current.Resources["BareRadioButtonStyle"],

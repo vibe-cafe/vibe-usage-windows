@@ -84,7 +84,7 @@ internal sealed partial class SettingsWindow
         if (disabled.Length > 0)
         {
             var off = new Grid { MinHeight = 26 };
-            off.Children.Add(Theme.RuleLine());
+            off.Children.Add(Theme.RuleLine(Theme.SettingsLine));
             off.Children.Add(Caption("未开启"));
             table.Children.Add(off);
             for (int i = 0; i < disabled.Length; i++) table.Children.Add(ProductRow(products, disabled[i], i > 0, enabled, disabled));
@@ -121,7 +121,7 @@ internal sealed partial class SettingsWindow
         card.Margin = new Thickness(-40, 0, 0, 0);
         Grid.SetColumn(card, 2);
         g.Children.Add(card);
-        var rule = Theme.RuleLine();
+        var rule = Theme.RuleLine(Theme.SettingsLine);
         rule.VerticalAlignment = VerticalAlignment.Bottom;
         rule.Margin = new Thickness(-NameInset, 0, 0, 0);
         Grid.SetColumnSpan(rule, 4);
@@ -140,12 +140,12 @@ internal sealed partial class SettingsWindow
 
         var block = new StackPanel();
         var slot = new Grid { Height = 37 };
-        if (separated) slot.Children.Add(Theme.RuleLine());
+        if (separated) slot.Children.Add(Theme.RuleLine(Theme.SettingsLine));
 
         // The flash after arriving from the panel: the panel's row wash, reaching 8 DIP into the card's padding.
         if (model.Flash == provider && model.FlashRequest > 0)
         {
-            var wash = new Border { CornerRadius = new CornerRadius(6), Background = Theme.Chip, Margin = new Thickness(-8, 1, -8, 0), IsHitTestVisible = false };
+            var wash = new Border { CornerRadius = new CornerRadius(6), Background = Theme.Selection, Margin = new Thickness(-8, 1, -8, 0), IsHitTestVisible = false };
             slot.Children.Add(wash);
             Pulse(wash);
             int request = model.FlashRequest;
@@ -571,10 +571,10 @@ internal sealed partial class SettingsWindow
             };
             AutomationProperties.SetName(b, text);
             AutomationProperties.SetItemStatus(b, on ? "已选择" : "");
-            b.PointerEntered += (_, _) => wash.Background = Theme.Chip;
+            b.PointerEntered += (_, _) => wash.Background = Theme.Selection;
             b.PointerExited += (_, _) => wash.Background = Theme.Transparent;
             // The pointer's wash, or the keyboard's: opening the menu puts the focus on the choice without a wash (Mac).
-            b.GotFocus += (_, _) => { if (b.FocusState == FocusState.Keyboard) wash.Background = Theme.Chip; };
+            b.GotFocus += (_, _) => { if (b.FocusState == FocusState.Keyboard) wash.Background = Theme.Selection; };
             b.LostFocus += (_, _) => wash.Background = Theme.Transparent;
             b.Click += (_, _) =>
             {

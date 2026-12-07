@@ -53,6 +53,8 @@ internal sealed partial class TrayIcon : IDisposable
     public event Action<bool>? OpenRequested;           // activate
     public event Action? QuitRequested;
     public event Action? SessionEnding;
+    /// <summary>Windows broadcast 「ImmersiveColorSet」: the app or taskbar mode may have changed.</summary>
+    public event Action? ThemeChanged;
 
     /// <param name="simulatedFailures">CI only: report this many adds as failed without calling Shell_NotifyIcon.</param>
     public TrayIcon(int simulatedFailures = 0)
@@ -345,8 +347,12 @@ internal sealed partial class TrayIcon : IDisposable
                     RefreshIcon(msg == Win32.WM_DPICHANGED ? "dpi" : "display");
                     break;
                 case Win32.WM_SETTINGCHANGE:
-                    RefreshIcon(lParam != IntPtr.Zero && Marshal.PtrToStringUni(lParam) == "ImmersiveColorSet" ? "theme" : "settings");
+                {
+                    bool theme = lParam != IntPtr.Zero && Marshal.PtrToStringUni(lParam) == "ImmersiveColorSet";
+                    RefreshIcon(theme ? "theme" : "settings");
+                    if (theme) ThemeChanged?.Invoke();
                     break;
+                }
                 case Win32.WM_QUERYENDSESSION:
                     return 1;
                 case Win32.WM_ENDSESSION when wParam != IntPtr.Zero:
@@ -394,15 +400,35 @@ internal sealed partial class TrayIcon : IDisposable
         if (Hwnd != IntPtr.Zero) Win32.DestroyWindow(Hwnd);
     }
 
+    /// <summary>The right-click menu in the app's appearance (Settings → 外观), not only the system's app mode.</summary>
+    public void SetMenuAppearance(bool light) => DarkMenus.SetMode(light ? DarkMenus.ForceLight : DarkMenus.ForceDark);
+
     /// <summary>
     /// Classic Win32 menus are light-only unless the process opts in to dark
     /// mode through uxtheme's unnamed exports (ordinals 133/135/136). They are
     /// undocumented but used by many shipping apps; on any failure the menu
-    /// stays light. With "AllowDark" the menu follows the apps theme.
+    /// stays light. "AllowDark" follows the system's app mode until the app's
+    /// own appearance is known; then ForceDark / ForceLight follow that.
     /// </summary>
     private static unsafe class DarkMenus
     {
+        public const int AllowDark = 1, ForceDark = 2, ForceLight = 3;
         private static IntPtr flush;
+        private static IntPtr setPreferredAppMode;
+
+        public static void SetMode(int mode)
+        {
+            try
+            {
+                if (setPreferredAppMode == IntPtr.Zero) return;
+                ((delegate* unmanaged<int, int>)setPreferredAppMode)(mode);
+                Refresh();
+            }
+            catch (Exception ex)
+            {
+                ShellLog.Write("tray: menu appearance unavailable " + ex.Message);
+            }
+        }
 
         public static void Enable(IntPtr hwnd)
         {
@@ -412,10 +438,10 @@ internal sealed partial class TrayIcon : IDisposable
                 var ux = Win32.LoadLibraryW("uxtheme.dll");
                 if (ux == IntPtr.Zero) return;
                 var allowForWindow = Win32.GetProcAddressOrdinal(ux, 133);
-                var setPreferredAppMode = Win32.GetProcAddressOrdinal(ux, 135);
+                setPreferredAppMode = Win32.GetProcAddressOrdinal(ux, 135);
                 flush = Win32.GetProcAddressOrdinal(ux, 136);
                 if (setPreferredAppMode != IntPtr.Zero)
-                    ((delegate* unmanaged<int, int>)setPreferredAppMode)(1); // AllowDark
+                    ((delegate* unmanaged<int, int>)setPreferredAppMode)(AllowDark);
                 if (allowForWindow != IntPtr.Zero && hwnd != IntPtr.Zero)
                     ((delegate* unmanaged<IntPtr, int, int>)allowForWindow)(hwnd, 1);
                 Refresh();

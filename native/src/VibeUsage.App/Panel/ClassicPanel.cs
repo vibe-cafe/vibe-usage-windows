@@ -180,7 +180,7 @@ internal sealed partial class PanelWindow
         }
         if (model.IsConfigured && (model.ClassicLoading || model.ClassicHasData == null && model.ClassicError == null))
         {
-            var pill = ClassicBox(Across(8, Icons.Spinner(14), ClassicText("加载中", 12, Classic.LoadingLabel)), new Thickness(12, 8, 12, 8),
+            var pill = ClassicBox(Across(8, Icons.Spinner(14, Palette.Dark), ClassicText("加载中", 12, Classic.LoadingLabel)), new Thickness(12, 8, 12, 8),
                 Classic.LoadingFill, 16, Classic.LoadingBorder);
             pill.HorizontalAlignment = HorizontalAlignment.Center;
             pill.VerticalAlignment = VerticalAlignment.Top;
@@ -252,16 +252,21 @@ internal sealed partial class PanelWindow
 
     private FrameworkElement StyleBanner(bool invite)
     {
+        // The new panel's switch-back notice keeps its own colours, not the classic panel's. Light
+        // (Mac ModernSwitchBackBanner): a 6 % text fill, secondary text, a tertiary ×, each as the
+        // opaque colour it makes on the light panel.
+        bool dark = Theme.Palette.IsDark;
+        uint noticeText = dark ? 0xCFD1D3u : 0x55585Bu, dismissText = dark ? 0x808080u : 0x6C6F72u;
+        uint noticeFill = dark ? 0x22262Au : 0xD8DADDu, noticeLine = dark ? 0x292929u : 0xD8DADDu;
         var body = invite ? Split(ClassicText("Vibe Usage 有新版皮肤了，要不要试试看？", 12, Classic.NoticeText),
             Across(4, ClassicButton("先不用", "style-dismiss", () => model.ChangeStyle(s => s.Dismiss()), Classic.ActionLabel),
                 ClassicButton("切换新版", "style-try", () => model.ChangeStyle(s => s.TryModern()), Classic.ProminentLabel, Classic.ProminentFill, 12, 12)))
             : Split(ClassicButton("想换回经典，可以在 设置 → 外观 → 样式 里切换", "style-settings", () => {
                 model.ChangeStyle(s => s.Dismiss());
                 SettingsRequested?.Invoke(new SettingsDestination.OnPage(SettingsPage.Appearance));
-            }, 0xCFD1D3, size: 13), ClassicButton("×", "style-dismiss", () => model.ChangeStyle(s => s.Dismiss()), 0x808080, tip: "关闭"));
-        // The new panel's switch-back notice (StyleBanner(false)) keeps its own colors; they are not the classic panel's.
+            }, noticeText, size: 13), ClassicButton("×", "style-dismiss", () => model.ChangeStyle(s => s.Dismiss()), dismissText, tip: "关闭"));
         return invite ? ClassicBox(body, new Thickness(10, 6, 7, 6), Classic.Inset, 4, Classic.InsetBorder)
-            : ClassicBox(body, new Thickness(10, 6, 7, 6), 0x22262A, 10, 0x292929);
+            : ClassicBox(body, new Thickness(10, 6, 7, 6), noticeFill, 10, noticeLine);
     }
 
     private FrameworkElement ClassicLogin()

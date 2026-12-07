@@ -47,14 +47,17 @@ internal sealed partial class AppModel : IDisposable
     public event Action? ExitRequested;
 
     public StylePreference Style { get; }
+    /// <summary>浅色 / 深色 / 跟随系统 (Settings → 外观). The panel and settings windows repaint on its <see cref="AppearancePreference.Changed"/>.</summary>
+    public AppearancePreference Appearance { get; }
     public bool Classic => Style.Style == InterfaceStyle.Classic;
     public ClassicFilters ClassicFilters { get; } = new();
     public QuotaProduct[] Products { get; private set; } = [];
 
-    public AppModel(IBackend backend, bool autostart = false, StylePreference? style = null)
+    public AppModel(IBackend backend, bool autostart = false, StylePreference? style = null, AppearancePreference? appearance = null)
     {
         this.backend = backend;
         Style = style ?? new();
+        Appearance = appearance ?? new(AppearanceMode.Dark, () => false);
         waitingForStartupUsage = autostart;
         // The demo clock and report are fixed for reproducible screenshots.
         if (DemoBackend.Find(backend) is { } demo)
@@ -301,6 +304,14 @@ internal sealed partial class AppModel : IDisposable
             Products = products.ToArray();
             Detected = Products.Where(p => p.IsDetected).Select(p => DisplayMapping.Provider(p.Provider)).ToHashSet();
         });
+
+    /// <summary>Settings → 外观 → 深浅: saved at once; the windows repaint when what they show changes.</summary>
+    public void ChangeAppearance(AppearanceMode mode)
+    {
+        if (mode == Appearance.Mode) return;
+        Appearance.Select(mode);
+        NotifyChanged();
+    }
 
     public void ChangeStyle(Action<StylePreference> change)
     {

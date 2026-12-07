@@ -12,10 +12,11 @@
 #           account: outbound traffic of the app and its Node is blocked;
 #   quota — every scene of the 订阅配额 card (the Mac's 01–10 and 34–50, and
 #           the Windows states win-*) at 100 % and 150 % and, at 100 %,
-#           the card driven by pointer and keyboard, on the fake backend
+#           the same scenes in light and the card driven by pointer and
+#           keyboard, on the fake backend
 #           (--test-demo=<scene> implies --fake-backend): no network, no
 #           credentials, no user data;
-#   usage — the same for 近期消耗 and 展开详情 (DemoScenes.Usage.cs, DemoScenes.Details.cs);
+#   usage — the same for 近期消耗 and 展开详情 (DemoScenes.Usage.cs, DemoScenes.Details.cs), light included;
 #   mac-settings — the Mac new-style Settings rendered off screen by
 #           vibe-usage-app's own SettingsRenderTests (fixtures only) at the
 #           commit the native shell is checked against;
@@ -23,14 +24,16 @@
 #           renderers on fixtures (no network, no account, no credentials):
 #           every new-style scene (PanelSnapshotTests, 01–64) and the classic
 #           panel (ClassicPanelSnapshotTests), dark and light, and the light
-#           Settings (SettingsRenderTests). Nothing waits on it but
-#           panel-compare, so a failure here leaves every other job's result
-#           as it is;
+#           Settings (SettingsRenderTests). Only panel-compare and the light
+#           Settings comparison read it, so a failure here leaves every other
+#           job's result as it is;
 #   panel-compare — each Windows panel screenshot from quota, usage and ui
-#           beside the Mac scene of the same number (native/ci/panel-compare.ps1);
+#           beside the Mac scene of the same number (native/ci/panel-compare.ps1),
+#           and the light ones beside the Mac's light set;
 #   settings — every state of the settings window (State/DemoSettings.cs) at
 #           100 % and 150 %, the whole window and its client area beside the
-#           Mac render of the same state, and at 100 % the window driven by
+#           Mac render of the same state, the states the Mac renders in light
+#           beside those, and at 100 % the window driven by
 #           pointer and keyboard, on the fake backend. Whether opening it,
 #           the sync records and 关于 send anything is checked in chain, on
 #           the real backend.
@@ -251,6 +254,10 @@ jobs:
         if: always() && matrix.percent == 100
         shell: pwsh
         run: ./native/ci/quota-smoke.ps1 -AppDir C:\vu\app -OutDir C:\vu\out
+      - name: 订阅配额 scenes in light at 100 %
+        if: always() && matrix.percent == 100
+        shell: pwsh
+        run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag 100 -Files 'DemoScenes.Quota.cs' -Name quota-light -Light
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -290,6 +297,10 @@ jobs:
         if: always() && matrix.percent == 100
         shell: pwsh
         run: ./native/ci/usage-smoke.ps1 -AppDir C:\vu\app -OutDir C:\vu\out
+      - name: 近期消耗 and 展开详情 scenes in light at 100 %
+        if: always() && matrix.percent == 100
+        shell: pwsh
+        run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag 100 -Files 'DemoScenes.Usage.cs,DemoScenes.Details.cs' -Name usage-light -Light
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -382,7 +393,7 @@ jobs:
           retention-days: 14
 
   settings:
-    needs: [build, mac-settings]
+    needs: [build, mac-settings, mac-reference]
     if: always() && needs.build.result == 'success'
     runs-on: windows-2025
     timeout-minutes: 40
@@ -401,6 +412,12 @@ jobs:
         with:
           name: mac-settings-reference
           path: C:\vu\mac
+      # The light Settings renders are in mac-reference (settings-light/).
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          name: mac-reference
+          path: C:\vu\mac-reference
       - name: Scale to ${{ matrix.percent }} %
         id: dpi
         if: matrix.percent != 100
@@ -417,6 +434,10 @@ jobs:
         run: |
           $only = if (${{ matrix.percent }} -eq 200) { 'general' } else { '' }
           ./native/ci/settings-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag ${{ matrix.percent }} -MacDir C:\vu\mac -Only $only
+      - name: Settings states in light at ${{ matrix.percent }} %, beside the Mac
+        if: always() && (matrix.percent == 100 || (matrix.percent == 150 && steps.dpi.outputs.scaled == 'true'))
+        shell: pwsh
+        run: ./native/ci/settings-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag ${{ matrix.percent }} -MacDir C:\vu\mac-reference\settings-light -Light
       - name: Settings driven by pointer and keyboard
         if: always() && matrix.percent == 100
         shell: pwsh
@@ -476,6 +497,13 @@ jobs:
               if ($LASTEXITCODE -ne 0) { $failed++ }
             } catch { Write-Host "::error::$tag %: $_"; $failed++ }
           }
+          # Light: the 100 % light screenshots of the quota and usage jobs beside the Mac's light set.
+          "### Windows beside Mac (new style, light)" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          try {
+            $dirs = @("C:\vu\win\native-quota-100\quota-light-100", "C:\vu\win\native-usage-100\usage-light-100")
+            ./native/ci/panel-compare.ps1 -WinDir $dirs -MacDir C:\vu\mac\panel-light -OutDir "C:\vu\out\panel-compare-light-100" -Tag 100 -Label 'Mac 新版浅色'
+            if ($LASTEXITCODE -ne 0) { $failed++ }
+          } catch { Write-Host "::error::light: $_"; $failed++ }
           if ($failed -gt 0) { exit 1 }
       - uses: actions/upload-artifact@v7
         if: always()

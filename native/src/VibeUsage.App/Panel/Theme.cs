@@ -37,14 +37,21 @@ internal static partial class Theme
     // -- colours ------------------------------------------------------------------------------
 
     /// <summary>
-    /// The palette every colour below reads. Only dark exists so far.
-    /// Changing it does not repaint what is on screen: each window then sets
-    /// <see cref="ElementTheme"/> on its root again and rebuilds its tree.
+    /// The palette every colour below reads: the appearance chosen in
+    /// Settings → 外观 (<see cref="State.AppearancePreference"/>). Changing it
+    /// does not repaint what is on screen: each window then applies it to its
+    /// own chrome (<see cref="ElementTheme"/> on its root, backgrounds, title
+    /// bar) and rebuilds its tree.
     /// </summary>
     public static Palette Palette { get; set; } = Palette.Dark;
 
     /// <summary>The XAML theme every window root and dialog asks for, so what the system draws matches the palette.</summary>
-    public static ElementTheme ElementTheme => Palette.IsDark ? ElementTheme.Dark : ElementTheme.Light;
+    public static ElementTheme ElementTheme => ElementThemeOf(Palette);
+
+    public static ElementTheme ElementThemeOf(Palette palette) => palette.IsDark ? ElementTheme.Dark : ElementTheme.Light;
+
+    /// <summary>A palette entry (0xAARRGGBB) as a colour.</summary>
+    public static Color FromArgb(uint argb) => Argb(argb);
 
     private static Color Argb(uint argb) => ColorHelper.FromArgb((byte)(argb >> 24), (byte)(argb >> 16), (byte)(argb >> 8), (byte)argb);
 
@@ -77,6 +84,7 @@ internal static partial class Theme
     public static Color CardShadow => Argb(Palette.CardShadow);
     public static Color Well => Argb(Palette.Well);
     public static Color LampShade => Argb(Palette.LampShade);
+    public static Color LampGlow => Argb(Palette.LampGlow);
     public static Color LampOn => Argb(Palette.LampOn);
     public static Color LampOff => Argb(Palette.LampOff);
     public static Color LampDash => Argb(Palette.LampDash);
@@ -84,6 +92,8 @@ internal static partial class Theme
     public static Color Red => Argb(Palette.Red);
     public static Color InkOff => Argb(Palette.InkOff);
     public static Color RingGap => Argb(Palette.RingGap);
+    public static Color CurveFillTop => Argb(Palette.CurveFillTop);
+    public static Color CurveFillBottom => Argb(Palette.CurveFillBottom);
     public static Color RankBlue => Argb(Palette.RankBlue);
     public static Color RankTeal => Argb(Palette.RankTeal);
     public static Color RankMagenta => Argb(Palette.RankMagenta);
@@ -98,6 +108,8 @@ internal static partial class Theme
     public static Color InsetShade => Argb(Palette.InsetShade);
     public static Color InsetEdge => Argb(Palette.InsetEdge);
     public static Color InsetLip => Argb(Palette.InsetLip);
+    public static Color CaptionHover => Argb(Palette.CaptionHover);
+    public static Color CaptionPressed => Argb(Palette.CaptionPressed);
 
     public static SolidColorBrush Text => Shared(Palette.Text);
     public static SolidColorBrush Strong => Shared(Palette.Strong);
@@ -116,6 +128,10 @@ internal static partial class Theme
     public static SolidColorBrush ProminentLabel => Shared(Palette.ProminentLabel);
     public static SolidColorBrush AmberBrush => Shared(Palette.Amber);
     public static SolidColorBrush RedBrush => Shared(Palette.Red);
+    public static SolidColorBrush FieldInset => Shared(Palette.FieldInset);
+    public static SolidColorBrush SettingsLine => Shared(Palette.SettingsLine);
+    public static SolidColorBrush Selection => Shared(Palette.Selection);
+    public static SolidColorBrush HoverWash => Shared(Palette.HoverWash);
     public static readonly SolidColorBrush Transparent = Solid(Colors.Transparent);
 
     // -- type -----------------------------------------------------------------------------------
@@ -132,6 +148,9 @@ internal static partial class Theme
     private static readonly FontFamily MonoLight = Family("JetBrainsMono-Light.ttf", "JetBrains Mono", "JetBrains Mono Light");
     private static readonly FontFamily MonoRegular = new("ms-appx:///Assets/Fonts/JetBrainsMono-Regular.ttf#JetBrains Mono, Microsoft YaHei UI");
     private static readonly FontFamily MonoMedium = Family("JetBrainsMono-Medium.ttf", "JetBrains Mono", "JetBrains Mono Medium");
+
+    /// <summary>The big numbers' weight (Mac <c>ModernTheme.figureFace</c>): light in dark, regular in light, so the strokes hold on a light card.</summary>
+    public static Wt Figure => Palette.IsDark ? Wt.Light : Wt.Regular;
 
     /// <summary>ModernTheme.text / .mono: semibold and bold map to SemiBold, thin weights to Light (mono only).</summary>
     public static (FontFamily Family, Windows.UI.Text.FontWeight Weight) Font(Face face, Wt weight) => face switch
@@ -288,7 +307,8 @@ internal static partial class Theme
     /// <summary>
     /// The card surface: a top-to-bottom gradient, a 7% white line along the
     /// top edge that fades down the corners, and a tight drop shadow (drawn as
-    /// a 1 DIP darker copy under the card).
+    /// a 1 DIP darker copy under the card). Light has no top line and a soft
+    /// text-coloured shadow (the palette's colours).
     /// </summary>
     public static Grid Card(UIElement content, Thickness? padding = null)
     {
@@ -302,7 +322,8 @@ internal static partial class Theme
         var card = new Border
         {
             CornerRadius = new CornerRadius(CardCornerRadius),
-            Background = VerticalGradient(CardTop, CardBottom),
+            // Light (ModernCardBackground): the gradient runs over the top 260 DIP whatever the card's height.
+            Background = Palette.IsDark ? VerticalGradient(CardTop, CardBottom) : AbsoluteVerticalGradient(CardTop, CardBottom, 0, 260),
             BorderThickness = new Thickness(1),
             BorderBrush = AbsoluteVerticalGradient(CardHighlight, Clear(CardHighlight), 0, CardCornerRadius),
             Padding = padding ?? new Thickness(CardPadding - 1),
