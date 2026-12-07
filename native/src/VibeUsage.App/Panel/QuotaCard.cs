@@ -65,6 +65,7 @@ internal sealed partial class PanelWindow
         shownQuotaStructure = QuotaClock.Structure(quota, quotaFoldOpen || foldMoving);
         quotaClockRows.Clear();
         quotaRefreshButton = null;
+        quotaFoldButton = null;
         quotaRows.Clear();
         quotaFoldAnchor = quotaFoldRow = null;
         hoverBand = selectBand = null;
@@ -608,6 +609,7 @@ internal sealed partial class PanelWindow
             else if (Live() && Showing() && !quotaHoverByKeyboard) HideTooltip();
         });
         AutomationProperties.SetItemStatus(b, open ? "已展开" : "已收起");
+        quotaFoldButton = b;
         b.GotFocus += (_, _) => { if (b.FocusState == FocusState.Keyboard) Show(true); };
         b.LostFocus += (_, _) => { if (Live() && Showing() && quotaHoverByKeyboard) HideTooltip(); };
         return b;
@@ -859,6 +861,8 @@ internal sealed partial class PanelWindow
         public string Content { get; set; } = "";
     }
     private readonly List<QuotaRowParts> quotaClockRows = [];
+    /// <summary>「其余 N 个」 as drawn.</summary>
+    private Button? quotaFoldButton;
     /// <summary><see cref="QuotaClock.Shape"/> and <see cref="QuotaClock.Structure"/> of the card as drawn.</summary>
     private string? shownQuotaShape, shownQuotaStructure;
 
@@ -902,10 +906,27 @@ internal sealed partial class PanelWindow
         if (AutomationProperties.GetName(drawn.Target) != spoken) AutomationProperties.SetName(drawn.Target, spoken);
     }
 
-    /// <summary>The popover takes the new lines only when they changed: an unchanged one stays as it is.</summary>
+    /// <summary>
+    /// The popover takes the new lines only when they changed: an unchanged one
+    /// stays as it is. Under a row drawn again the icon is new and has no size
+    /// until layout places it: the old popover stays until then, and the new one
+    /// hangs under the new icon (unless the popover was put away meanwhile).
+    /// </summary>
     private void RefreshPopover()
     {
-        if (tooltipBlock != null && Popover() is { } popover && Texts(popover.Block) != Texts(tooltipBlock)) PlaceTooltip();
+        if (tooltipBlock == null || Popover() is not { } popover || Texts(popover.Block) == Texts(tooltipBlock)) return;
+        var anchor = popover.Anchor;
+        if (anchor.ActualWidth > 0)
+        {
+            PlaceTooltip();
+            return;
+        }
+        void Sized(object sender, SizeChangedEventArgs args)
+        {
+            anchor.SizeChanged -= Sized;
+            if (tooltipBlock != null) PlaceTooltip();
+        }
+        anchor.SizeChanged += Sized;
     }
 
     /// <summary>
@@ -951,6 +972,9 @@ internal sealed partial class PanelWindow
         }
         buildingFixedControls = false;
         ShapeRefreshButton(next);
+        // 「其余 N 个」 reads what its rows say (a paused read among them, a stale one) on the same button.
+        if (quotaFoldButton is { } foldButton && next.Overview.Remainder is { } fold)
+            AutomationProperties.SetName(foldButton, fold.AccessibilityLabel);
         shownQuota = next;
         shownQuotaShape = QuotaClock.Shape(next, busy, foldOpen);
         RefreshPopover();

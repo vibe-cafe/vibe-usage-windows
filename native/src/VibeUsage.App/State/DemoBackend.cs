@@ -79,7 +79,7 @@ internal sealed class DemoData
     private string? selectedTab;
     private UsageQuery? firstUsageRead;
     private JsonElement? cachedUsage;
-    private int linkStarts, installStarts;
+    private int linkStarts, installStarts, refreshesDone;
     private readonly TaskCompletionSource<JsonElement> delayedCode = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public DemoData(DemoScenario scenario, DateTimeOffset now, DemoSettingsScene? settings = null)
@@ -298,6 +298,7 @@ internal sealed class DemoData
         {
             readingProviders = null;
             refreshScope = null;
+            refreshesDone++;
         }
         Publish(fake, Cache(reading, refreshingFlag: false, scope: scope));
     }
@@ -436,7 +437,13 @@ internal sealed class DemoData
         var all = readings.For(scene);
         if (settingsScene?.Warnings == true)
             foreach (var q in DemoSettings.Warnings(readings)) all[(string)q["provider"]!] = q;
-        return new JsonArray(Enabled.Where(all.ContainsKey).Select(id => (JsonNode)all[id].DeepClone()).ToArray());
+        var answer = new JsonArray(Enabled.Where(all.ContainsKey).Select(id => (JsonNode)all[id].DeepClone()).ToArray());
+        int moved;
+        lock (gate) moved = refreshesDone;
+        if (scene.RefreshMoves && moved > 0
+            && answer.FirstOrDefault(q => (string?)q?["provider"] == "codex")?["fiveHour"] is JsonObject five && five["utilization"] is JsonNode used)
+            five["utilization"] = Math.Min(100, used.GetValue<double>() + 5 * moved);
+        return answer;
     }
 
     /// <summary>

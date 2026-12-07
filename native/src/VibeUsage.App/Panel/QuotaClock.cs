@@ -25,6 +25,8 @@ internal static class QuotaClock
     public static string Shape(QuotaPanelDisplay display, bool busy, bool foldOpen)
     {
         var s = new StringBuilder(Structure(display, foldOpen)).Append(display.IsRefreshing).Append(' ').Append(busy).Append('|');
+        // What 「其余 N 个」 reads changes on the same button (a folded row paused, gone stale).
+        if (display.Overview.Remainder is { } fold) s.Append(fold.AccessibilityLabel).Append('|');
         foreach (var row in DrawnRows(display, foldOpen)) s.Append(RowContent(row, busy)).Append('|');
         return s.ToString();
     }

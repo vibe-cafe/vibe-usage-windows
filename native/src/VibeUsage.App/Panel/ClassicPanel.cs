@@ -305,28 +305,46 @@ internal sealed partial class PanelWindow
             Render();
             return;
         }
+        // Read before the old controls go: taking one away hands the keyboard to a neighbour, which takes the key.
+        var previousKey = focusKey;
+        bool previousKeyboard = focusByKeyboard;
         if (area.HasFlag(PanelArea.Header))
         {
             bool had = HasFocusWithin(headerHost);
             focusables.Remove("update");
             headerHost.Children.Clear();
             headerHost.Children.Add(Vertical(0, ClassicHeader(), ClassicDivider()));
-            if (had) RestoreFocus(focusKey, focusByKeyboard);
+            if (had) RestoreFocus(previousKey, previousKeyboard);
         }
-        if (area.HasFlag(PanelArea.Quotas))
+        // 「显示订阅配额」 off: no quotas to draw (turning it on or off is a settings change that draws the panel).
+        if (area.HasFlag(PanelArea.Quotas) && model.ShowQuotaSection)
         {
             int at = classicQuotaSection == null ? -1 : cards.Children.IndexOf(classicQuotaSection);
-            if (at < 0 || !model.ShowQuotaSection)
+            if (at < 0)
             {
                 Render();
                 return;
             }
-            bool had = HasFocusWithin(classicQuotaSection!);
+            var old = classicQuotaSection!;
+            bool had = HasFocusWithin(old);
+            double height = old.ActualHeight;
             classicClockMeters.Clear();
-            classicQuotaSection = ClassicQuotas();
+            var section = ClassicQuotas();
+            classicQuotaSection = section;
             cards.Children.RemoveAt(at);
-            cards.Children.Insert(at, classicQuotaSection);
-            if (had) RestoreFocus(focusKey, focusByKeyboard);
+            cards.Children.Insert(at, section);
+            if (had) RestoreFocus(previousKey, previousKeyboard);
+            // An open filter list hangs from its button: once layout has placed the new quotas, if they
+            // changed height (the button below moved), the list follows.
+            if (classicAnchor != null)
+            {
+                void Placed(object sender, SizeChangedEventArgs args)
+                {
+                    section.SizeChanged -= Placed;
+                    if (classicAnchor is { } anchor && Math.Abs(args.NewSize.Height - height) > 0.5) RenderClassicDropdown(anchor, new RoutedEventArgs());
+                }
+                section.SizeChanged += Placed;
+            }
         }
         if (area.HasFlag(PanelArea.Footer)) RefreshClassicFooter();
     }

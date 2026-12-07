@@ -442,14 +442,16 @@ internal sealed partial class PanelWindow
     /// <summary>The header drawn again alone (an update offer, an install starting or failing).</summary>
     private void RenderHeader()
     {
-        bool had = HasFocusWithin(headerHost);
+        // Read before the old controls go: taking one away hands the keyboard to a neighbour, which takes the key.
+        var previousKey = focusKey;
+        bool previousKeyboard = focusByKeyboard, had = HasFocusWithin(headerHost);
         // The update button comes and goes; its key must not point at the old one.
         focusables.Remove("update");
         buildingFixedControls = true;
         headerHost.Children.Clear();
         headerHost.Children.Add(Header());
         buildingFixedControls = false;
-        if (had) RestoreFocus(focusKey, focusByKeyboard);
+        if (had) RestoreFocus(previousKey, previousKeyboard);
     }
 
     /// <summary>
@@ -495,12 +497,13 @@ internal sealed partial class PanelWindow
     /// <summary>The footer drawn again alone (the account changed under it).</summary>
     private void RenderFooter()
     {
-        bool had = HasFocusWithin(footerHost);
+        var previousKey = focusKey;
+        bool previousKeyboard = focusByKeyboard, had = HasFocusWithin(footerHost);
         buildingFixedControls = true;
         footerHost.Children.Clear();
         footerHost.Children.Add(model.Classic ? Vertical(0, ClassicDivider(), ClassicFooter()) : Footer());
         buildingFixedControls = false;
-        if (had) RestoreFocus(focusKey, focusByKeyboard);
+        if (had) RestoreFocus(previousKey, previousKeyboard);
     }
 
     /// <summary>

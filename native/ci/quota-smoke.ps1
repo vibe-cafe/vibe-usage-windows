@@ -341,15 +341,28 @@ Add-Result 'Q12g 经典面板时钟到点只改文字：同步时间换了字，
     @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))")
 
 # Backend events (#163; Mac: only the views that read what changed). Scene 07 with the keyboard on
-# Codex's row: 「更新数据」 (the sync goes syncing, then success) and 「刷新额度」 (every subscription
-# reads, then answers), both through UI Automation so no pointer moves. Each reaches only its part:
-# the sync line takes 「刚刚」 in its place, the readings change inside the rows, and no control is
-# replaced (the rows, a row in the open box, 「其余 5 个」, 「刷新额度」, 「更新数据」, 「› 详情」, the
-# periods and 「设置」 keep their runtime ids), the keyboard stays on Codex's row, the box stays open.
+# Codex's row and the pointer on it (its popover up): 「更新数据」 (the sync goes syncing, then success)
+# and 「刷新额度」 (every subscription reads, then answers with Codex's 5h at 93% instead of 88%), both
+# through UI Automation so the pointer stays. Each reaches only its part: the sync line takes 「刚刚」 in
+# its place; Codex's row reads 93% on the same control and its popover, still up, shows 93%; no
+# control is replaced (the rows, a row in the open box, 「其余 5 个」, 「刷新额度」, 「更新数据」, 「› 详情」,
+# the periods and 「设置」 keep their runtime ids), the keyboard stays on Codex's row, the box stays open.
+# Each step polls for its end state (up to 15 s) rather than reading once after a fixed wait.
 function Invoke-Named([int]$ProcessId, [string]$Name) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $ProcessId -WindowName 'Vibe Usage' -Name $Name |
         ForEach-Object { Write-Host "uia $Name -> $_" }
 }
+function Wait-Ui([int]$ProcessId, [scriptblock]$Done, [int]$Seconds = 15) {
+    $end = [DateTime]::UtcNow.AddSeconds($Seconds)
+    do {
+        Pump 300
+        $ui = Elements $ProcessId
+        if (& $Done $ui) { return $ui }
+    } while ([DateTime]::UtcNow -lt $end)
+    Write-Host "wait: end state not reached in $Seconds s"
+    return $ui
+}
+function Percents($List, [string]$Text) { return @($List | Where-Object { $_.Type -eq 'Text' -and $_.Name -match "(^|\D)$Text$" }).Count }
 Move-Cursor 0 0
 $proc = Start-Scene '07'
 for ($try = 1; $try -le 2; $try++) {
@@ -358,12 +371,25 @@ for ($try = 1; $try -le 2; $try++) {
     $before = Elements $proc.Id
     if (($before | Where-Object { $_.Focused } | Select-Object -First 1).Name -match '^Codex，') { break }
 }
-New-LogLines | Out-Null
+$codex = FindButton $before '^Codex，'
+if ($codex) {
+    $c = Center $codex
+    Move-Cursor $c[0] $c[1]
+}
+# The popover is up before the snapshot that counts its 88%.
+$hover = @()
+$end = [DateTime]::UtcNow.AddSeconds(5)
+while (-not (Any $hover 'panel popover row-Codex') -and [DateTime]::UtcNow -lt $end) { Pump 200; $hover += @(New-LogLines) }
+Pump 300
+$before = Elements $proc.Id
 Invoke-Named $proc.Id '更新数据'
-Pump 2500
+$synced = Wait-Ui $proc.Id { param($ui) [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '上次同步 刚刚' }) }
+$n88 = Percents $before '88%'
 Invoke-Named $proc.Id '刷新额度'
-Pump 4000
-$after = Elements $proc.Id
+$after = Wait-Ui $proc.Id { param($ui)
+    $row = FindButton $ui '^Codex，'
+    $refresh = FindButton $ui '^刷新额度$'
+    $row -and $row.Name -match '5h 已用 93%' -and $refresh -and $refresh.Enabled -and -not $refresh.Status -and (Percents $ui '93%') -ge $n88 }
 $l = New-LogLines
 $watch = @('^Claude，', '^Codex，', '^Kimi Code，', '^ZCode，', '^其余 5 个订阅', '^刷新额度$', '^更新数据$', '^详情$', '^今天$', '^7D$', '^设置$')
 $kept = @($watch | Where-Object {
@@ -375,14 +401,22 @@ $syncBefore = $before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^
 $syncAfter = $after | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^上次同步 ' } | Select-Object -First 1
 $focusBefore = $before | Where-Object { $_.Focused } | Select-Object -First 1
 $focusAfter = $after | Where-Object { $_.Focused } | Select-Object -First 1
+$codexBefore = FindButton $before '^Codex，'
+$codexAfter = FindButton $after '^Codex，'
+$n93 = Percents $after '93%'
 $fold = FindButton $after '^其余 5 个订阅'
-Add-Result 'Q12h 同步一次、刷新额度一次：各自只动自己那块，各行、展开里的行、其余、刷新额度、更新数据、详情、周期、设置都没换，键盘还在 Codex 那一行' (
-    (Any $l 'sync: success') -and (Any $l 'quotas: refreshing=False') -and $kept.Count -eq $watch.Count -and
+Add-Result 'Q12h 同步一次、刷新额度一次（Codex 88% → 93%）：各自只动自己那块，Codex 那一行原地读出 93%、开着的浮层换成 93%，各行、展开里的行、其余、刷新额度、更新数据、详情、周期、设置都没换，键盘还在 Codex 那一行' (
+    (Any $hover 'panel popover row-Codex') -and (Any $l 'sync: success') -and (Any $l 'quotas: refreshing=False') -and $kept.Count -eq $watch.Count -and
     $syncAfter -and $syncAfter.Name -eq '上次同步 刚刚' -and $syncBefore -and $syncBefore.Name -ne $syncAfter.Name -and
+    $codexBefore.Name -match '5h 已用 88%' -and $codexAfter.Name -match '5h 已用 93%' -and
+    $n88 -ge 1 -and $n93 -ge $n88 -and (Percents $after '88%') -eq 0 -and
     $focusBefore -and $focusBefore.Name -match '^Codex，' -and $focusAfter -and $focusAfter.Id -eq $focusBefore.Id -and
     $fold.Status -eq '已展开' -and -not (Any $l 'quota card: new frame')) @(
-    @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)'" +
+    @($hover) + @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)'" +
+    "codex: '$($codexBefore.Name)' -> '$($codexAfter.Name)'" + "88% texts before $n88, after $(Percents $after '88%'); 93% texts after $n93" +
+    "popover alert texts before $(@($before | Where-Object { $_.Name -eq '5h 额度快用完了' }).Count), after $(@($after | Where-Object { $_.Name -eq '5h 额度快用完了' }).Count)" +
     "focus: '$($focusBefore.Name)' ($($focusBefore.Id)) -> '$($focusAfter.Name)' ($($focusAfter.Id))" + "fold=$($fold.Status)")
+Shot 'events-codex-93'
 
 # The classic panel: its 「更新数据」 syncs and reads the quotas. The footer takes the new state in place
 # (its sync words in the same element, 「更新数据」 and 「关闭」 kept), the header's 「设置」 stays.
@@ -391,8 +425,10 @@ $proc = Start-Scene 'classic'
 $before = Elements $proc.Id
 New-LogLines | Out-Null
 Invoke-Named $proc.Id '更新数据'
-Pump 4500
-$after = Elements $proc.Id
+$syncBefore = $before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^上次同步: ' } | Select-Object -First 1
+$after = Wait-Ui $proc.Id { param($ui)
+    $refresh = FindButton $ui '^更新数据$'
+    $syncBefore -and ($ui | Where-Object { $_.Id -eq $syncBefore.Id -and $_.Name -eq '上次同步: 刚刚' }) -and $refresh -and $refresh.Enabled }
 $l = New-LogLines
 $watch = @('^更新数据$', '^设置$', '^关闭$')
 $kept = @($watch | Where-Object {
@@ -400,7 +436,6 @@ $kept = @($watch | Where-Object {
     $a = FindButton $after $_
     $b -and $a -and $b.Id -and $b.Id -eq $a.Id
 })
-$syncBefore = $before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^上次同步: ' } | Select-Object -First 1
 $syncAfter = if ($syncBefore) { $after | Where-Object { $_.Id -eq $syncBefore.Id } | Select-Object -First 1 }
 Add-Result 'Q12i 经典面板点更新数据：页脚原地换成新的同步时间，更新数据、设置、关闭都没换' (
     (Any $l 'sync: success') -and $kept.Count -eq $watch.Count -and $syncAfter -and $syncAfter.Name -eq '上次同步: 刚刚') @(

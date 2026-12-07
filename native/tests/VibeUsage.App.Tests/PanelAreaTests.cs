@@ -90,6 +90,40 @@ public class PanelAreaTests
     }
 
     [Fact]
+    public async Task ARefreshThatMovesOneReadingChangesThatRowInPlace()
+    {
+        // Scene 07 (CI's Q12h): 「刷新额度」 answers with Codex's 5h at 93% instead of 88%. Only the quota
+        // card hears it, its frame stays (no redraw), and only Codex's row changes inside.
+        ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
+        var backend = DemoBackend.Create(new DemoScenario("07"), new Inline());
+        using var model = new AppModel(backend);
+        await model.StartAsync();
+        var areas = new List<PanelArea>();
+        model.PanelChanged += areas.Add;
+        var done = new TaskCompletionSource();
+        backend.Subscribe(e =>
+        {
+            if (e is BackendEvent.QuotasChanged { Value.Refreshing: false }) done.TrySetResult();
+        });
+        var now = DemoUsage.FixedNow(TimeZoneInfo.Local);
+        var before = model.QuotaDisplay(now);
+        model.RefreshQuotas(null);
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var after = model.QuotaDisplay(now);
+
+        Assert.All(areas, a => Assert.Equal(PanelArea.Quotas, a));
+        Assert.Equal(Panel.QuotaClock.Structure(before, foldOpen: true), Panel.QuotaClock.Structure(after, foldOpen: true));
+        var changed = Panel.QuotaClock.DrawnRows(after, foldOpen: true)
+            .Zip(Panel.QuotaClock.DrawnRows(before, foldOpen: true))
+            .Where(p => Panel.QuotaClock.RowContent(p.First, busy: false) != Panel.QuotaClock.RowContent(p.Second, busy: false))
+            .Select(p => p.First.Provider).ToArray();
+        Assert.Equal([VibeUsage.Display.Provider.Codex], changed);
+        var codex = after.Subscriptions.Single(r => r.Provider == VibeUsage.Display.Provider.Codex);
+        Assert.Contains("5h 已用 93%", codex.AccessibilityLabel(TimeZoneInfo.Local));
+        Assert.Contains("5h 已用 88%", before.Subscriptions.Single(r => r.Provider == VibeUsage.Display.Provider.Codex).AccessibilityLabel(TimeZoneInfo.Local));
+    }
+
+    [Fact]
     public void SettingsAreasFollowWhatChanged()
     {
         var before = (true, (VibeUsage.Display.Provider?)null, "codex,claudeCode", "a", VibeUsage.Display.Hero.Cost);
