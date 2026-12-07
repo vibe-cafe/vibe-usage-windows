@@ -44,5 +44,7 @@ public static partial class DemoScenes
 
     public static readonly DemoScene[] All = [.. Quota(), .. Usage(), .. Details(),
         new("136j", "未登录：近期消耗和设备链接"),
+        // Settings → 外观's panel pictures (Mac AppearancePanelSample), shot by ci/screenshot.ps1 into Assets/AppearanceThumbnails.
+        new("appearance-sample", "外观缩略图：Mac 样例") { Quotas = DemoQuotas.AppearanceSample, Usage = DemoUsageSet.AppearanceSample },
         new("136b", "顶栏：发现更新")];
 }

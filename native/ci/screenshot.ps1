@@ -155,20 +155,27 @@ if (!$ClassicOnly) {
 }
 
 # The panel pictures Settings → 外观 shows (Mac AppearancePanelThumbnails renders its panel off screen on
-# its sample readings; Windows ships pictures of its own panel on the same sample, scene 01): the new and
-# the classic panel, dark and light, at 100 % (520 DIP wide, 1x). They are saved under
-# appearance-thumbnails/ and must still look like the shipped ones in
-# native/src/VibeUsage.App/Assets/AppearanceThumbnails. Antialiasing and glyph jitter between runs stays far
-# under the limit; a changed layout, text or colour block does not.
+# AppearancePanelSample; Windows ships pictures of its own panel on the same sample, the scene
+# 「appearance-sample」): the new and the classic panel, dark and light, at 100 % (520 DIP wide, 1x). They
+# are saved under appearance-thumbnails/ and must still look like the shipped ones in
+# native/src/VibeUsage.App/Assets/AppearanceThumbnails: a pixel counts when a channel moved by more than
+# 8 of 255, and more than 0.1 % of the pixels (about 315 of a 520 x 606 panel) fails. Two runs of the same
+# code (8c269e1 and 40b92f9, every panel screenshot at 100 %) moved at most 33 pixels that way, all of
+# them a spinner's phase, which these still panels do not have; antialiasing and rounded corners move by 1-7.
+# A full-width 1 px line (520 pixels), a colour block or a moved layout does not pass.
 if (!$ClassicOnly -and $Tag -eq '100') {
     $thumbs = Join-Path $OutDir 'appearance-thumbnails'
     New-Item -ItemType Directory -Force -Path $thumbs | Out-Null
     $shipped = Join-Path $PSScriptRoot '../src/VibeUsage.App/Assets/AppearanceThumbnails'
+    if (-not ('ThumbnailCompare' -as [type])) {
+        Add-Type -Path "$PSScriptRoot/ThumbnailCompare.cs" -ReferencedAssemblies @(
+            'System.Drawing.Primitives', 'System.Runtime.InteropServices', [System.Drawing.Bitmap].Assembly.Location)
+    }
     $cases = @(
-        @('thumb-modern', 'modern-dark', @('--test-demo=01')),
-        @('thumb-modern-light', 'modern-light', @('--test-demo=01', '--test-appearance=light')),
-        @('classic-thumb', 'classic-dark', @('--test-demo=01', '--test-style=classic')),
-        @('classic-light-thumb', 'classic-light', @('--test-demo=01', '--test-style=classic', '--test-appearance=light'))
+        @('thumb-modern', 'modern-dark', @('--test-demo=appearance-sample')),
+        @('thumb-modern-light', 'modern-light', @('--test-demo=appearance-sample', '--test-appearance=light')),
+        @('classic-thumb', 'classic-dark', @('--test-demo=appearance-sample', '--test-style=classic')),
+        @('classic-light-thumb', 'classic-light', @('--test-demo=appearance-sample', '--test-style=classic', '--test-appearance=light'))
     )
     foreach ($case in $cases) {
         Invoke-Case $case[0] $case[2]
@@ -179,23 +186,14 @@ if (!$ClassicOnly -and $Tag -eq '100') {
         $fix = "Take appearance-thumbnails/$file from this run's native-ui-results artifact and put it at native/src/VibeUsage.App/Assets/AppearanceThumbnails/$file."
         $old = Join-Path $shipped $file
         if (-not (Test-Path $old)) { Write-Host "::error::appearance thumbnail $file is missing. $fix"; $script:failed++; continue }
-        $a = [Drawing.Bitmap]::new($shot); $b = [Drawing.Bitmap]::new($old)
-        try {
-            if ($a.Width -ne $b.Width -or $a.Height -ne $b.Height) {
-                Write-Host "::error::appearance thumbnail $file is out of date: $($a.Width)x$($a.Height) now, $($b.Width)x$($b.Height) shipped. $fix"; $script:failed++; continue
-            }
-            # Every other pixel both ways; a sample counts when a channel moved by more than 32 of 255.
-            $samples = 0; $moved = 0
-            for ($y = 0; $y -lt $a.Height; $y += 2) {
-                for ($x = 0; $x -lt $a.Width; $x += 2) {
-                    $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y); $samples++
-                    if ([Math]::Abs($p.R - $q.R) -gt 32 -or [Math]::Abs($p.G - $q.G) -gt 32 -or [Math]::Abs($p.B - $q.B) -gt 32) { $moved++ }
-                }
-            }
-            $limit = [int]($samples * 0.005)
-            Write-Host "appearance thumbnail ${file}: $moved of $samples samples moved by more than 32 (limit $limit)"
-            if ($moved -gt $limit) { Write-Host "::error::appearance thumbnail $file is out of date ($moved samples moved, limit $limit). $fix"; $script:failed++ }
-        } finally { $a.Dispose(); $b.Dispose() }
+        $a = [Drawing.Image]::FromFile($shot); $b = [Drawing.Image]::FromFile($old)
+        $now = "$($a.Width)x$($a.Height)"; $was = "$($b.Width)x$($b.Height)"; $pixels = $a.Width * $a.Height
+        $a.Dispose(); $b.Dispose()
+        $moved = [ThumbnailCompare]::Changed($shot, $old, 8)
+        if ($moved -lt 0) { Write-Host "::error::appearance thumbnail $file is out of date: $now now, $was shipped. $fix"; $script:failed++; continue }
+        $limit = [int]($pixels * 0.001)
+        Write-Host "appearance thumbnail ${file}: $moved of $pixels pixels moved by more than 8 (limit $limit)"
+        if ($moved -gt $limit) { Write-Host "::error::appearance thumbnail $file is out of date ($moved pixels moved, limit $limit). $fix"; $script:failed++ }
     }
 }
 
