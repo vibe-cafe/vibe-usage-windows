@@ -274,9 +274,11 @@ Pump 1000
 Add-Result 'E 鼠标打开时按 Esc 不收起（决定 4：不注册全局热键）' (-not (Any (New-LogLines) 'hide reason='))
 
 # V: hover and tooltip on the non-activated panel (the power button, bottom right).
+# Come from the footer's sync line, which is no button: only the first hover of an open is
+# logged, and from higher up the pointer could cross 「› 详情」 first (#154, 150 %).
 $px = $pr[0] + $pr[2] - [int](28 * $s) - [int](6 * $s)
 $py = $pr[1] + $pr[3] - [int](19 * $s)
-Move-Cursor ($px - 40) ($py - 60)
+Move-Cursor ($pr[0] + [int](60 * $s)) $py
 Pump 300
 Move-Cursor $px $py
 Pump 3000
