@@ -248,8 +248,9 @@ internal sealed partial class PanelWindow : Window
     }
 
     /// <summary>
-    /// 「N 分钟前同步」 and the quota pace move on while the panel is up (Mac:
-    /// TimelineView every 30 s); past midnight the model reads the selected period again once.
+    /// 「N 分钟前同步」 and the quota pace move on while the panel is up, every
+    /// 30 s from the open (Mac: TimelineView every 30 s on the sync line and on
+    /// 订阅配额); past midnight the model reads the selected period again once.
     /// </summary>
     private void StartClock()
     {
@@ -257,14 +258,38 @@ internal sealed partial class PanelWindow : Window
         {
             clock = DispatcherQueue.CreateTimer();
             clock.Interval = TimeSpan.FromSeconds(30);
-            // Keep date controls mounted while the user is editing in either panel.
             clock.Tick += (_, _) =>
             {
                 model.PanelClockTick();
-                if (!model.Panel.FilterMenuOpen && !editingClassicDates) Render();
+                MoveWithClock();
             };
         }
         clock.Start();
+    }
+
+    /// <summary>
+    /// A tick of the panel's clock. The modern panel changes words and the bars'
+    /// triangles in place and replaces no control, so the keyboard, Narrator, a
+    /// pointer on a row, its popover and a moving disclosure carry on (#161);
+    /// 近期消耗 is not on the clock, as on the Mac. Only when 订阅配额's shape
+    /// changed (a window passed its reset, a pace alert came or went) is the panel
+    /// drawn again, as for a new reading, and not under an open filter menu,
+    /// whose date fields keep what is being typed (the next tick tries again).
+    /// The classic panel is drawn again as before.
+    /// </summary>
+    private void MoveWithClock()
+    {
+        if (model.Classic)
+        {
+            // Keep date controls mounted while the user is editing them.
+            if (!model.Panel.FilterMenuOpen && !editingClassicDates) Render();
+            return;
+        }
+        var now = model.Now;
+        bool inPlace = SyncClockTick(now) & QuotaClockTick(now);
+        if (inPlace || model.Panel.FilterMenuOpen) return;
+        ShellLog.Write("panel clock: 订阅配额 changed shape, drawing again");
+        Render();
     }
 
     /// <summary>

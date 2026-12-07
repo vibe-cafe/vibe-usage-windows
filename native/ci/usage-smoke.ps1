@@ -31,15 +31,15 @@ function Elements([int]$ProcessId) {
         $said = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $ProcessId -OutFile $file 2>&1 | ForEach-Object { "$_" })
         $said | ForEach-Object { Write-Host "uia: $_" }
         if ($LASTEXITCODE -ne 0) { Write-Host "uia: read exited with $LASTEXITCODE"; return @() }
-        # Elements replaced mid-read: a redraw (the panel's 30 s clock rebuilds every card and the
-        # footer) ran during it, so the read holds part of the old tree and none of the new. Read again.
+        # Elements replaced mid-read: a redraw (a reading arriving, or 订阅配额 changing shape on the
+        # panel's clock) ran during it, so the read holds part of the old tree and none of the new. Read again.
         if ($read -eq 1 -and ($said -match 'replaced during the read')) { Write-Host 'uia: reading again after a redraw'; Pump 300; continue }
         break
     }
     if (-not (Test-Path $file)) { return @() }
     return @(Get-Content $file -Encoding utf8 | ForEach-Object {
         $f = $_.Split("`t")
-        [pscustomobject]@{ Type = $f[0]; Name = $f[1]; X = [int]$f[2]; Y = [int]$f[3]; W = [int]$f[4]; H = [int]$f[5]; Enabled = $f[6] -eq 'True'; Focusable = $f[7] -eq 'True'; Status = $f[8] }
+        [pscustomobject]@{ Type = $f[0]; Name = $f[1]; X = [int]$f[2]; Y = [int]$f[3]; W = [int]$f[4]; H = [int]$f[5]; Enabled = $f[6] -eq 'True'; Focusable = $f[7] -eq 'True'; Status = $f[8]; Id = $f[9]; Focused = $f[10] -eq 'True' }
     })
 }
 # Reads the tree again until the named texts and buttons are all in it, or the
@@ -191,7 +191,8 @@ Add-Result 'U9 自定义日期：点应用，按所选日期读' (Any $l 'usage 
 Shot 'custom-applied'
 
 # 「› 详情」: AI 工时 and the four distributions in the box, then the one Token / 费用 switch.
-# These steps fall about 30 s after the scene opened, when the panel's clock redraws it.
+# These steps fall about 30 s after the scene opened, on the panel's clock (#161: since then it
+# changes words in place; the retries stay for a reading that redraws the panel meanwhile).
 $l = Tap-Logged $proc.Id '^详情$' 'click details' -Done '已展开'
 $boxParts = @('AI 工时', '模型分布', 'Token 构成', '终端分布', '工具分布')
 $ui = Wait-Elements $proc.Id -Texts $boxParts -Buttons @('费用')

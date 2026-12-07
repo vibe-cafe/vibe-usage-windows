@@ -280,6 +280,8 @@ internal sealed partial class PanelWindow
     /// </summary>
     private UIElement Footer()
     {
+        syncLead = null;
+        syncShown = null;
         var g = new Grid { Height = 38, Padding = new Thickness(Theme.TextInset, 10, Theme.TextInset, 10) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -306,6 +308,36 @@ internal sealed partial class PanelWindow
         right.Children.Add(FooterAction("退出", Icons.Power, "quit", "退出 Vibe Usage", QuitFromFooter, "退出 Vibe Usage"));
         g.Children.Add(right);
         return g;
+    }
+
+    /// <summary>The sync line's words as drawn (<see cref="SyncStatus"/>), which the panel's clock moves on in place.</summary>
+    private TextBlock? syncLead;
+    private SyncLabel? syncShown;
+
+    /// <summary>
+    /// A tick of the panel's clock on the sync line (Mac <c>ModernSyncStatus</c>,
+    /// a <c>TimelineView</c> every 30 s): 「上次同步 26 分钟前」 and 「同步中 · 上次同步 …」
+    /// take the new relative time in the same text, which Narrator reads but does
+    /// not announce (only a change of state is announced). False when the state
+    /// itself changed, which a sync event redraws anyway.
+    /// </summary>
+    private bool SyncClockTick(DateTimeOffset now)
+    {
+        if (syncLead is not { } lead || syncShown is not { } shown || !model.IsConfigured) return true;
+        var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, now);
+        if (label == shown) return true;
+        string? text = (label, shown) switch
+        {
+            (SyncLabel.Synced synced, SyncLabel.Synced) => synced.Text,
+            (SyncLabel.Syncing syncing, SyncLabel.Syncing) => syncing.Text,
+            _ => null,
+        };
+        // The run carries the font (Theme.T): change its words, not the block's.
+        if (text == null || lead.Inlines.Count != 1 || lead.Inlines[0] is not Microsoft.UI.Xaml.Documents.Run run) return false;
+        run.Text = text;
+        AutomationProperties.SetName(lead, text);
+        syncShown = label;
+        return true;
     }
 
     /// <summary>「更新数据」: syncs usage, like the tray menu's 「立即同步」.</summary>
@@ -399,6 +431,8 @@ internal sealed partial class PanelWindow
         }
         AutomationProperties.SetName(lead, spoken);
         AutomationProperties.SetLiveSetting(lead, AutomationLiveSetting.Polite);
+        syncLead = lead;
+        syncShown = label;
 
         string kind = label.GetType().Name;
         if (lastSyncKind != null && lastSyncKind != kind && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))

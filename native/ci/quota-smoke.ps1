@@ -31,15 +31,15 @@ function Elements([int]$ProcessId) {
         $said = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $ProcessId -OutFile $file 2>&1 | ForEach-Object { "$_" })
         $said | ForEach-Object { Write-Host "uia: $_" }
         if ($LASTEXITCODE -ne 0) { Write-Host "uia: read exited with $LASTEXITCODE"; return @() }
-        # Elements replaced mid-read: a redraw (the panel's 30 s clock rebuilds every card and the
-        # footer) ran during it, so the read holds part of the old tree and none of the new. Read again.
+        # Elements replaced mid-read: a redraw (a reading arriving, or 订阅配额 changing shape on the
+        # panel's clock) ran during it, so the read holds part of the old tree and none of the new. Read again.
         if ($read -eq 1 -and ($said -match 'replaced during the read')) { Write-Host 'uia: reading again after a redraw'; Pump 300; continue }
         break
     }
     if (-not (Test-Path $file)) { return @() }
     return @(Get-Content $file -Encoding utf8 | ForEach-Object {
         $f = $_.Split("`t")
-        [pscustomobject]@{ Type = $f[0]; Name = $f[1]; X = [int]$f[2]; Y = [int]$f[3]; W = [int]$f[4]; H = [int]$f[5]; Enabled = $f[6] -eq 'True'; Focusable = $f[7] -eq 'True'; Status = $f[8] }
+        [pscustomobject]@{ Type = $f[0]; Name = $f[1]; X = [int]$f[2]; Y = [int]$f[3]; W = [int]$f[4]; H = [int]$f[5]; Enabled = $f[6] -eq 'True'; Focusable = $f[7] -eq 'True'; Status = $f[8]; Id = $f[9]; Focused = $f[10] -eq 'True' }
     })
 }
 function Any([string[]]$Lines, [string]$Pattern) { return [bool]($Lines | Where-Object { $_ -match $Pattern }) }
@@ -55,10 +55,10 @@ function ClickOn($E) {
     $c = Center $E
     Click $c[0] $c[1]
 }
-function Start-Scene([string]$Scene) {
+function Start-Scene([string]$Scene, [string[]]$Extra = @()) {
     Stop-App
     Remove-Item $rectFile -ErrorAction SilentlyContinue
-    $p = Start-App @('--fake-backend', '--test-pin', "--test-demo=$Scene", "--test-rect-file=$rectFile", "--test-log-dir=$logDir")
+    $p = Start-App (@('--fake-backend', '--test-pin', "--test-demo=$Scene", "--test-rect-file=$rectFile", "--test-log-dir=$logDir") + $Extra)
     $end = [DateTime]::UtcNow.AddSeconds(15)
     while (-not (Test-Path $rectFile) -and [DateTime]::UtcNow -lt $end) { Pump 200 }
     Pump 1500
@@ -276,6 +276,40 @@ if ($agy) {
 } else {
     Add-Result 'Q12e 键盘收起「其余 5 个」还没停稳又回车展开（找不到 Antigravity 那一行）' $false
 }
+
+# The panel's clock (#161; Mac: TimelineView every 30 s on the sync line and 订阅配额). Scene 07,
+# its 15:42 running at four times real time, so the 30 s tick 30 s after the open moves it on two
+# minutes: 「上次同步」 says two minutes more in the same text element, while every control (the
+# rows, a folded row in the open box, 「其余 5 个」, 「更新数据」), the keyboard on Codex's row and the
+# open box stay as they were: the same UI Automation runtime ids, nothing drawn again.
+Move-Cursor 0 0
+$proc = Start-Scene '07' @('--test-clock-rate=4')
+$opened = [DateTime]::UtcNow
+Key 0x09
+Pump 600
+$before = Elements $proc.Id
+New-LogLines | Out-Null
+$wait = 33000 - ([DateTime]::UtcNow - $opened).TotalMilliseconds
+if ($wait -gt 0) { Pump ([int]$wait) }
+$after = Elements $proc.Id
+$l = New-LogLines
+$watch = @('^Claude，', '^Codex，', '^Kimi Code，', '^ZCode，', '^其余 5 个订阅', '^更新数据$')
+$kept = @($watch | Where-Object {
+    $b = FindButton $before $_
+    $a = FindButton $after $_
+    $b -and $a -and $b.Id -and $b.Id -eq $a.Id
+})
+$syncBefore = $before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^上次同步 ' } | Select-Object -First 1
+$syncAfter = if ($syncBefore) { $after | Where-Object { $_.Id -eq $syncBefore.Id } | Select-Object -First 1 }
+$focusBefore = $before | Where-Object { $_.Focused } | Select-Object -First 1
+$focusAfter = $after | Where-Object { $_.Focused } | Select-Object -First 1
+$fold = FindButton $after '^其余 5 个订阅'
+Add-Result 'Q12f 面板时钟到点只改文字：同步时间换了字，各行、展开里的行、其余和更新数据都没换，键盘还在 Codex 那一行，其余还展开着' (
+    $kept.Count -eq $watch.Count -and $syncAfter -and $syncAfter.Name -ne $syncBefore.Name -and
+    $focusBefore -and $focusBefore.Name -match '^Codex，' -and $focusAfter -and $focusAfter.Id -eq $focusBefore.Id -and
+    $fold.Status -eq '已展开' -and -not (Any $l 'panel clock: .* drawing again') -and -not (Any $l 'sync label')) @(
+    @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))" +
+    "focus: '$($focusBefore.Name)' ($($focusBefore.Id)) -> '$($focusAfter.Name)' ($($focusAfter.Id))" + "fold=$($fold.Status)")
 
 # --- 05: no numbers → the reason in the bar's place and a way out -----------------------------
 Move-Cursor 0 0
