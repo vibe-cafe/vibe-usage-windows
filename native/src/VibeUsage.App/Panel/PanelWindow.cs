@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
@@ -113,15 +112,6 @@ internal sealed partial class PanelWindow : Window
         root.PreviewKeyDown += (_, _) => SetFocusVisuals(true);
         root.KeyDown += OnKeyDown;
         root.Loaded += (_, _) => ShellLog.Write("panel content loaded");
-        // CI only (the fake backend): each move of the keyboard, by its focus key when it has one.
-        if (options.FakeBackend)
-            root.GotFocus += (_, e) =>
-            {
-                var c = e.OriginalSource as Control;
-                string? key = c == null ? null : focusables.FirstOrDefault(p => ReferenceEquals(p.Value, c)).Key;
-                string what = key ?? $"{e.OriginalSource?.GetType().Name} '{(c == null ? "" : AutomationProperties.GetName(c))}'";
-                ShellLog.Write($"panel focus {what} {c?.FocusState} enabled={c?.IsEnabled}");
-            };
         foreach (var part in new FrameworkElement[] { cards, rowHost, footerHost, headerHost })
             part.SizeChanged += (_, _) => ContentHeightChanged?.Invoke();
         scroller.ViewChanged += (_, e) =>

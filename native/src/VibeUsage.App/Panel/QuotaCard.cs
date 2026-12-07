@@ -128,7 +128,7 @@ internal sealed partial class PanelWindow
             quotaRefreshSpinning = quota.IsRefreshing;
         }
         AutomationProperties.SetItemStatus(b, quota.IsRefreshing ? "正在读取" : "");
-        b.IsEnabled = !model.QuotasBusy;
+        SetWaiting(b, model.QuotasBusy);
         b.Opacity = b.IsEnabled ? 1 : 0.5;
     }
 
@@ -353,7 +353,7 @@ internal sealed partial class PanelWindow
         area.PointerEntered += (_, _) => Enter(false);
         area.PointerExited += (_, _) => { if (target.FocusState != FocusState.Keyboard) Leave(); };
         area.PointerCanceled += (_, _) => Leave();
-        target.GotFocus += (_, _) => { if (target.FocusState == FocusState.Keyboard) Enter(true); };
+        target.GotFocus += (_, _) => { if (target.FocusState == FocusState.Keyboard && !HoldsLentFocus(target)) Enter(true); };
         target.LostFocus += (_, _) => { if (quotaHoverByKeyboard) Leave(); };
     }
 
@@ -1016,7 +1016,8 @@ internal sealed partial class PanelWindow
         if (drawn.Fix != null) drawn.Holder.Children.Remove(drawn.Fix);
         drawn.Fix = FixButton(row, drawn.Reach);
         if (drawn.Fix != null) drawn.Holder.Children.Add(drawn.Fix);
-        if (focus != FocusState.Unfocused) ((Control?)drawn.Fix ?? drawn.Target).Focus(focus);
+        // 「重试」 waits while quotas read: the keyboard goes to the row meanwhile, not to a disabled button.
+        if (focus != FocusState.Unfocused) (drawn.Fix is { IsEnabled: true } fix ? fix : drawn.Target).Focus(focus);
         drawn.Paces = paces;
         drawn.Content = content;
     }

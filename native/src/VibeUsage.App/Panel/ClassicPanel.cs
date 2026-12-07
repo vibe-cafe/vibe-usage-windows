@@ -367,7 +367,7 @@ internal sealed partial class PanelWindow
             line.Children.Insert(0, Icons.ClassicSyncMark(busy, failed, Classic));
             classicSyncMark = (busy, failed);
         }
-        refresh.IsEnabled = !busy;
+        SetWaiting(refresh, busy);
     }
 
     private FrameworkElement StyleBanner(bool invite)

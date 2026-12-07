@@ -179,6 +179,8 @@ internal sealed partial class PanelWindow
         if (!buildingFixedControls) usageFocusKeys.Add(key);
         c.GotFocus += (_, _) =>
         {
+            // XAML handing the keyboard on from a control that waits is not the user moving it.
+            if (HoldsLentFocus(c)) return;
             focusKey = key;
             focusByKeyboard = c.FocusState == FocusState.Keyboard;
         };
@@ -191,6 +193,62 @@ internal sealed partial class PanelWindow
         if (showFocusVisuals == show) return;
         showFocusVisuals = show;
         foreach (var button in focusables.Values.OfType<Button>()) button.UseSystemFocusVisuals = show;
+    }
+
+    /// <summary>
+    /// The keyboard a control that waits in place lent on (#164): disabled while it has the
+    /// keyboard, the control loses it to the next one (XAML moves focus at once and raises
+    /// GotFocus later, the disabled control's own first); it comes back once the control takes
+    /// clicks again, if it is still where XAML put it.
+    /// </summary>
+    private sealed class LentFocus(Control owner, FocusState state)
+    {
+        public Control Owner { get; } = owner;
+        public FocusState State { get; } = state;
+        /// <summary>Where XAML put the keyboard, once read (null: nowhere).</summary>
+        public object? HandedTo { get; set; }
+        public bool Read { get; set; }
+    }
+    private LentFocus? lentFocus;
+
+    /// <summary>
+    /// <paramref name="c"/> only holds the keyboard a waiting control lent it (or is that control,
+    /// whose late GotFocus arrives once it is disabled): its focus is not the user's move, so no key
+    /// changes and no row lights or hangs its popover.
+    /// </summary>
+    private bool HoldsLentFocus(object c) =>
+        lentFocus is { } lent && (ReferenceEquals(c, lent.Owner) || !lent.Read || ReferenceEquals(c, lent.HandedTo));
+
+    /// <summary>
+    /// 「刷新额度」 while quotas read, 「更新数据」 while syncing: the control waits in place,
+    /// disabled as on the Mac. One that had the keyboard (a click, Enter, Narrator's invoke) takes
+    /// it back when it is enabled again, unless the user moved the keyboard meanwhile.
+    /// </summary>
+    private void SetWaiting(Control c, bool waiting)
+    {
+        if (waiting)
+        {
+            if (!c.IsEnabled) return;
+            var lent = c.FocusState == FocusState.Unfocused ? null : new LentFocus(c, c.FocusState);
+            if (lent != null) lentFocus = lent;
+            c.IsEnabled = false;
+            if (lent == null) return;
+            void ReadWhere()
+            {
+                lent.HandedTo = c.XamlRoot == null ? null : FocusManager.GetFocusedElement(c.XamlRoot);
+                lent.Read = true;
+            }
+            if (c.XamlRoot != null && !ReferenceEquals(FocusManager.GetFocusedElement(c.XamlRoot), c)) ReadWhere();
+            else DispatcherQueue.TryEnqueue(ReadWhere);
+            return;
+        }
+        if (c.IsEnabled) return;
+        c.IsEnabled = true;
+        if (lentFocus is not { } back || !ReferenceEquals(back.Owner, c)) return;
+        lentFocus = null;
+        var now = c.XamlRoot == null ? null : FocusManager.GetFocusedElement(c.XamlRoot);
+        if (now == null || ReferenceEquals(now, back.HandedTo))
+            c.Focus(back.State == FocusState.Keyboard && showFocusVisuals ? FocusState.Keyboard : FocusState.Pointer);
     }
 
     /// <summary>After a rebuild, the control the user just used or moved to keeps the keyboard, if the panel has it.</summary>
@@ -492,7 +550,7 @@ internal sealed partial class PanelWindow
             tip.Opened += (_, _) => Note("tooltip", "update-data");
             ToolTipService.SetToolTip(update, tip);
         }
-        update.IsEnabled = !syncing;
+        SetWaiting(update, syncing);
         update.Opacity = syncing ? 0.48 : 1;
     }
 
