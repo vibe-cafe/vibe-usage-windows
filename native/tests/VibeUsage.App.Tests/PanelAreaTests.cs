@@ -124,6 +124,65 @@ public class PanelAreaTests
     }
 
     [Fact]
+    public async Task AUsageReadingReachesTheFiguresAlone()
+    {
+        // Mac ModernRecentUsageBody works its figures out again; the card's controls stay (#163).
+        var (model, backend, areas, _) = await Start();
+        using var _m = model;
+        using var _b = backend;
+        var query = model.SelectionQuery;
+        backend.Publish(new BackendEvent.UsageChanged(new UsageSnapshot(query, new UsageData([], false))));
+        Assert.Equal([PanelArea.UsageData], areas);
+        areas.Clear();
+        backend.Publish(new BackendEvent.UsageFailed(new UsageError(query, "读取失败")));
+        Assert.Equal([PanelArea.UsageData], areas);
+    }
+
+    [Fact]
+    public async Task ASyncReadsTheUsageAgainAndOnlyTheFiguresMove()
+    {
+        // win-details-many (CI's U19): the backend reads the panel's usage again after a sync,
+        // and the scene's answer spends 10 % more. Only the figures hear it.
+        ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
+        var backend = DemoBackend.Create(new DemoScenario("win-details-many"), new Inline());
+        using var model = new AppModel(backend);
+        await model.StartAsync();
+        model.PanelOpening();
+        var now = model.Now;
+        var before = model.Figures(now).Snapshot?.Total.Cost;
+        var areas = new List<PanelArea>();
+        model.PanelChanged += areas.Add;
+        var reread = new TaskCompletionSource();
+        backend.Subscribe(e =>
+        {
+            if (e is BackendEvent.UsageChanged) reread.TrySetResult();
+        });
+        model.TriggerSync();
+        await reread.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var after = model.Figures(now).Snapshot?.Total.Cost;
+        Assert.NotNull(before);
+        Assert.Equal(before!.Value * 1.1, after!.Value, 4);
+        Assert.Contains(PanelArea.UsageData, areas);
+        Assert.DoesNotContain(areas, a => a.HasFlag(PanelArea.Usage));
+    }
+
+    [Fact]
+    public async Task ChoosingWhatTheCardShowsStillDrawsItAgain()
+    {
+        var (model, backend, areas, _) = await Start();
+        using var _m = model;
+        using var _b = backend;
+        model.SelectPeriod(new VibeUsage.Display.UsageRange(VibeUsage.Display.Period.SevenDays));
+        Assert.Equal(PanelArea.Usage, areas.First());
+        areas.Clear();
+        model.ToggleHeroUnit();
+        Assert.Equal([PanelArea.Usage], areas);
+        areas.Clear();
+        model.SetDistributionMetric(VibeUsage.Display.Metric.Cost);
+        Assert.Equal([PanelArea.Usage], areas);
+    }
+
+    [Fact]
     public void SettingsAreasFollowWhatChanged()
     {
         var before = (true, (VibeUsage.Display.Provider?)null, "codex,claudeCode", "a", VibeUsage.Display.Hero.Cost);
