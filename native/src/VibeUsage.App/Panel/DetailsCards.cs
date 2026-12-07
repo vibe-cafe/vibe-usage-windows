@@ -14,10 +14,12 @@ using Color = Windows.UI.Color;
 namespace VibeUsage.App.Panel;
 
 /// <summary>
-/// The four cards 展开详情 adds (Mac <c>ModernDetailsCards.swift</c>, design
-/// 135): 模型分布 and Token 构成, then 终端分布 and 工具分布, 244 × 252
-/// each. They count what 近期消耗 counts (period, filters, the selected
-/// subscription's tool); each distribution has its own Token / 费用 switch.
+/// 「› 详情」 inside 近期消耗 (Mac <c>ModernDetailsToggleRow</c>,
+/// <c>ModernDisclosureBox</c>, <c>ModernDetailsCards.swift</c>; 12-04 design):
+/// the row under the curve, with the Token / 费用 switch the three
+/// distributions share once it is open; under it a box sunk into the card:
+/// AI 工时, a rule, then 模型分布 | Token 构成 over 终端分布 | 工具分布. They count
+/// what 近期消耗 counts (period, filters, the selected subscription's tool).
 /// Rankings, shares, rank colours, ring ticks and number formats come from
 /// the display library.
 /// </summary>
@@ -25,10 +27,77 @@ internal sealed partial class PanelWindow
 {
     private enum DetailsPhase { Figures, Loading, Empty, Unavailable }
 
+    /// <summary>The space between the curve's axis and the 「› 详情」 row (Mac).</summary>
+    private const double DetailsRowGap = 14.5;
+    /// <summary>The figures under a distribution's title: a card is 252 tall on the 12-04 board.</summary>
+    private const double DetailFiguresHeight = 252 - 2 * Theme.CardPadding - 20 - 8;
+
     private Dimension? openRemainder;
     private FrameworkElement? remainderList;
 
-    private UIElement Details(DateTimeOffset now)
+    /// <summary>The 「› 详情」 row: the chevron and 详情 open or close the box (the whole row's width); open, the switch at the right.</summary>
+    private Grid DetailsToggleRow()
+    {
+        bool expanded = model.Panel.DetailsExpanded;
+        var g = new Grid { Height = Disclosure.RowHeight, ColumnSpacing = 6 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var chevron = Disclosure.Chevron(expanded, Theme.Secondary);
+        var title = Theme.T("详情", 13, Face.Text, Wt.Medium, Theme.Secondary);
+        var lead = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        lead.Children.Add(chevron);
+        lead.Children.Add(Theme.AtBaseline(title, Theme.BaselineIn(Disclosure.RowHeight, (13, Face.Text))));
+        var toggle = Bare(Sized(lead, Disclosure.RowHeight), "details", "详情", ToggleDetails, on =>
+        {
+            title.Foreground = on ? Theme.Text : Theme.Secondary;
+            QuotaIcons.Paint(chevron, on ? Theme.Text : Theme.Secondary);
+        });
+        toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(toggle, expanded ? "已展开" : "已收起");
+        g.Children.Add(toggle);
+        if (expanded)
+        {
+            var metricSwitch = MetricSwitch(model.Panel.DistributionMetric);
+            Grid.SetColumn(metricSwitch, 1);
+            g.Children.Add(metricSwitch);
+        }
+        return g;
+    }
+
+    /// <summary>
+    /// The box under 「› 详情」 (Mac <c>ModernDisclosureBox(vertical: 10)</c>): it reaches
+    /// 8 DIP past the card's text on each side; inside, AI 工时, a rule and the four
+    /// distributions, 10 DIP apart.
+    /// </summary>
+    private UIElement DetailsBox(DateTimeOffset now)
+    {
+        var box = new Grid();
+        box.Children.Add(Disclosure.InsetWell(8));
+        var stack = new StackPanel { Spacing = 10, Padding = new Thickness(8, 10, 8, 10) };
+        stack.Children.Add(WorkTimeRow());
+        stack.Children.Add(new Rectangle { Height = 1, Fill = Theme.Hairline });
+        stack.Children.Add(DetailsGrid(now));
+        box.Children.Add(stack);
+        return box;
+    }
+
+    /// <summary>
+    /// AI 工时, the box's first line (Mac <c>ModernDetailsWorkTimeRow</c>): from the
+    /// same activity read as 活跃, 「—」 while it is read or none was recorded.
+    /// </summary>
+    private Grid WorkTimeRow()
+    {
+        var activity = model.Activity();
+        var value = new RecentUsageFigures(null, activity.Loading ? null : activity.Report?.Summary, model.Panel).WorkTimeText;
+        var g = new Grid { Height = 20 };
+        double baseline = Theme.BaselineIn(20, (12, Face.Text), (13, Face.Mono));
+        g.Children.Add(Theme.AtBaseline(Theme.T("AI 工时", 12, Face.Text, Wt.Medium, Theme.Secondary), baseline));
+        g.Children.Add(Theme.AtBaseline(Theme.T(value, 13, Face.Mono, Wt.Medium, Theme.Text), baseline, HorizontalAlignment.Right));
+        return g;
+    }
+
+    /// <summary>模型分布 | Token 构成 over 终端分布 | 工具分布: 16 DIP and a rule between the columns, 14 DIP and a rule between the rows.</summary>
+    private Grid DetailsGrid(DateTimeOffset now)
     {
         var figures = model.Figures(now);
         var snapshot = figures.Snapshot;
@@ -39,37 +108,45 @@ internal sealed partial class PanelWindow
             _ => snapshot!.Grid.Slots.Count == 0 ? DetailsPhase.Empty : DetailsPhase.Figures,
         };
         bool stale = figures.State == FiguresState.Faded;
-        var g = new Grid { ColumnSpacing = Theme.CardSpacing, RowSpacing = Theme.CardSpacing };
-        g.ColumnDefinitions.Add(new ColumnDefinition());
-        g.ColumnDefinitions.Add(new ColumnDefinition());
+        var metric = model.Panel.DistributionMetric;
+        var g = new Grid { ColumnSpacing = 16, RowSpacing = 14 };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        UIElement Distribution(Dimension d, string title)
-        {
-            var metric = model.Panel[d];
-            return DetailCard(title, metric, snapshot?.Ranking(d, metric), phase, stale, dynamicNames: true, d);
-        }
-        (UIElement Card, int Row, int Column)[] cards =
+        UIElement Distribution(Dimension d, string title) =>
+            DetailCard(title, metric, snapshot?.Ranking(d, metric), phase, stale, dynamicNames: true, d);
+        (UIElement Part, int Row, int Column)[] parts =
         [
             (Distribution(Dimension.Model, "模型分布"), 0, 0),
-            (DetailCard("Token 构成", Metric.Tokens, snapshot?.TokenComposition, phase, stale, dynamicNames: false, null), 0, 1),
-            (Distribution(Dimension.Terminal, "终端分布"), 1, 0),
-            (Distribution(Dimension.Tool, "工具分布"), 1, 1),
+            (new Rectangle { Width = 1, Fill = Theme.Hairline }, 0, 1),
+            (DetailCard("Token 构成", Metric.Tokens, snapshot?.TokenComposition, phase, stale, dynamicNames: false, null), 0, 2),
+            (Distribution(Dimension.Terminal, "终端分布"), 2, 0),
+            (new Rectangle { Width = 1, Fill = Theme.Hairline }, 2, 1),
+            (Distribution(Dimension.Tool, "工具分布"), 2, 2),
         ];
-        foreach (var (card, row, column) in cards)
+        foreach (var (part, row, column) in parts)
         {
-            Grid.SetRow((FrameworkElement)card, row);
-            Grid.SetColumn((FrameworkElement)card, column);
-            g.Children.Add(card);
+            Grid.SetRow((FrameworkElement)part, row);
+            Grid.SetColumn((FrameworkElement)part, column);
+            g.Children.Add(part);
         }
+        var rule = new Rectangle { Height = 1, Fill = Theme.Hairline };
+        Grid.SetRow(rule, 1);
+        Grid.SetColumnSpan(rule, 3);
+        g.Children.Add(rule);
         return g;
     }
 
-    /// <summary>One card: title (with the Token / 费用 switch on the distributions), the ring 12 DIP below, then the rows.</summary>
+    /// <summary>One distribution (Mac <c>ModernDetailCard</c>): its 12 DIP title, then 4 DIP down the ring and, 12 DIP under it, the rows.</summary>
     private UIElement DetailCard(string title, Metric metric, UsageRanking? ranking, DetailsPhase phase, bool stale, bool dynamicNames, Dimension? dimension)
     {
         var figures = phase == DetailsPhase.Figures ? ranking : null;
-        var body = new StackPanel { Spacing = 12, Padding = new Thickness(0, 4, 0, 0), Height = 252 - 2 * Theme.CardPadding - 20 - 8, Opacity = stale ? 0.38 : 1 };
+        var card = new StackPanel { Spacing = 8 };
+        card.Children.Add(Sized(Theme.AtBaseline(Theme.T(title, 12, Face.Text, Wt.Medium, Theme.Secondary), Theme.BaselineIn(20, (12, Face.Text))), 20));
+        var body = new StackPanel { Spacing = 12, Padding = new Thickness(0, 4, 0, 0), MinHeight = DetailFiguresHeight, Opacity = stale ? 0.38 : 1 };
         body.Children.Add(DistributionRing(figures, metric, phase));
         var rows = new StackPanel();
         if (figures != null)
@@ -78,18 +155,19 @@ internal sealed partial class PanelWindow
             if (dimension is { } d && figures.Collapsed.Count > 0) rows.Children.Add(RemainderRow(figures, metric, d));
         }
         body.Children.Add(rows);
-        return CardFrame(title, body, dimension is { } dim ? MetricSwitch(dim, metric) : null);
+        card.Children.Add(body);
+        return card;
     }
 
-    /// <summary>The Token / 费用 pair at the right of a distribution card's title, the selected one lit.</summary>
-    private FrameworkElement MetricSwitch(Dimension dimension, Metric metric)
+    /// <summary>The Token / 费用 pair on the 「› 详情」 row, the selected one lit; its text edge stays on the card's 28 DIP line (the chip padding hangs past it).</summary>
+    private FrameworkElement MetricSwitch(Metric metric)
     {
-        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(0, 0, -8, 0) };
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(0, 0, -8, 0), VerticalAlignment = VerticalAlignment.Center };
         foreach (var option in new[] { Metric.Tokens, Metric.Cost })
         {
             var o = option;
             var chip = Chip(option == Metric.Tokens ? "Token" : "费用", mono: option == Metric.Tokens, on: option == metric,
-                $"metric-{dimension}-{option}", () => model.SetMetric(dimension, o));
+                $"metric-{option}", () => model.SetDistributionMetric(o));
             if (option == metric) Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(chip, "已选中");
             row.Children.Add(chip);
         }

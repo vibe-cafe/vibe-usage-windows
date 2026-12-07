@@ -45,9 +45,18 @@ public sealed class PanelFrameProbe
             // under 240, so a sample that lands on a glyph or the curve is not a flash.
             if (Math.Min(c.R, Math.Min(c.G, c.B)) > 240) white++;
             if (Math.Max(c.R, Math.Max(c.G, c.B)) < 5) black++;
+            luma += .2126 * c.R + .7152 * c.G + .0722 * c.B;
+        }
+        // Flatness needs a finer net than 7 × 5: part-way through a fade a full
+        // panel can put all 35 of those points on plain card or panel surface
+        // (#154: R 29–30 at alpha .63 over a frame with every card drawn), while
+        // 15 × 11 still meets text or the curve. An empty surface stays flat.
+        for (int row = 1; row <= 11; row++)
+        for (int col = 1; col <= 15; col++)
+        {
+            var c = pixel(interior.Left + interior.Width * col / 16, interior.Top + interior.Height * row / 12);
             low = Math.Min(low, c.R);
             high = Math.Max(high, c.R);
-            luma += .2126 * c.R + .7152 * c.G + .0722 * c.B;
         }
         Hidden = blue == 35;
         Mean = luma / 35;

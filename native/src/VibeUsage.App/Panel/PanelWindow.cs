@@ -155,8 +155,9 @@ internal sealed partial class PanelWindow : Window
         if (model.Classic) return 620;
         root.Measure(new Windows.Foundation.Size(WidthDip, double.PositiveInfinity));
         double height = root.DesiredSize.Height;
-        if (retainDetails && !model.Panel.DetailsExpanded && cards.Children.Contains(detailHost))
-            height -= detailHost.DesiredSize.Height + Theme.CardSpacing;
+        // The box folding away still sits in 近期消耗 until the animation ends (its margin included).
+        if (retainDetails && !model.Panel.DetailsExpanded && detailParent != null)
+            height -= detailHost.DesiredSize.Height;
         return Math.Ceiling(height);
     }
 
@@ -211,7 +212,7 @@ internal sealed partial class PanelWindow : Window
                 hoveredSlot = scene.HoveredSlot;
                 hoveredFigure = scene.ActivityHovered ? VibeUsage.Display.Hero.ActiveTime : scene.HeroHovered ? scene.Hero : (VibeUsage.Display.Hero?)null;
                 if (scene.DetailsExpanded) model.Panel.DetailsExpanded = true;
-                foreach (var card in scene.CostCards) model.Panel[card] = VibeUsage.Display.Metric.Cost;
+                model.Panel.DistributionMetric = scene.DistributionMetric;
                 openRemainder = scene.OpenRemainder;
                 if (scene.MenuOpen)
                 {

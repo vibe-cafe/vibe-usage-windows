@@ -103,7 +103,7 @@ internal sealed class DemoData
         order = settings?.Order ?? scene.Subscriptions;
         if (classicFixture != null)
             order = selected = classicFixture["get_rate_limits"]!.AsArray().Select(q => (string)q!["provider"]!).ToArray();
-        linked = settings?.Linked ?? (scene.Id != "136j");
+        linked = settings?.Linked ?? scene.Linked ?? (scene.Id != "136j");
         if (linked && !scene.StartupWait && !scene.UsageHangs && !scene.UsageFails)
             cachedUsage = Element(new JsonObject { ["query"] = new JsonObject { ["kind"] = "days", ["days"] = 1 },
                 ["data"] = UsageResponse(new UsageQuery.Days(1)) });
@@ -113,8 +113,8 @@ internal sealed class DemoData
         cursorError = settings?.CursorError;
         foreach (var (source, paths) in settings?.Roots ?? []) roots[source] = [.. paths];
         history = DemoSettings.History(now, settings?.Failures ?? 0);
-        syncStatus = settings?.SyncStatus ?? "idle";
-        syncMessage = settings?.SyncMessage;
+        syncStatus = settings?.SyncStatus ?? scene.SyncStatus ?? "idle";
+        syncMessage = settings?.SyncMessage ?? scene.SyncMessage;
     }
 
     public DemoScene Scene => scene;

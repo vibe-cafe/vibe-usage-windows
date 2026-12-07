@@ -43,7 +43,7 @@ function Expect-Panel([string]$Scene, [string[]]$Names, [string[]]$Absent = @(),
 }
 try {
     $proc = Open-Scene '136j'
-    Expect-Panel '136j' @('订阅配额', '近期消耗', '登录后可以看用量', '登录并链接数据', '退出 Vibe Usage') @('展开详情', '筛选')
+    Expect-Panel '136j' @('订阅配额', '近期消耗', '登录后可以看用量', '登录并链接数据', '退出 Vibe Usage') @('详情', '筛选', '更新数据')
     Press '登录并链接数据'
     Expect-Panel '136k-asking' @('等待浏览器确认…', '浏览器里显示的验证码和下面一样，再点确认。', '取消，重新开始')
     Press '取消，重新开始'
@@ -60,7 +60,7 @@ try {
     Press '登录并链接数据'
     Expect-Panel '136l' @('登录没成功', '验证码已过期，请重新登录。', '重新登录')
     Press '重新登录'
-    Expect-Panel 'linked' @('展开详情', '筛选') @('重新登录')
+    Expect-Panel 'linked' @('详情', '筛选', '更新数据', '退出 Vibe Usage') @('重新登录')
 
     Move-Cursor 0 0
     $proc = Open-Scene '136b'

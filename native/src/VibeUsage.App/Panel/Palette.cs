@@ -80,6 +80,9 @@ internal sealed class Palette
     public required uint InsetShade { get; init; }
     public required uint InsetEdge { get; init; }
     public required uint InsetLip { get; init; }
+    /// <summary>The footer's 「同步出错」 mark (Mac exclamationmark.circle.fill, palette rendering): the circle and the ! on it.</summary>
+    public required uint SyncAlert { get; init; }
+    public required uint SyncAlertMark { get; init; }
 
     /// <summary><paramref name="rgb"/> at <paramref name="alpha"/>, rounded to a byte the way the panel always has.</summary>
     public static uint WithAlpha(uint rgb, double alpha) =>
@@ -141,6 +144,8 @@ internal sealed class Palette
             InsetShade = WithAlpha(black, 0.6),
             InsetEdge = WithAlpha(black, 0.45),
             InsetLip = WithAlpha(white, 0.07),
+            SyncAlert = Opaque(0xD9C28B),
+            SyncAlertMark = Opaque(0x413A2C),
         };
     }
 }

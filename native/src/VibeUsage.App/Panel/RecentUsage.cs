@@ -72,6 +72,8 @@ internal sealed partial class PanelWindow
     {
         if (!model.IsConfigured)
         {
+            // No box in a signed-out card: the height measure must not take one off.
+            DetachDetails();
             usageRoll.Reset();
             return CardFrame("近期消耗", model.Status == null ? new Grid { Height = Theme.CardBodyHeight } : SignInBody());
         }
@@ -120,10 +122,9 @@ internal sealed partial class PanelWindow
                 break;
             }
         }
-        // The Mac body is 209.5; its 14.5 gap to the 详情 row (#145 W4) makes the card whole again.
-        // Until that row is here, round up: a half-DIP card height shifts the bottom-anchored
-        // panel's controls off whole pixels at 150 % (the header's × measured 47 px, not 48).
-        var body = new Grid { Width = RecentUsageStrip.Width, Height = Math.Ceiling(RecentUsageStrip.BodyHeight), HorizontalAlignment = HorizontalAlignment.Left };
+        // 209.5 as on the Mac; its 14.5 gap to 「› 详情」 makes the card whole again (a half-DIP
+        // card height shifts the bottom-anchored panel's controls off whole pixels at 150 %).
+        var body = new Grid { Width = RecentUsageStrip.Width, Height = RecentUsageStrip.BodyHeight, HorizontalAlignment = HorizontalAlignment.Left };
         body.Children.Add(Theme.At(plot, 0, RecentUsageStrip.Top + PlotTop));
         body.Children.Add(Theme.At(strip, 0, RecentUsageStrip.Top));
         var chip = SubscriptionChip();
@@ -133,7 +134,24 @@ internal sealed partial class PanelWindow
             chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             chipRoom = chip.DesiredSize.Width + 8;
         }
-        return CardFrame("近期消耗", body, UsageControls(now, chipRoom), titleAccessory: chip);
+        var content = new StackPanel();
+        content.Children.Add(body);
+        content.Children.Add(new Grid { Height = DetailsRowGap });
+        content.Children.Add(DetailsToggleRow());
+        if (model.Panel.DetailsExpanded || retainDetails)
+        {
+            // The box survives the redraw that folds it (retainDetails) and fades out in place.
+            DetachDetails();
+            if (model.Panel.DetailsExpanded)
+            {
+                detailHost.Children.Clear();
+                detailHost.Children.Add(DetailsBox(now));
+            }
+            detailHost.Margin = new Thickness(-8, 6, -8, 0);
+            content.Children.Add(detailHost);
+            detailParent = content;
+        }
+        return CardFrame("近期消耗", content, UsageControls(now, chipRoom), titleAccessory: chip);
     }
 
     // -- the four figures ------------------------------------------------------------------------

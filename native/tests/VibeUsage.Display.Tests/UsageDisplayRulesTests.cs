@@ -209,17 +209,17 @@ public class UsageDisplayRulesTests
         s.ToggleHeroUnit();
         s.Hero = Hero.Token;
         s.ToggleHeroUnit();
-        s[Dimension.Terminal] = Metric.Cost;
+        s.DistributionMetric = Metric.Cost;
         s.SelectedSubscription = Provider.OpenCodeGo;
         s.PanelDidOpen();
         Assert.Same(s.Filters, s.EffectiveFilters([Provider.Codex, Provider.OpenCodeGo]));
         Assert.Equal(Period.ThirtyDays, s.Range.Period);
         Assert.True(s.UsesCny && s.UsesChineseTokens);
-        Assert.Equal(Metric.Cost, s[Dimension.Terminal]);
+        Assert.Equal(Metric.Cost, s.DistributionMetric);
         var relaunched = new UsagePanelState();
         Assert.Equal(Period.RollingDay, relaunched.Range.Period);
         Assert.False(relaunched.UsesCny || relaunched.UsesChineseTokens);
-        Assert.Equal(Metric.Tokens, relaunched[Dimension.Terminal]);
+        Assert.Equal(Metric.Tokens, relaunched.DistributionMetric);
     }
 
     [Theory]
