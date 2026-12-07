@@ -142,7 +142,7 @@ internal sealed partial class PanelWindow
         var title = Across(6, Icons.Mark(q.Provider, 18, ClassicBrush(Classic.ProviderIcon)), ClassicText(name, 13, Classic.Text, true));
         if (q.ResetCreditsCount > 0) title.Children.Add(ClassicText($"重置券 ×{q.ResetCreditsCount}", 9, Classic.ResetCredit));
         var badges = Across(3);
-        if (reading) badges.Children.Add(Icons.Spinner(12, Palette.Dark));
+        if (reading) badges.Children.Add(Icons.Spinner(12, Classic.Spinner));
         if (q.PlanLabel is { } plan)
         {
             var pill = ClassicBox(ClassicName(plan, 10, Classic.PlanLabel), new Thickness(7, 2, 7, 2), Classic.PlanFill, 10, stroke: 0);

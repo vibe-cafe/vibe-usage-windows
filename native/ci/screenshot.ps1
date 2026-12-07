@@ -48,20 +48,22 @@ function Test-DismissButton([string]$Png, [int[]]$Visible, [int]$ProcessId) {
     } finally { $bmp.Dispose() }
 }
 
-# The 9 DIP disk has a dark check inside it. Count its antialiased green
+# The 9 DIP disk has a check in the panel's colour inside it. Count its green
 # pixels in the 12 DIP icon slot, centered about 16 DIP above the bottom.
-function Test-ClassicSyncDot([string]$Png, [double]$Scale) {
+function Test-ClassicSyncDot([string]$Png, [double]$Scale, [switch]$Light) {
     $bmp = [Drawing.Bitmap]::new($Png)
     try {
         $green = 0
         for ($y = $bmp.Height - [int](23 * $Scale); $y -lt $bmp.Height - [int](9 * $Scale); $y++) {
             for ($x = [int](16 * $Scale); $x -lt 28 * $Scale; $x++) {
                 $p = $bmp.GetPixel($x, $y)
-                # #33CC80 blended with the dark footer still has G > B > R.
-                if ($p.G - $p.B -ge 30 -and $p.B - $p.R -ge 25) { $green++ }
+                # Dark: #33CC80 blended with the dark footer still has G > B > R.
+                # Light: #0B783B; its edge pixels fade to the light footer, so only the solid disk counts.
+                if ($Light) { if ($p.G - $p.R -ge 60 -and $p.G - $p.B -ge 30) { $green++ } }
+                elseif ($p.G - $p.B -ge 30 -and $p.B - $p.R -ge 25) { $green++ }
             }
         }
-        $minimum = 40 * $Scale * $Scale
+        $minimum = $(if ($Light) { 28 } else { 40 }) * $Scale * $Scale
         if ($green -lt $minimum) { throw "Missing solid green sync dot in $Png ($green green pixels, expected at least $minimum)" }
     } finally { $bmp.Dispose() }
 }
@@ -88,7 +90,7 @@ function Invoke-Case([string]$Name, [string[]]$Extra) {
                     if ([Math]::Abs($visible[2] - 520 * [int]$Tag / 100) -gt 1) { throw "Unexpected DPI in $png" }
                     $elements = [IO.Path]::ChangeExtension($png, 'uia.txt')
                     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $proc.Id -OutFile $elements
-                    $expected = if ($Name -eq 'classic-end') { '项目分布' } else { '预估费用' }
+                    $expected = if ($Name -like 'classic*-end') { '项目分布' } else { '预估费用' }
                     if ($LASTEXITCODE -ne 0) { throw "Could not read classic panel controls" }
                     $controls = Get-Content -Encoding utf8 -LiteralPath $elements
                     $inView = $controls | Where-Object {
@@ -98,8 +100,8 @@ function Invoke-Case([string]$Name, [string[]]$Extra) {
                     }
                     if (!$inView) { throw "Missing visible $expected in $png" }
                     $scale = [int]$Tag / 100.0
-                    Test-ClassicSyncDot $png $scale
-                    if ($Name -eq 'classic-end') {
+                    Test-ClassicSyncDot $png $scale -Light:($Name -like 'classic-light*')
+                    if ($Name -like 'classic*-end') {
                         # This legend value sizes to its text: six 0.6 em advances at 11 DIP.
                         $mono = $controls | Where-Object {
                             $f = $_ -split "`t"
@@ -128,23 +130,22 @@ if (!$ClassicOnly) {
 }
 Invoke-Case 'classic' @('--test-demo=classic')
 Invoke-Case 'classic-end' @('--test-demo=classic', '--test-scroll-end')
-# The classic panel has no light palette: chosen light, it is drawn exactly as in dark (compared below).
+# The classic panel in light (Settings → 外观 → 浅色, Mac ClassicPalette.light): the same checks, and the
+# panel's background beside the cards is the light panel's where the dark one is the dark panel's.
 if (!$ClassicOnly) {
     Invoke-Case 'classic-light' @('--test-demo=classic', '--test-appearance=light')
-    $a = Join-Path $OutDir "$Tag-classic.png"; $b = Join-Path $OutDir "$Tag-classic-light.png"
-    if ((Test-Path $a) -and (Test-Path $b)) {
-        $ia = [Drawing.Bitmap]::new($a); $ib = [Drawing.Bitmap]::new($b)
-        try {
-            $diff = 0
-            if ($ia.Width -ne $ib.Width -or $ia.Height -ne $ib.Height) { $diff = -1 }
-            else {
-                for ($y = 0; $y -lt $ia.Height; $y += 3) {
-                    for ($x = 0; $x -lt $ia.Width; $x += 3) { if ($ia.GetPixel($x, $y).ToArgb() -ne $ib.GetPixel($x, $y).ToArgb()) { $diff++ } }
-                }
-            }
-            Write-Host "classic chosen light vs dark: $diff differing samples (-1: other size)"
-            if ($diff -ne 0) { Write-Host "::error::the classic panel changed when light was chosen ($diff samples)"; $script:failed++ }
-        } finally { $ia.Dispose(); $ib.Dispose() }
+    Invoke-Case 'classic-light-end' @('--test-demo=classic', '--test-appearance=light', '--test-scroll-end')
+    function Get-ClassicBackground([string]$Png) {
+        if (-not (Test-Path $Png)) { return $null }
+        $bmp = [Drawing.Bitmap]::new($Png)
+        try { $p = $bmp.GetPixel([int](6 * [int]$Tag / 100), [int]($bmp.Height / 2)); return $p.R + $p.G + $p.B }
+        finally { $bmp.Dispose() }
+    }
+    $dark = Get-ClassicBackground (Join-Path $OutDir "$Tag-classic.png")
+    $light = Get-ClassicBackground (Join-Path $OutDir "$Tag-classic-light.png")
+    Write-Host "classic background (R+G+B): dark $dark, light $light"
+    if ($null -eq $dark -or $null -eq $light -or $dark -gt 60 -or $light -lt 650) {
+        Write-Host "::error::the classic panel is not dark in dark and light in light ($dark, $light)"; $script:failed++
     }
 }
 

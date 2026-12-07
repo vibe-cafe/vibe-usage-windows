@@ -4,17 +4,57 @@ namespace VibeUsage.App.Panel;
 
 /// <summary>
 /// Every color the classic panel draws, as 0xRRGGBB. Names follow
-/// vibe-usage-app's <c>ClassicPalette</c> (Views/ClassicPalette.swift) so a
-/// light palette can take Mac's light values one to one. The values are the
-/// frozen Windows panel's (<c>src/</c>), the classic baseline on Windows, so
-/// several differ from Mac's dark ones. Dark only for now.
+/// vibe-usage-app's <c>ClassicPalette</c> (Views/ClassicPalette.swift). Dark
+/// takes the frozen Windows panel's values (<c>src/</c>), the classic baseline
+/// on Windows, so several differ from Mac's dark ones; the frozen panel has no
+/// light look, so <see cref="Light"/> takes Mac's <c>ClassicPalette.light</c>
+/// one to one. A Mac paint with opacity is the opaque colour it makes on the
+/// surface under it.
 /// </summary>
 internal sealed record ClassicPalette
 {
     public static ClassicPalette Dark { get; } = new();
 
-    /// <summary>The palette the classic panel draws with.</summary>
-    public static ClassicPalette Current => Dark;
+    /// <summary>Mac <c>ClassicPalette.light</c> (Settings → 外观 → 浅色, or 跟随系统 in a light system).</summary>
+    public static ClassicPalette Light { get; } = new()
+    {
+        Panel = 0xE8E8ED, Card = 0xF6F6F8, Rule = 0xD1D1D6, Inset = 0xDFDFE6, InsetBorder = 0xC8C8D0,
+        HeaderButton = 0xF2F2F6, HeaderButtonBorder = 0xC7C7CF, Chip = 0xDCDCE3, SelectedSegment = 0xFAFAFC,
+        ProminentFill = 0x0066D6, ProminentLabel = 0xFFFFFF,
+        LoadingBorder = 0xD1D1D5, // black 10 % on the panel
+
+        Text = 0x1D1D1F, SectionTitle = 0x48484D, SecondaryText = 0x525258, Caption = 0x5D5D64, Hint = 0x5F5F66,
+        ActionLabel = 0x4B4B52, NoticeText = 0x242428, SignInTitle = 0x28282C, SignInDetail = 0x57575E,
+        SignInInstruction = 0x2C2C30, LoadingLabel = 0x333338, EmptyIcon = 0x7E7E85, Success = 0x0B783B,
+        Error = 0xC21F28, DebugBadge = 0x914300, UpdateBadge = 0x0054B2,
+        UpdateBadgeFill = 0xC5D2E4, // updateBadge 15 % on the panel
+
+        ProviderIcon = 0x1D1D1F, SelectedTab = 0xE1ECFA, SelectedTabBorder = 0x6BA1E6, QuotaSettingsIcon = 0x58585F,
+        PlanLabel = 0x4E4E55, ResetCredit = 0x995000, RetryLabel = 0x0058BD, WindowLabel = 0x4E4E55,
+        EmptyWindowLabel = 0x616168, QuotaNormal = 0x3A3A40, QuotaWarning = 0xAD5700, QuotaCritical = 0xC8232C,
+        QuotaTrack = 0xDCDCE3, Elapsed = 0x7B7B83, ElapsedTrack = 0xE6E6EC,
+
+        ClearFilters = 0xC21F28, PeriodStrip = 0xD8D8E0, SelectedPeriod = 0xF9F9FB, PeriodLabel = 0x4E4E55,
+        FilterIcon = 0x54545B, FilterLabel = 0x38383E, FilterSummary = 0x5E5E65, ActiveFilterSummary = 0x0058BD,
+        FilterBorder = 0xCFCFD6, ActiveFilterBorder = 0x5A94DB, Menu = 0xF9F9FB, MenuBorder = 0xC7C7CC,
+        MenuLabel = 0x3C3C42, SelectedMenuRow = 0xE3EEFC, CheckboxBorder = 0x82828A,
+
+        Cost = 0x0B783B, ActiveTime = 0x0066CC, InputBar = 0xBBBBC2, OutputBar = 0x242429, CachedBar = 0x6E6E75,
+        Distribution = new uint[] { 0x0070E0, 0x188C54, 0xC96800, 0xD43138, 0x7B4CE0, 0xCE2E7B },
+        OtherSlice = 0x8A8A92, LegendLabel = 0x2C2C30, LegendValue = 0x505057,
+
+        // Windows only: each takes the light value of the Mac paint its comment below names. The loading
+        // pill is a material on the Mac (regularMaterial); opaque here, as in dark, in the light floating
+        // surfaces' colour (menu, tooltip).
+        LoadingFill = 0xF9F9FB, RefreshError = 0xC21F28, QuotaError = 0xC21F28, SettingsButton = 0xF2F2F6,
+        EmptyTitle = 0x525258, CodeLabel = 0x525258, DateRange = 0xDFDFE6, DateSeparator = 0x5D5D64,
+        FilterChevron = 0x5D5D64, FamilyChevron = 0x5D5D64, TabWarning = 0xAD5700, PlanFill = 0xDCDCE3,
+        RetryFill = 0xDCDCE3, MeterDisclosure = 0x4E4E55, EmptyWindowMessage = 0x5F5F66, SourceNote = 0x5F5F66,
+        DataAsOf = 0x5F5F66, Spinner = 0x1D1D1F,
+    };
+
+    /// <summary>The palette for the appearance the panel shows.</summary>
+    public static ClassicPalette For(bool light) => light ? Light : Dark;
 
     // -- surfaces and controls ------------------------------------------------------------------
     public uint Panel { get; init; } = 0x0A0A0A;
@@ -120,4 +160,5 @@ internal sealed record ClassicPalette
     public uint EmptyWindowMessage { get; init; } = 0xA1A1A1; // hint
     public uint SourceNote { get; init; } = 0xA3A3A3;         // hint
     public uint DataAsOf { get; init; } = 0xA1A1A1;           // 记录时间; none, hint
+    public uint Spinner { get; init; } = 0xE7EBEE;            // 加载中 and a quota being read; ProgressView (dark: the new panel's text, as drawn so far; light: text)
 }
