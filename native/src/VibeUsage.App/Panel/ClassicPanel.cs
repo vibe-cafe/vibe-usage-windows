@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using VibeUsage.App.Settings;
+using VibeUsage.App.Shell;
 using VibeUsage.App.State;
 using VibeUsage.Display;
 using Windows.UI.Text;

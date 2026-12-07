@@ -218,7 +218,7 @@ internal sealed partial class PanelWindow
     /// <summary>
     /// What the open menu shows from the readings (Mac <c>UsageFilterSubmenu</c> reads
     /// <c>appState.buckets</c>): the main menu's values and the open submenu's list of
-    /// terminals, tools or model families. 时间 shows none, so typing a date is never cut.
+    /// terminals, tools or model families.
     /// </summary>
     private string MenuContent()
     {
@@ -243,11 +243,13 @@ internal sealed partial class PanelWindow
     /// <summary>
     /// A reading reached the panel with the menu open (#163, #168): when what it shows
     /// changed, it is drawn again in its place, the keyboard on the same row (rows are
-    /// keyed by what they name) and the submenu's list where it was scrolled.
+    /// keyed by what they name) and the submenu's list where it was scrolled. Not with
+    /// 时间 open: its list reads no figures, and taking a date field away commits what is
+    /// half typed (its LostFocus), so the menu waits for the next redraw.
     /// </summary>
     private void RefreshMenu()
     {
-        if (!model.Panel.FilterMenuOpen || menuLayer.Children.Count == 0 || MenuContent() == shownMenuContent) return;
+        if (!model.Panel.FilterMenuOpen || submenu == "time" || menuLayer.Children.Count == 0 || MenuContent() == shownMenuContent) return;
         var previousKey = focusKey;
         bool previousKeyboard = focusByKeyboard, had = HasFocusWithin(menuLayer);
         RenderMenu(keepScroll: true);
