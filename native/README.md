@@ -37,7 +37,7 @@ DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_HOME="$(pwd)/.display-c
 
 `src/VibeUsage.App` 是 WinUI 3 托盘程序（Windows App SDK、.NET 10），自包含、免安装、完整裁剪（#86 的结论，不用预编译成本机代码），只出 x64。主程序名 `vibe-usage-app.exe`。
 
-外壳默认加载随包的 Rust 后端 `vibe_ffi.dll`（`State/BackendHost.cs`）：传入当前构建的漫游配置目录和本地数据目录（见「安装包」的身份表）、安装目录、版本号和是否开机自启，启动顺序由后端自己做（#85）。发布产物的安装根目录里有后端 DLL、CLI 启动器 `cli-bootstrap.mjs` 和内置 Node `node\node.exe`，和 Tauri 版布局相同，后端按这个位置找。DLL 缺失或拒绝启动时外壳照常运行，但所有命令都失败，面板留空，不显示假数据。带 `--fake-backend`（或任一 `--test-demo=`）时改用内存假后端（`State/DemoBackend.cs`，数据是 Mac 面板离屏渲染的样例数，场景见 `State/DemoScenes*.cs`，一张卡片一个文件），不联网、不读写凭据和用户数据，供开发、截图和托盘冒烟用；假后端里「刷新额度」只是转两秒再回到同一组数，设置里拖动的顺序存在内存里；用量读取和活跃时长按场景回答（`State/DemoUsage.cs`，时钟固定在今天 15:42，可以让某个周期一直读不回来或读失败）。
+外壳默认加载随包的 Rust 后端 `vibe_ffi.dll`（`State/BackendHost.cs`）：传入当前构建的漫游配置目录和本地数据目录（见「安装包」的身份表）、安装目录、版本号和是否开机自启，启动顺序由后端自己做（#85）。发布产物的安装根目录里有后端 DLL、CLI 启动器 `cli-bootstrap.mjs` 和内置 Node `node\node.exe`，和 Tauri 版布局相同，后端按这个位置找。DLL 缺失或拒绝启动时外壳照常运行，但所有命令都失败，面板留空，不显示假数据。带 `--fake-backend`（或任一 `--test-demo=`）时改用内存假后端（`State/DemoBackend.cs`，数据是 Mac 面板离屏渲染的样例数，场景见 `State/DemoScenes*.cs`，一张卡片一个文件），不联网、不读写凭据和用户数据，供开发、截图和托盘冒烟用；假后端里「刷新额度」只是转两秒再回到同一组数，设置里拖动的顺序存在内存里；用量读取和活跃时长按场景回答（`State/DemoUsage.cs`，时钟从今天 15:42 起，默认不走，带 `--test-clock-rate=` 就按倍数走，可以让某个周期一直读不回来或读失败）。
 
 本机要打出带后端的包：先在仓库根目录 `cargo build --release -p vibe-ffi`、`node scripts/fetch-node.mjs`，再发布；工程默认从 `target\release\vibe_ffi.dll` 取 DLL，也可用 `-p:VibeFfiDll=<路径>` 指定。
 
@@ -62,7 +62,7 @@ DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_HOME="$(pwd)/.display-c
 - 不用靠反射的数据绑定和运行时加载的 XAML 字符串；界面在代码里搭，JSON 走源码生成。
 - 日志只记窗口类名，不记任何窗口标题、输入或设置值。默认在 本身份的本地数据目录下的 `logs\shell.log`，超过 1 MB 时启动换到 `shell.old.log`。
 
-启动参数：`--autostart` 是开机自启登记带的参数，只进托盘；已在运行时再收到它就直接退出，不弹面板。`--fake-backend` 改用内存假后端。其余以 `--test-` 开头的参数只给 CI 用：`--test-data-dir=`（后端的漫游配置和本地数据目录改用这个目录下的 `roaming`、`local`；与 CLI 共用的账号配置 `~\.vibe-usage` 不受它影响，外壳日志的位置另由 `--test-log-dir=` 决定）、`--test-log-dir=`、`--test-pin`（不自动收起）、`--test-expand`、`--test-scroll-end`、`--test-demo=<场景编号>`（假后端的数据和第一次打开时的选中、悬停、展开，见 `State/DemoScenes*.cs`；`single` 即 `win-single`，带它就用假后端）、`--test-settings=<状态编号>`（假后端，启动时不开面板、直接打开设置窗口的这个状态，见 `State/DemoSettings.cs`）、`--test-settings-rect-file=`（设置窗口显示后写入句柄、客户区和可见边框）、`--test-rect-file=`、`--test-icon-file=`、`--test-tray-add-failures=`、`--test-appearance=`（假后端的外观：`light`、`system`，缺省或其他值是深色，和有外观选择之前的截图一样）。
+启动参数：`--autostart` 是开机自启登记带的参数，只进托盘；已在运行时再收到它就直接退出，不弹面板。`--fake-backend` 改用内存假后端。其余以 `--test-` 开头的参数只给 CI 用：`--test-data-dir=`（后端的漫游配置和本地数据目录改用这个目录下的 `roaming`、`local`；与 CLI 共用的账号配置 `~\.vibe-usage` 不受它影响，外壳日志的位置另由 `--test-log-dir=` 决定）、`--test-log-dir=`、`--test-pin`（不自动收起）、`--test-expand`、`--test-scroll-end`、`--test-demo=<场景编号>`（假后端的数据和第一次打开时的选中、悬停、展开，见 `State/DemoScenes*.cs`；`single` 即 `win-single`，带它就用假后端）、`--test-settings=<状态编号>`（假后端，启动时不开面板、直接打开设置窗口的这个状态，见 `State/DemoSettings.cs`）、`--test-settings-rect-file=`（设置窗口显示后写入句柄、客户区和可见边框）、`--test-rect-file=`、`--test-icon-file=`、`--test-tray-add-failures=`、`--test-slow-panel-motion`（假后端，面板动画的时钟放慢 6 倍，供逐帧采样）、`--test-screen-top=<DIP>`（假装屏幕顶边下移这么多，面板上方空间不够时的展开动画）、`--test-clock-rate=<倍数>`（假后端的 15:42 从启动起按这个倍数走，面板每 30 秒的到点刷新才看得出时间变化）、`--test-appearance=`（假后端的外观：`light`、`system`，缺省或其他值是深色，和有外观选择之前的截图一样）。
 
 ## 安装包
 

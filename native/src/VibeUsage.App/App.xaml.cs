@@ -79,6 +79,12 @@ public partial class ShellApp : Application
         tray.ThemeChanged += appearance.SystemChanged;
         appearance.Changed += () => ApplyAppearance(appearance.Light);
         model = new AppModel(BackendHost.Create(options, context, style.Style == InterfaceStyle.Classic), options.Autostart, style, appearance);
+        if (options.ClockRate > 0 && model.Demo is { } demo)
+        {
+            // CI: the demo's 15:42 moves on, faster than real time, from here.
+            long started = Stopwatch.GetTimestamp();
+            model.Clock = () => demo.Now + Stopwatch.GetElapsedTime(started) * options.ClockRate;
+        }
         void RefreshTip() => tray.SetTooltip(model.TrayTooltip());
         model.Changed += RefreshTip;
         // Relative sync time and the local-day cutoff also change while the panel is hidden.

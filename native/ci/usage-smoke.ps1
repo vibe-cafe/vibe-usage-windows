@@ -25,14 +25,21 @@ Set-DarkTheme
 function Any([string[]]$Lines, [string]$Pattern) { return [bool]($Lines | Where-Object { $_ -match $Pattern }) }
 function Elements([int]$ProcessId) {
     $file = Join-Path $shots 'uia.txt'
-    # Never read the previous read back: a failed one leaves no file and counts as an empty tree.
-    Remove-Item $file -ErrorAction SilentlyContinue
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $ProcessId -OutFile $file 2>&1 | ForEach-Object { Write-Host "uia: $_" }
-    if ($LASTEXITCODE -ne 0) { Write-Host "uia: read exited with $LASTEXITCODE"; return @() }
+    for ($read = 1; $read -le 2; $read++) {
+        # Never read the previous read back: a failed one leaves no file and counts as an empty tree.
+        Remove-Item $file -ErrorAction SilentlyContinue
+        $said = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $ProcessId -OutFile $file 2>&1 | ForEach-Object { "$_" })
+        $said | ForEach-Object { Write-Host "uia: $_" }
+        if ($LASTEXITCODE -ne 0) { Write-Host "uia: read exited with $LASTEXITCODE"; return @() }
+        # Elements replaced mid-read: a redraw (a reading arriving, or 订阅配额 changing shape on the
+        # panel's clock) ran during it, so the read holds part of the old tree and none of the new. Read again.
+        if ($read -eq 1 -and ($said -match 'replaced during the read')) { Write-Host 'uia: reading again after a redraw'; Pump 300; continue }
+        break
+    }
     if (-not (Test-Path $file)) { return @() }
     return @(Get-Content $file -Encoding utf8 | ForEach-Object {
         $f = $_.Split("`t")
-        [pscustomobject]@{ Type = $f[0]; Name = $f[1]; X = [int]$f[2]; Y = [int]$f[3]; W = [int]$f[4]; H = [int]$f[5]; Enabled = $f[6] -eq 'True'; Focusable = $f[7] -eq 'True' }
+        [pscustomobject]@{ Type = $f[0]; Name = $f[1]; X = [int]$f[2]; Y = [int]$f[3]; W = [int]$f[4]; H = [int]$f[5]; Enabled = $f[6] -eq 'True'; Focusable = $f[7] -eq 'True'; Status = $f[8]; Id = $f[9]; Focused = $f[10] -eq 'True' }
     })
 }
 # Reads the tree again until the named texts and buttons are all in it, or the
@@ -58,6 +65,28 @@ function Find($List, [string]$Pattern) { return $List | Where-Object { $_.Name -
 function FindButton($List, [string]$Pattern) { return $List | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $Pattern } | Select-Object -First 1 }
 function Center($E) { return @([int]($E.X + $E.W / 2), [int]($E.Y + $E.H / 2)) }
 function Tap($E) { if ($E) { $c = Center $E; Click $c[0] $c[1]; Pump 700 } }
+# Taps a button on a fresh read until the app logs the click (its 「click <id>」 line), twice at
+# most. A redraw (a reading arriving; before #161, the panel's 30 s clock) can replace the button
+# between the read and the click; the tap
+# then finds nothing or presses the one going away. A retry is a workflow warning, so a first
+# tap that stops working shows on the run page. A button already in -Done (say 「› 详情」 already
+# 已展开: the first tap worked, its log was slow) is not tapped again. Returns the log lines.
+function Tap-Logged([int]$ProcessId, [string]$Button, [string]$Clicked, [string]$Done = '') {
+    $lines = @()
+    for ($try = 1; $try -le 2; $try++) {
+        $target = FindButton (Elements $ProcessId) $Button
+        if ($try -gt 1 -and $Done -and $target.Status -eq $Done) {
+            Write-Host "tap $Button`: already $Done, not tapping again"
+            $lines += @(New-LogLines)
+            break
+        }
+        Tap $target
+        $lines += @(New-LogLines)
+        if (Any $lines $Clicked) { break }
+        Write-Host "::warning::usage smoke: tap $Button not logged (button found: $([bool]$target)); $(if ($try -eq 1) { 'tapping again on a fresh read' } else { 'giving up' })"
+    }
+    return ,$lines
+}
 function Has-LabelTail($List, $Button, [string]$Tail) {
     return [bool]($Button -and ($List | Where-Object {
         $_.Type -eq 'Text' -and $_.Name -eq $Tail -and
@@ -163,26 +192,24 @@ Add-Result 'U9 自定义日期：点应用，按所选日期读' (Any $l 'usage 
 Shot 'custom-applied'
 
 # 「› 详情」: AI 工时 and the four distributions in the box, then the one Token / 费用 switch.
-$ui = Elements $proc.Id
-Tap (FindButton $ui '^详情$')
+# These steps fall about 30 s after the scene opened, on the panel's clock (#161: since then it
+# changes words in place; the retries stay for a reading that redraws the panel meanwhile).
+$l = Tap-Logged $proc.Id '^详情$' 'click details' -Done '已展开'
 $boxParts = @('AI 工时', '模型分布', 'Token 构成', '终端分布', '工具分布')
 $ui = Wait-Elements $proc.Id -Texts $boxParts -Buttons @('费用')
 $texts2 = @($ui | Where-Object { $_.Type -eq 'Text' } | ForEach-Object { $_.Name })
 $parts = $boxParts | Where-Object { $texts2 -contains $_ }
-$l = New-LogLines
+$l = @($l) + @(New-LogLines)
 Add-Result "U10 点「› 详情」：盒子里有 AI 工时和四块分布（找到 $($parts.Count) 个）" ((Any $l 'details expanded') -and $parts.Count -eq 5) @(
     @($parts) + "UI Automation reads=$script:UiReads, elements=$($ui.Count)")
-$cost = @($ui | Where-Object { $_.Type -eq 'Button' -and $_.Name -eq '费用' }) | Select-Object -First 1
-Tap $cost
-$l = New-LogLines
+$l = Tap-Logged $proc.Id '^费用$' 'click metric-Cost'
 Add-Result 'U11 详情的开关换成费用：三块分布一起换' (Any $l 'details metric Cost') $l
 Shot 'details'
 
 # The footer's 「更新数据」: a usage sync, like the tray menu's 「立即同步」, no quota read.
-$ui = Elements $proc.Id
-Tap (FindButton $ui '^更新数据$')
+$l = Tap-Logged $proc.Id '^更新数据$' 'click update-data'
 Pump 1500
-$l = New-LogLines
+$l = @($l) + @(New-LogLines)
 Add-Result 'U18 页脚「更新数据」：同步用量，不刷新额度' ((Any $l 'sync requested') -and (Any $l 'sync: syncing') -and -not (Any $l 'quota refresh requested')) $l
 Shot 'footer-update'
 

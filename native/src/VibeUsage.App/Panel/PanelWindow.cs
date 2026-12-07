@@ -96,7 +96,7 @@ internal sealed partial class PanelWindow : Window
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => DismissRemainder(e.GetCurrentPoint(root).Position)), true);
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => DismissClassicFilter(e.OriginalSource as DependencyObject)), true);
         root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => TrackQuotaHover(e.GetCurrentPoint(root).Position)), true);
-        // Leaving the window straight from a row (after a click or the 30 s redraw rebuilt it) puts its light and
+        // Leaving the window straight from a row (after a click or a backend event rebuilt it) puts its light and
         // popover away: the root's own exit, or any exit reported outside the root, is the window's; another
         // child's exit, bubbled up from inside, is checked against the lit row.
         root.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler((_, e) =>
@@ -248,8 +248,9 @@ internal sealed partial class PanelWindow : Window
     }
 
     /// <summary>
-    /// 「N 分钟前同步」 and the quota pace move on while the panel is up (Mac:
-    /// TimelineView every 30 s); past midnight the model reads the selected period again once.
+    /// 「N 分钟前同步」 and the quota pace move on while the panel is up, every
+    /// 30 s from the open (Mac: TimelineView every 30 s on the sync line and on
+    /// 订阅配额); past midnight the model reads the selected period again once.
     /// </summary>
     private void StartClock()
     {
@@ -257,14 +258,50 @@ internal sealed partial class PanelWindow : Window
         {
             clock = DispatcherQueue.CreateTimer();
             clock.Interval = TimeSpan.FromSeconds(30);
-            // Keep date controls mounted while the user is editing in either panel.
             clock.Tick += (_, _) =>
             {
                 model.PanelClockTick();
-                if (!model.Panel.FilterMenuOpen && !editingClassicDates) Render();
+                MoveWithClock();
             };
         }
         clock.Start();
+    }
+
+    /// <summary>
+    /// A tick of the panel's clock. The modern panel changes words and the bars'
+    /// triangles in place and replaces no control, so the keyboard, Narrator, a
+    /// pointer on a row, its popover and a moving disclosure carry on (#161);
+    /// 近期消耗 is not on the clock, as on the Mac. Only when 订阅配额's shape
+    /// changed (a window passed its reset, a pace alert came or went) is that
+    /// card drawn again, as for a new reading (<see cref="RenderQuotaCard"/>), and
+    /// not under an open filter menu, whose date fields keep what is being typed
+    /// (the next tick tries again).
+    /// The classic panel changes its words and bars in place the same way
+    /// (<see cref="ClassicClockTick"/>) and is drawn again only when its usage
+    /// part moved on to a new hour or day.
+    /// </summary>
+    private void MoveWithClock()
+    {
+        var now = model.Now;
+        if (model.Classic)
+        {
+            // Keep date controls mounted while the user is editing them (the next tick tries again).
+            if (ClassicClockTick(now) || model.Panel.FilterMenuOpen || editingClassicDates) return;
+            ShellLog.Write("panel clock: classic usage moved on, drawing again");
+            Render();
+            return;
+        }
+        bool sync = SyncClockTick(now), quota = QuotaClockTick(now);
+        if ((sync && quota) || model.Panel.FilterMenuOpen) return;
+        if (!sync)
+        {
+            // A new sync state between ticks, which its own event redraws anyway.
+            ShellLog.Write("panel clock: the sync state changed, drawing again");
+            Render();
+            return;
+        }
+        ShellLog.Write("panel clock: 订阅配额 changed shape, drawing that card again");
+        RenderQuotaCard();
     }
 
     /// <summary>
