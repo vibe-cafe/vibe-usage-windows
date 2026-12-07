@@ -6,9 +6,11 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using VibeUsage.App.Shell;
+using VibeUsage.App.State;
 using VibeUsage.Display;
 
 namespace VibeUsage.App.Panel;
@@ -309,6 +311,10 @@ internal sealed partial class PanelWindow
     {
         syncLead = null;
         syncShown = null;
+        footerGrid = null;
+        footerStatus = null;
+        footerUpdate = null;
+        footerUpdateText = null;
         var g = new Grid { Height = 38, Padding = new Thickness(Theme.TextInset, 10, Theme.TextInset, 10) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -324,10 +330,14 @@ internal sealed partial class PanelWindow
             string title = label is SyncLabel.Failed ? "重试更新" : "更新数据";
             // The whole error also on the button, which the keyboard reaches (the status line is not focusable).
             string? help = label is SyncLabel.Failed { Detail.Length: > 0 } failed ? failed.Detail : null;
-            var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData, help);
+            var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData, help, out var words);
             update.IsEnabled = !syncing;
             update.Opacity = syncing ? 0.48 : 1;
             right.Children.Add(update);
+            footerGrid = g;
+            footerStatus = status;
+            footerUpdate = update;
+            footerUpdateText = words;
             var sep = VRule(12);
             sep.Margin = new Thickness(10, 0, 10, 0);
             right.Children.Add(sep);
@@ -371,16 +381,126 @@ internal sealed partial class PanelWindow
     private void UpdateData() => model.TriggerSync();
 
     /// <summary>A footer button: a 10 DIP icon in a 12 DIP column, 4 DIP, the 11 DIP title; light grey, white under the pointer.</summary>
-    private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip = null)
+    private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip = null) =>
+        FooterAction(title, glyph, key, name, action, tooltip, out _);
+
+    private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip, out TextBlock text)
     {
         var icon = Icons.Fluent(glyph, 10, Theme.Strong);
         var iconBox = new Grid { Width = 12, Height = 18 };
         iconBox.Children.Add(icon);
-        var text = Theme.T(title, 11, Face.Text, Wt.Regular, Theme.Strong);
+        var words = Theme.T(title, 11, Face.Text, Wt.Regular, Theme.Strong);
+        text = words;
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         content.Children.Add(iconBox);
-        content.Children.Add(Theme.AtBaseline(text, Theme.BaselineIn(18, (11, Face.Text))));
-        return Bare(Sized(content, 18), key, name, action, Lights(Theme.Strong, b => text.Foreground = b, b => icon.Foreground = b), tooltip);
+        content.Children.Add(Theme.AtBaseline(words, Theme.BaselineIn(18, (11, Face.Text))));
+        return Bare(Sized(content, 18), key, name, action, Lights(Theme.Strong, b => words.Foreground = b, b => icon.Foreground = b), tooltip);
+    }
+
+    // -- a change reaching one part of the panel (#163) ------------------------------------------
+
+    /// <summary>The footer as drawn: its grid, the sync line, 「更新数据」 and its words.</summary>
+    private Grid? footerGrid;
+    private FrameworkElement? footerStatus;
+    private Button? footerUpdate;
+    private TextBlock? footerUpdateText;
+
+    /// <summary>
+    /// A change reached these parts of the panel (Mac: SwiftUI redraws only the
+    /// views that read what changed). The modern panel redraws only those: the
+    /// header, 订阅配额 in place (<see cref="RefreshQuotaCard"/>), 近期消耗, the
+    /// footer in place (<see cref="RefreshFooter"/>). Anything else, the account,
+    /// a change of style, draws the whole panel as before.
+    /// </summary>
+    private void Refresh(PanelArea area)
+    {
+        if (area == PanelArea.All || model.Classic != drawingClassic)
+        {
+            Render();
+            return;
+        }
+        if (model.Classic)
+        {
+            RefreshClassic(area);
+            return;
+        }
+        if (area.HasFlag(PanelArea.Header)) RenderHeader();
+        if (area.HasFlag(PanelArea.Quotas)) RefreshQuotaCard();
+        if (area.HasFlag(PanelArea.Footer)) RefreshFooter();
+        if (area.HasFlag(PanelArea.Usage)) Render(usageOnly: true);
+    }
+
+    /// <summary>The keyboard is on a control inside <paramref name="host"/>.</summary>
+    private bool HasFocusWithin(UIElement host)
+    {
+        if (Content?.XamlRoot is not { } xamlRoot) return false;
+        for (var node = FocusManager.GetFocusedElement(xamlRoot) as DependencyObject; node != null; node = VisualTreeHelper.GetParent(node))
+            if (ReferenceEquals(node, host)) return true;
+        return false;
+    }
+
+    /// <summary>The header drawn again alone (an update offer, an install starting or failing).</summary>
+    private void RenderHeader()
+    {
+        bool had = HasFocusWithin(headerHost);
+        // The update button comes and goes; its key must not point at the old one.
+        focusables.Remove("update");
+        buildingFixedControls = true;
+        headerHost.Children.Clear();
+        headerHost.Children.Add(Header());
+        buildingFixedControls = false;
+        if (had) RestoreFocus(focusKey, focusByKeyboard);
+    }
+
+    /// <summary>
+    /// A sync state reached the footer (Mac <c>ModernSyncStatus</c> and 「更新数据」,
+    /// which only it redraws): the sync line is drawn again in its place (it
+    /// takes no click; Narrator hears a new state, as before) and 「更新数据」
+    /// changes its words, whether it waits and its hint in place.
+    /// </summary>
+    private void RefreshFooter()
+    {
+        if (!model.IsConfigured || footerGrid is not { } g || footerStatus is not { } old || footerUpdate is not { } update
+            || footerUpdateText is not { } words || words.Inlines.Count != 1 || words.Inlines[0] is not Run run)
+        {
+            RenderFooter();
+            return;
+        }
+        var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, model.Now);
+        if (label != syncShown)
+        {
+            var status = SyncStatus(label);
+            status.Margin = old.Margin;
+            int at = g.Children.IndexOf(old);
+            g.Children.RemoveAt(at);
+            g.Children.Insert(at, status);
+            footerStatus = status;
+        }
+        bool syncing = label is SyncLabel.Syncing;
+        string title = label is SyncLabel.Failed ? "重试更新" : "更新数据";
+        string? help = label is SyncLabel.Failed { Detail.Length: > 0 } failed ? failed.Detail : null;
+        if (run.Text != title) run.Text = title;
+        AutomationProperties.SetName(update, title);
+        if (help == null) ToolTipService.SetToolTip(update, null);
+        else if (ToolTipService.GetToolTip(update) is not ToolTip { Content: string shown } || shown != help)
+        {
+            var tip = new ToolTip { Content = help };
+            tip.Opened += (_, _) => Note("tooltip", "update-data");
+            ToolTipService.SetToolTip(update, tip);
+        }
+        update.IsEnabled = !syncing;
+        update.Opacity = syncing ? 0.48 : 1;
+    }
+
+    /// <summary>The footer drawn again alone (the account changed under it).</summary>
+    private void RenderFooter()
+    {
+        bool had = HasFocusWithin(footerHost);
+        buildingFixedControls = true;
+        footerHost.Children.Clear();
+        footerHost.Children.Add(model.Classic ? Vertical(0, ClassicDivider(), ClassicFooter()) : Footer());
+        buildingFixedControls = false;
+        if (had) RestoreFocus(focusKey, focusByKeyboard);
     }
 
     /// <summary>

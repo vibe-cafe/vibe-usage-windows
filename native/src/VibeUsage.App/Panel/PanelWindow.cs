@@ -144,7 +144,7 @@ internal sealed partial class PanelWindow : Window
         Closed += (_, _) => StopPop();
 
         ApplyUsageScene();
-        model.PanelChanged += Render;
+        model.PanelChanged += Refresh;
         Render();
     }
 
@@ -291,17 +291,11 @@ internal sealed partial class PanelWindow : Window
             Render();
             return;
         }
-        bool sync = SyncClockTick(now), quota = QuotaClockTick(now);
-        if ((sync && quota) || model.Panel.FilterMenuOpen) return;
-        if (!sync)
-        {
-            // A new sync state between ticks, which its own event redraws anyway.
-            ShellLog.Write("panel clock: the sync state changed, drawing again");
-            Render();
-            return;
-        }
-        ShellLog.Write("panel clock: 订阅配额 changed shape, drawing that card again");
-        RenderQuotaCard();
+        // A new sync state between ticks, which its own event redraws anyway: the footer takes it in place.
+        if (!SyncClockTick(now)) RefreshFooter();
+        if (QuotaClockTick(now) || model.Panel.FilterMenuOpen) return;
+        ShellLog.Write("panel clock: 订阅配额 changed shape");
+        RefreshQuotaCard();
     }
 
     /// <summary>

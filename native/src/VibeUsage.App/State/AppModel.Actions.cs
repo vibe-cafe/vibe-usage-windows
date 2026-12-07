@@ -111,37 +111,37 @@ internal sealed partial class AppModel
     {
         if (CheckingUpdate || UpdatePhase == UpdatePhase.Installing || Status?.UpdatesAvailable != true) return;
         int revision = updateChannelRevision;
-        Set(() => { CheckingUpdate = true; UpdateCheckMessage = "检查中…"; });
+        Set(() => { CheckingUpdate = true; UpdateCheckMessage = "检查中…"; }, PanelArea.Header);
         ShellLog.Write("settings: check for update");
         try
         {
             var info = await backend.CheckForUpdateAsync();
             // The watch owns the offer. A late command reply must not undo a withdrawal.
             if (revision == updateChannelRevision)
-                Set(() => UpdateCheckMessage = info == null ? "已是最新版本" : null);
+                Set(() => UpdateCheckMessage = info == null ? "已是最新版本" : null, PanelArea.Header);
         }
         catch (Exception ex)
         {
             if (revision == updateChannelRevision)
             {
                 var error = ActionError(ex);
-                Set(() => UpdateCheckMessage = error == "预览更新清单暂不可用，请稍后重试" ? error : "检查失败：" + error);
+                Set(() => UpdateCheckMessage = error == "预览更新清单暂不可用，请稍后重试" ? error : "检查失败：" + error, PanelArea.Header);
             }
         }
-        finally { if (revision == updateChannelRevision) Set(() => CheckingUpdate = false); }
+        finally { if (revision == updateChannelRevision) Set(() => CheckingUpdate = false, PanelArea.Header); }
     }
 
     public async Task InstallUpdateAsync()
     {
         if (Status?.UpdatesAvailable != true || UpdateOffer == null || CheckingUpdate || UpdatePhase == UpdatePhase.Installing) return;
-        Set(() => { UpdatePhase = UpdatePhase.Installing; InstallError = null; UpdateCheckMessage = null; });
+        Set(() => { UpdatePhase = UpdatePhase.Installing; InstallError = null; UpdateCheckMessage = null; }, PanelArea.Header);
         try
         {
             await backend.InstallUpdateAsync(); // request-exit follows a successful launch.
         }
         catch (Exception ex)
         {
-            Set(() => { UpdatePhase = UpdatePhase.Failed; InstallError = "更新失败：" + ActionError(ex); });
+            Set(() => { UpdatePhase = UpdatePhase.Failed; InstallError = "更新失败：" + ActionError(ex); }, PanelArea.Header);
         }
     }
 

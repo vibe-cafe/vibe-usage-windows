@@ -114,6 +114,9 @@ internal sealed partial class PanelWindow
         classicClockMeters.Clear();
         classicUsageShape = null;
         classicSyncText = null;
+        classicSyncLine = null;
+        classicFooterRefresh = null;
+        classicQuotaSection = null;
         classicAnchor = null;
         menuLayer.Children.Clear();
         if (!drawingClassic)
@@ -147,7 +150,8 @@ internal sealed partial class PanelWindow
         }
         // 「显示订阅配额」 off: no quota section and no rule under it (Mac PopoverView.rateLimitSection).
         bool quotas = model.ShowQuotaSection;
-        if (quotas) cards.Children.Add(ClassicQuotas());
+        classicQuotaSection = quotas ? ClassicQuotas() : null;
+        if (classicQuotaSection != null) cards.Children.Add(classicQuotaSection);
         if (!model.IsConfigured)
         {
             if (quotas) cards.Children.Add(ClassicDivider());
@@ -248,8 +252,10 @@ internal sealed partial class PanelWindow
         });
         refresh.IsEnabled = !busy;
         classicSyncText = ClassicText(sync, 11, Classic.Caption);
-        var row = Split(Across(6, Icons.ClassicSyncMark(busy, failed, Classic), classicSyncText),
-            Across(12, refresh, ActionButton("关闭", Icons.Power, "quit", QuitFromFooter)));
+        classicSyncLine = Across(6, Icons.ClassicSyncMark(busy, failed, Classic), classicSyncText);
+        classicSyncMark = (busy, failed);
+        classicFooterRefresh = refresh;
+        var row = Split(classicSyncLine, Across(12, refresh, ActionButton("关闭", Icons.Power, "quit", QuitFromFooter)));
         row.Padding = new Thickness(16, 8, 16, 8);
         return row;
     }
@@ -274,19 +280,76 @@ internal sealed partial class PanelWindow
     private bool ClassicClockTick(DateTimeOffset now)
     {
         ClassicMetersClockTick(now);
-        bool inPlace = true;
-        if (classicSyncText is { } text)
+        // The relative time moves on in place; a new sync state too (its own event redraws it anyway).
+        RefreshClassicFooter();
+        return classicUsageShape == null || ClassicClock.UsageShape(ClassicFiguresShown()) == classicUsageShape;
+    }
+
+    /// <summary>The classic sync line as drawn (its mark and words in a row), the state its mark shows, and 「更新数据」.</summary>
+    private StackPanel? classicSyncLine;
+    private (bool Busy, bool Failed) classicSyncMark;
+    private Button? classicFooterRefresh;
+    /// <summary>The classic quotas as drawn, which a reading draws again alone.</summary>
+    private FrameworkElement? classicQuotaSection;
+
+    /// <summary>
+    /// A change reached these parts of the classic panel (#163; the frozen
+    /// Tauri panel re-rendered through React, which changes only what differs):
+    /// the header drawn again, the quotas drawn again alone, the footer in place.
+    /// Its usage part, and anything wider, draws the whole classic panel as before.
+    /// </summary>
+    private void RefreshClassic(PanelArea area)
+    {
+        if (area.HasFlag(PanelArea.Usage))
         {
-            var sync = ClassicClock.SyncText(model.IsConfigured, model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, now);
-            if (sync != text.Text)
-            {
-                // Only the relative time moves on; any other change is a new sync state.
-                if (sync.StartsWith("上次同步: ", StringComparison.Ordinal) && text.Text.StartsWith("上次同步: ", StringComparison.Ordinal)) text.Text = sync;
-                else inPlace = false;
-            }
+            Render();
+            return;
         }
-        if (classicUsageShape != null && ClassicClock.UsageShape(ClassicFiguresShown()) != classicUsageShape) inPlace = false;
-        return inPlace;
+        if (area.HasFlag(PanelArea.Header))
+        {
+            bool had = HasFocusWithin(headerHost);
+            focusables.Remove("update");
+            headerHost.Children.Clear();
+            headerHost.Children.Add(Vertical(0, ClassicHeader(), ClassicDivider()));
+            if (had) RestoreFocus(focusKey, focusByKeyboard);
+        }
+        if (area.HasFlag(PanelArea.Quotas))
+        {
+            int at = classicQuotaSection == null ? -1 : cards.Children.IndexOf(classicQuotaSection);
+            if (at < 0 || !model.ShowQuotaSection)
+            {
+                Render();
+                return;
+            }
+            bool had = HasFocusWithin(classicQuotaSection!);
+            classicClockMeters.Clear();
+            classicQuotaSection = ClassicQuotas();
+            cards.Children.RemoveAt(at);
+            cards.Children.Insert(at, classicQuotaSection);
+            if (had) RestoreFocus(focusKey, focusByKeyboard);
+        }
+        if (area.HasFlag(PanelArea.Footer)) RefreshClassicFooter();
+    }
+
+    /// <summary>The classic footer in place: its words, its mark when the state changed, whether 「更新数据」 waits.</summary>
+    private void RefreshClassicFooter()
+    {
+        if (classicSyncText is not { } text || classicSyncLine is not { } line || classicFooterRefresh is not { } refresh)
+        {
+            RenderFooter();
+            return;
+        }
+        bool busy = model.IsConfigured && model.Sync.Status == "syncing";
+        bool failed = model.IsConfigured && model.Sync.Status == "error";
+        var sync = ClassicClock.SyncText(model.IsConfigured, model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, model.Now);
+        if (text.Text != sync) text.Text = sync;
+        if (classicSyncMark != (busy, failed))
+        {
+            line.Children.RemoveAt(0);
+            line.Children.Insert(0, Icons.ClassicSyncMark(busy, failed, Classic));
+            classicSyncMark = (busy, failed);
+        }
+        refresh.IsEnabled = !busy;
     }
 
     private FrameworkElement StyleBanner(bool invite)

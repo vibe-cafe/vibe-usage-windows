@@ -340,6 +340,72 @@ Add-Result 'Q12g 经典面板时钟到点只改文字：同步时间换了字，
     $kept.Count -eq $watch.Count -and $syncAfter -and $syncAfter.Name -ne $syncBefore.Name -and -not (Any $l 'panel clock: .* drawing again')) @(
     @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))")
 
+# Backend events (#163; Mac: only the views that read what changed). Scene 07 with the keyboard on
+# Codex's row: 「更新数据」 (the sync goes syncing, then success) and 「刷新额度」 (every subscription
+# reads, then answers), both through UI Automation so no pointer moves. Each reaches only its part:
+# the sync line takes 「刚刚」 in its place, the readings change inside the rows, and no control is
+# replaced (the rows, a row in the open box, 「其余 5 个」, 「刷新额度」, 「更新数据」, 「› 详情」, the
+# periods and 「设置」 keep their runtime ids), the keyboard stays on Codex's row, the box stays open.
+function Invoke-Named([int]$ProcessId, [string]$Name) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $ProcessId -WindowName 'Vibe Usage' -Name $Name |
+        ForEach-Object { Write-Host "uia $Name -> $_" }
+}
+Move-Cursor 0 0
+$proc = Start-Scene '07'
+for ($try = 1; $try -le 2; $try++) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $proc.Id -WindowName 'Vibe Usage' -Name 'Codex，' -Focus | ForEach-Object { Write-Host "uia focus: $_" }
+    Pump 500
+    $before = Elements $proc.Id
+    if (($before | Where-Object { $_.Focused } | Select-Object -First 1).Name -match '^Codex，') { break }
+}
+New-LogLines | Out-Null
+Invoke-Named $proc.Id '更新数据'
+Pump 2500
+Invoke-Named $proc.Id '刷新额度'
+Pump 4000
+$after = Elements $proc.Id
+$l = New-LogLines
+$watch = @('^Claude，', '^Codex，', '^Kimi Code，', '^ZCode，', '^其余 5 个订阅', '^刷新额度$', '^更新数据$', '^详情$', '^今天$', '^7D$', '^设置$')
+$kept = @($watch | Where-Object {
+    $b = FindButton $before $_
+    $a = FindButton $after $_
+    $b -and $a -and $b.Id -and $b.Id -eq $a.Id
+})
+$syncBefore = $before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^上次同步 ' } | Select-Object -First 1
+$syncAfter = $after | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^上次同步 ' } | Select-Object -First 1
+$focusBefore = $before | Where-Object { $_.Focused } | Select-Object -First 1
+$focusAfter = $after | Where-Object { $_.Focused } | Select-Object -First 1
+$fold = FindButton $after '^其余 5 个订阅'
+Add-Result 'Q12h 同步一次、刷新额度一次：各自只动自己那块，各行、展开里的行、其余、刷新额度、更新数据、详情、周期、设置都没换，键盘还在 Codex 那一行' (
+    (Any $l 'sync: success') -and (Any $l 'quotas: refreshing=False') -and $kept.Count -eq $watch.Count -and
+    $syncAfter -and $syncAfter.Name -eq '上次同步 刚刚' -and $syncBefore -and $syncBefore.Name -ne $syncAfter.Name -and
+    $focusBefore -and $focusBefore.Name -match '^Codex，' -and $focusAfter -and $focusAfter.Id -eq $focusBefore.Id -and
+    $fold.Status -eq '已展开' -and -not (Any $l 'quota card: new frame')) @(
+    @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)'" +
+    "focus: '$($focusBefore.Name)' ($($focusBefore.Id)) -> '$($focusAfter.Name)' ($($focusAfter.Id))" + "fold=$($fold.Status)")
+
+# The classic panel: its 「更新数据」 syncs and reads the quotas. The footer takes the new state in place
+# (its sync words in the same element, 「更新数据」 and 「关闭」 kept), the header's 「设置」 stays.
+Move-Cursor 0 0
+$proc = Start-Scene 'classic'
+$before = Elements $proc.Id
+New-LogLines | Out-Null
+Invoke-Named $proc.Id '更新数据'
+Pump 4500
+$after = Elements $proc.Id
+$l = New-LogLines
+$watch = @('^更新数据$', '^设置$', '^关闭$')
+$kept = @($watch | Where-Object {
+    $b = FindButton $before $_
+    $a = FindButton $after $_
+    $b -and $a -and $b.Id -and $b.Id -eq $a.Id
+})
+$syncBefore = $before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^上次同步: ' } | Select-Object -First 1
+$syncAfter = if ($syncBefore) { $after | Where-Object { $_.Id -eq $syncBefore.Id } | Select-Object -First 1 }
+Add-Result 'Q12i 经典面板点更新数据：页脚原地换成新的同步时间，更新数据、设置、关闭都没换' (
+    (Any $l 'sync: success') -and $kept.Count -eq $watch.Count -and $syncAfter -and $syncAfter.Name -eq '上次同步: 刚刚') @(
+    @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))")
+
 # --- 05: no numbers → the reason in the bar's place and a way out -----------------------------
 Move-Cursor 0 0
 $proc = Start-Scene '05'
