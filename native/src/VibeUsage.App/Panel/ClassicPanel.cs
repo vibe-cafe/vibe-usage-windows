@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Documents;
 using Microsoft.UI.Xaml.Media;
 using VibeUsage.App.Settings;
 using VibeUsage.App.Shell;
@@ -18,12 +19,25 @@ internal sealed partial class PanelWindow
     private bool classicInstallerStarted;
     private static ClassicPalette Classic => ClassicPalette.For(!Theme.Palette.IsDark);
     private static SolidColorBrush ClassicBrush(uint rgb) => Theme.Solid(Theme.Hex(rgb));
-    private static TextBlock ClassicText(string value, double size, uint color, bool bold = false) => new()
+    /// <summary>
+    /// The frozen panel's text: <paramref name="bold"/> is its CSS 600, which the browser draws in the
+    /// system face's semibold and, for Chinese, YaHei's bold face; so the Chinese of a bold text is asked
+    /// for 700 here, the rest 600 (<see cref="CjkText"/>, #167).
+    /// </summary>
+    private static TextBlock ClassicText(string value, double size, uint color, bool bold = false)
     {
-        Text = value, FontSize = size, Foreground = ClassicBrush(color),
-        FontWeight = new FontWeight { Weight = (ushort)(bold ? 600 : 400) },
-        VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
-    };
+        var text = new TextBlock
+        {
+            FontSize = size, Foreground = ClassicBrush(color),
+            FontWeight = new FontWeight { Weight = (ushort)(bold ? 600 : 400) },
+            VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
+        };
+        if (!bold || !CjkText.Has(value)) text.Text = value;
+        else
+            foreach (var (part, cjk) in CjkText.Split(value))
+                text.Inlines.Add(new Run { Text = part, FontWeight = new FontWeight { Weight = (ushort)(cjk ? 700 : 600) } });
+        return text;
+    }
 
     // The frozen panel's font-mono uses JetBrains Mono; WinUI can synthesize the heavier weights.
     private static TextBlock ClassicMono(string value, double size, uint color, ushort weight = 400)
@@ -80,9 +94,9 @@ internal sealed partial class PanelWindow
     };
 
     private Button ClassicButton(string label, string key, Action action, uint color, uint? fill = null,
-        double size = 11, double radius = 4, string? tip = null)
+        double size = 11, double radius = 4, string? tip = null, bool bold = false)
     {
-        var text = ClassicText(label, size, color);
+        var text = ClassicText(label, size, color, bold);
         UIElement face = fill is uint bg ? ClassicBox(text, new Thickness(8, 3, 8, 3), bg, radius, stroke: 0) : text;
         return Bare(face, key, label, action, on => text.Opacity = on ? .8 : 1, tip);
     }
@@ -465,7 +479,8 @@ internal sealed partial class PanelWindow
         }
         if (model.LinkError != null) stack.Children.Add(ClassicText(model.LinkError, 12, Classic.Error));
         var label = model.Linking ? "等待浏览器确认…" : "登录并链接数据";
-        var face = ClassicText(label, 13, Classic.ProminentLabel, true);
+        // The frozen panel's button is font-medium (500), which the browser draws in YaHei's regular face.
+        var face = ClassicText(label, 13, Classic.ProminentLabel);
         face.HorizontalAlignment = HorizontalAlignment.Center;
         var login = Bare(ClassicBox(face, new Thickness(8), Classic.ProminentFill, 6), "link", label, () => _ = model.StartLinkAsync());
         login.HorizontalAlignment = HorizontalAlignment.Stretch;

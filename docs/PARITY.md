@@ -144,7 +144,7 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 
 | Mac 新版 | 原生外壳 |
 |---|---|
-| `ModernTheme`（配色、字号、卡片表面） | `Panel/Theme.cs`：数值照抄，点数换成 DIP；颜色集中在 `Panel/Palette.cs`，深浅两套照 Mac 新版（浅色是 12-05 定的调暗方案 A），`Theme` 按当前配色给出，窗口和对话框请求的系统深浅（`Theme.ElementTheme`）也跟着它；Schibsted Grotesk 和 JetBrains Mono 随包，中文回退到微软雅黑；面板文字不随系统「文本大小」放大 |
+| `ModernTheme`（配色、字号、卡片表面） | `Panel/Theme.cs`：数值照抄，点数换成 DIP；颜色集中在 `Panel/Palette.cs`，深浅两套照 Mac 新版（浅色是 12-05 定的调暗方案 A），`Theme` 按当前配色给出，窗口和对话框请求的系统深浅（`Theme.ElementTheme`）也跟着它；Schibsted Grotesk 和 JetBrains Mono 随包，中文回退到微软雅黑；微软雅黑只有细、常规、粗三档，半粗（600）的中文要字时只会得到常规加轻微模拟，所以半粗文字里的中文改按粗体（700）取字，英文、数字和符号仍是半粗（`Panel/CjkText.cs`，#167；Mac 的 PingFang 有真的半粗）。经典面板同样处理：冻结面板的 CSS 600 在浏览器里给中文选的就是雅黑粗体；经典的登录按钮照冻结面板是 500（雅黑常规），自定义日期的「应用」是 600。面板文字不随系统「文本大小」放大 |
 | `ModernPanelView`（顶栏固定、中间滚动、底栏固定，高度跟内容） | `Panel/PanelWindow.cs`：同样的结构，滚动条浮在卡片上不占宽度；可见边框离任务栏 6 DIP，其他屏幕边缘至少留 8 DIP，高度上限按所在边扣除间距 |
 | `ModernHeaderBar`、`ModernFooterBar`、`ModernSyncStatus`、`ModernSyncLabel` | `Panel/PanelContent.cs` 的 `Header`、`Footer`。页脚照 Mac #258：左边只显示、不能点，时钟加「上次同步 N 分钟前」，同步中是转圈加「同步中 · 上次同步 …」，出错是淡黄标记加「同步出错」和原因（放不下时截断，悬停看全文）；右边「更新数据」（出错后写「重试更新」，同步中变淡不能点）、细竖线、「退出」；没登录时只有「退出」。文字由 `Panel/SyncLabel.cs` 按 Mac 规则生成。和 Mac 12-04 定稿一样，顶栏下面没有概览那一排（圆钮、「概览」、齿轮），排序只在设置里调 |
 | `ModernCard` | `CardFrame`：20 DIP 标题行（右边可放一个按钮，标题后面可跟一个小块，即近期消耗的「Codex ×」），正文在下方 16 DIP（12-04 定稿起，两张卡一起），卡片表面照 `ModernCardBackground` |
