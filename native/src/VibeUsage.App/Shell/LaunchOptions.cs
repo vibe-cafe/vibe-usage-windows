@@ -87,6 +87,12 @@ public sealed class LaunchOptions
     /// <summary>Pretend the screen (and its work area) starts this many DIP lower, so the panel has little room left to grow (CI).</summary>
     public int ScreenTopDip { get; private set; }
 
+    /// <summary>
+    /// The fake backend's fixed clock runs from its 15:42 at this many times real
+    /// time instead (CI: the panel's 30 s clock then has a minute to move on). 0 keeps it fixed.
+    /// </summary>
+    public int ClockRate { get; private set; }
+
     public static LaunchOptions Parse(IEnumerable<string> args)
     {
         var o = new LaunchOptions();
@@ -118,6 +124,9 @@ public sealed class LaunchOptions
             }
             else if (Value(a, "--test-settings-rect-file=") is string settingsRect) o.SettingsRectFile = settingsRect;
             else if (Value(a, "--test-icon-file=") is string icon) o.IconFile = icon;
+            else if (Value(a, "--test-clock-rate=") is string rate
+                     && int.TryParse(rate, NumberStyles.None, CultureInfo.InvariantCulture, out var times))
+                o.ClockRate = times;
             else if (Value(a, "--test-screen-top=") is string top
                      && int.TryParse(top, NumberStyles.None, CultureInfo.InvariantCulture, out var cut))
                 o.ScreenTopDip = cut;

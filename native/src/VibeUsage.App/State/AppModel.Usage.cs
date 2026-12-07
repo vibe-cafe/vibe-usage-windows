@@ -439,7 +439,9 @@ internal sealed partial class AppModel
         ShellLog.Write("usage: new day, reading the period again");
         var read = SelectionRead();
         if (!results.ContainsKey(read.Key)) pendingRead = read;
-        ReadUsage(read);
+        // The cards show the new day's wait now, not yesterday's 今天 until the reply: the
+        // panel's clock no longer redraws them (#161), and the Mac clears the old figures too.
+        ReadUsage(read, selectionChanged: true);
     }
 
     private async void ReadUsage(UsageRead read, bool selectionChanged = false)

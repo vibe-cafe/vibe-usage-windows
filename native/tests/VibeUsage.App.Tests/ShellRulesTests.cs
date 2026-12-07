@@ -156,6 +156,14 @@ public class LaunchOptionsTests
     }
 
     [Fact]
+    public void TheDemoClockStaysFixedUnlessCiSetsARate()
+    {
+        Assert.Equal(0, LaunchOptions.Parse([]).ClockRate);
+        Assert.Equal(4, LaunchOptions.Parse(["--test-clock-rate=4"]).ClockRate);
+        Assert.Equal(0, LaunchOptions.Parse(["--test-clock-rate=-4"]).ClockRate);
+    }
+
+    [Fact]
     public void OnlyTheCiFixtureMovesTheScreensTop()
     {
         Assert.Equal(0, LaunchOptions.Parse([]).ScreenTopDip);

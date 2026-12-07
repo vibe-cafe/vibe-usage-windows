@@ -61,6 +61,8 @@ internal sealed partial class PanelWindow
     private UIElement QuotaCard(QuotaPanelDisplay quota)
     {
         shownQuota = quota;
+        shownQuotaShape = QuotaClock.Shape(quota, model.QuotasBusy, quotaFoldOpen || foldMoving);
+        quotaClockRows.Clear();
         quotaRows.Clear();
         quotaFoldAnchor = quotaFoldRow = null;
         hoverBand = selectBand = null;
@@ -76,6 +78,7 @@ internal sealed partial class PanelWindow
     /// </summary>
     private void DetachQuotaRows()
     {
+        quotaClockRows.Clear();
         quotaRows.Clear();
         quotaFoldAnchor = quotaFoldRow = null;
     }
@@ -208,11 +211,13 @@ internal sealed partial class PanelWindow
         double width = (room - MeterGap * (meters.Count - 1)) / meters.Count;
         string? fix = row.RecoveryLabel;
         double fixWidth = fix == null ? 0 : Theme.ApproximateWidth(fix, 13) + 6 + 4 + 12;
+        var paces = new List<(Path Pace, double Width)?>();
         for (int i = 0; i < meters.Count; i++)
         {
-            var meter = Meter(meters[i], row, width, fixWidth);
+            var meter = Meter(meters[i], row, width, fixWidth, out var pace);
             if (row.KeepsStateBesideMeters) meter.Opacity = 0.4;
             content.Children.Add(Theme.At(meter, NameWidth + i * (width + MeterGap), 0));
+            if (meters[i] is MeterContent.Bar) paces.Add(pace is null ? null : (pace, width));
         }
 
         string spoken = row.AccessibilityLabel(TimeZoneInfo.Local);
@@ -232,6 +237,7 @@ internal sealed partial class PanelWindow
             target = info;
         }
         quotaRows[provider] = (g, tile, layer);
+        quotaClockRows.Add(new(provider, target, paces.ToArray()));
         // Pointing anywhere on the row, its way out included, keeps the popover up. The
         // target reaches into half of each gap; layout keeps the row's own height.
         var holder = new Grid { Background = Theme.Transparent, Margin = new Thickness(0, -reach, 0, -reach) };
@@ -284,7 +290,7 @@ internal sealed partial class PanelWindow
 
     /// <summary>
     /// Lights a row and hangs its popover while the pointer is on it or the
-    /// keyboard is. A rebuild (the 30 s redraw, a click, a backend event)
+    /// keyboard is. A rebuild (a click, a backend event, the card changing shape on the panel's clock)
     /// replaces the row; events from the replaced one are ignored, and the
     /// state carries over to the new row.
     /// </summary>
@@ -354,7 +360,7 @@ internal sealed partial class PanelWindow
     /// <summary>
     /// The pointer left the panel window. Its last position may still be
     /// inside a row (leaving reports no new one), and a row rebuilt by a click
-    /// or the 30 s redraw may not be laid out yet, so no position test: clear.
+    /// or a backend event may not be laid out yet, so no position test: clear.
     /// </summary>
     private void QuotaPointerLeftPanel()
     {
@@ -457,8 +463,9 @@ internal sealed partial class PanelWindow
     /// and 「88%」 at the right, then the bar on the 13 DIP line under it, 2 DIP
     /// above its bottom.
     /// </summary>
-    private static Grid Meter(MeterContent content, QuotaSubscriptionDisplay row, double width, double fixWidth)
+    private static Grid Meter(MeterContent content, QuotaSubscriptionDisplay row, double width, double fixWidth, out Path? pace)
     {
+        pace = null;
         var g = new Grid { Width = width, Height = RowHeight };
         const double barTop = RowNameLine + RowBarLine - 2 - Gauges.BarHeight;
         switch (content)
@@ -474,7 +481,7 @@ internal sealed partial class PanelWindow
                         Theme.R("%", 13, Face.Mono, Wt.Regular, Theme.Tertiary));
                     g.Children.Add(Theme.AtBaseline(chip, baseline, HorizontalAlignment.Right));
                 }
-                g.Children.Add(Theme.At(Gauges.Bar(Gauge.Of(meter, row.Mode), width), 0, barTop));
+                g.Children.Add(Theme.At(Gauges.Bar(Gauge.Of(meter, row.Mode), width, out pace), 0, barTop));
                 break;
             }
             case MeterContent.Message(var text, var brush):
@@ -763,25 +770,8 @@ internal sealed partial class PanelWindow
     private void PlaceTooltip()
     {
         RemoveTooltipBlock();
-        if (quotaFloat is not { } owner || shownQuota is not { } quota) return;
-        FrameworkElement anchor;
-        FrameworkElement block;
-        string kind;
-        var row = quota.Subscriptions.FirstOrDefault(s => s.Provider == owner);
-        bool summary = IsSummary(owner);
-        if (!summary && row != null && InCard(owner) && quotaRows.TryGetValue(owner, out var entry))
-        {
-            anchor = entry.Tile;
-            block = RowPopover(row);
-            kind = "popover row-" + owner;
-        }
-        else if (summary && quota.Overview.Remainder is { } fold && owner == fold.Providers[0] && quotaFoldAnchor != null && !quotaFoldOpen)
-        {
-            anchor = quotaFoldAnchor;
-            block = FoldPopover(fold);
-            kind = "popover fold";
-        }
-        else return;
+        if (Popover() is not { } popover) return;
+        var (anchor, block, kind) = popover;
         if (anchor.XamlRoot == null || anchor.ActualWidth <= 0) return;
         Rect r;
         try
@@ -803,6 +793,84 @@ internal sealed partial class PanelWindow
         overlay.Children.Add(block);
         tooltipBlock = block;
         Note(kind, "");
+    }
+
+    /// <summary>The popover <see cref="quotaFloat"/> owns as the card stands, its anchor and its kind for the log; null for none.</summary>
+    private (FrameworkElement Anchor, FrameworkElement Block, string Kind)? Popover()
+    {
+        if (quotaFloat is not { } owner || shownQuota is not { } quota) return null;
+        var row = quota.Subscriptions.FirstOrDefault(s => s.Provider == owner);
+        bool summary = IsSummary(owner);
+        if (!summary && row != null && InCard(owner) && quotaRows.TryGetValue(owner, out var entry))
+            return (entry.Tile, RowPopover(row), "popover row-" + owner);
+        if (summary && quota.Overview.Remainder is { } fold && owner == fold.Providers[0] && quotaFoldAnchor != null && !quotaFoldOpen)
+            return (quotaFoldAnchor, FoldPopover(fold), "popover fold");
+        return null;
+    }
+
+    // -- the panel's clock (Mac ModernQuotaCardBody: TimelineView every 30 s) ------------------------
+
+    /// <summary>A drawn row's parts that move with the clock: its target (what Narrator reads) and each bar's triangle.</summary>
+    private sealed record QuotaRowClock(Provider Provider, Control Target, (Path Pace, double Width)?[] Paces);
+    private readonly List<QuotaRowClock> quotaClockRows = [];
+    /// <summary><see cref="QuotaClock.Shape"/> of the card as drawn.</summary>
+    private string? shownQuotaShape;
+
+    /// <summary>
+    /// A tick of the panel's clock on 订阅配额: the display worked out for
+    /// <paramref name="now"/>; with the same shape, each bar's triangle moves,
+    /// each row's spoken text follows its reset times and a popover that is up
+    /// takes the new lines, with no control replaced. False when the shape
+    /// changed (a window passed its reset, a pace alert came or went): the card
+    /// needs drawing again.
+    /// </summary>
+    private bool QuotaClockTick(DateTimeOffset now)
+    {
+        if (shownQuota is null || shownQuotaShape is null) return true;
+        var next = model.QuotaDisplay(now);
+        if (QuotaClock.Shape(next, model.QuotasBusy, quotaFoldOpen || foldMoving) != shownQuotaShape) return false;
+        var zone = TimeZoneInfo.Local;
+        foreach (var drawn in quotaClockRows)
+        {
+            if (next.Subscriptions.FirstOrDefault(s => s.Provider == drawn.Provider) is not { } row) return false;
+            var paces = QuotaClock.Paces(row);
+            for (int i = 0; i < drawn.Paces.Length && i < paces.Length; i++)
+            {
+                if (drawn.Paces[i] is { } bar && paces[i] is double expected) Gauges.MovePace(bar.Pace, expected, bar.Width);
+            }
+            string spoken = row.AccessibilityLabel(zone);
+            if (AutomationProperties.GetName(drawn.Target) != spoken) AutomationProperties.SetName(drawn.Target, spoken);
+        }
+        shownQuota = next;
+        // The popover takes the new lines only when they changed: an unchanged one stays as it is.
+        if (tooltipBlock != null && Popover() is { } popover && Texts(popover.Block) != Texts(tooltipBlock)) PlaceTooltip();
+        return true;
+    }
+
+    /// <summary>A built block's words, in order, to tell whether a popover changed.</summary>
+    private static string Texts(UIElement element)
+    {
+        var words = new System.Text.StringBuilder();
+        void Walk(object? e)
+        {
+            switch (e)
+            {
+                case TextBlock t:
+                    words.Append(t.Text).Append('\n');
+                    break;
+                case Microsoft.UI.Xaml.Controls.Panel p:
+                    foreach (var child in p.Children) Walk(child);
+                    break;
+                case Border b:
+                    Walk(b.Child);
+                    break;
+                case ContentControl c:
+                    Walk(c.Content);
+                    break;
+            }
+        }
+        Walk(element);
+        return words.ToString();
     }
 
     /// <summary>The raised block every popover sits on (RecentUsageBlockBackground, 8 DIP corners).</summary>

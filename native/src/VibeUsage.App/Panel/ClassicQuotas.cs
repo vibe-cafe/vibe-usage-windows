@@ -188,32 +188,39 @@ internal sealed partial class PanelWindow
             () => SettingsRequested?.Invoke(new SettingsDestination.Quotas(B.Provider.Cursor, SignIn: true))) : face;
     }
 
-    private static string ElapsedPercent(double n) => n < .05 ? "0%" : (n < 1 ? n.ToString("F1") : Math.Round(n, MidpointRounding.AwayFromZero).ToString("0")) + "%";
+    /// <summary>A drawn meter's parts that move with the panel's clock: the elapsed bar (its track and fill) and the hover lines.</summary>
+    private sealed record ClassicMeterClock(QuotaMeter Meter, QuotaDisplayMode Mode, (Border Track, Border Fill)? Elapsed, ToolTip Tip);
+    private readonly List<ClassicMeterClock> classicClockMeters = [];
+
+    /// <summary>A bar's fill as wide as <paramref name="pct"/> of its track, kept in its Tag so the clock can move it.</summary>
+    private static void FillTo(Border track, Border fill, double pct)
+    {
+        fill.Tag = pct;
+        if (track.ActualWidth > 0) fill.Width = track.ActualWidth * Math.Clamp(pct, 0, 100) / 100;
+    }
 
     private Grid ClassicMeter(QuotaMeter meter)
     {
         var w = meter.Window;
         var mode = model.QuotaMode;
+        var now = model.Now;
         var quotaText = ClassicQuota.PercentText(w.Utilization, mode);
         uint color = Classic.QuotaColor(w.Utilization);
-        Border Bar(double pct, double height, uint fill, uint trackFill)
+        (Border Track, Border Fill) Bar(double pct, double height, uint fill, uint trackFill)
         {
             var inner = new Border { Background = ClassicBrush(fill), Height = height, CornerRadius = new CornerRadius(height),
-                HorizontalAlignment = HorizontalAlignment.Left };
+                HorizontalAlignment = HorizontalAlignment.Left, Tag = pct };
             var track = ClassicBox(inner, new Thickness(0), trackFill, height, stroke: 0);
-            track.SizeChanged += (_, _) => inner.Width = track.ActualWidth * Math.Clamp(pct, 0, 100) / 100;
-            return track;
+            track.SizeChanged += (_, _) => inner.Width = track.ActualWidth * Math.Clamp((double)inner.Tag, 0, 100) / 100;
+            return (track, inner);
         }
-        var bars = Vertical(2, Bar(mode.Percent(w.Utilization), 6, color, Classic.QuotaTrack));
+        var bars = Vertical(2, Bar(mode.Percent(w.Utilization), 6, color, Classic.QuotaTrack).Track);
         bars.VerticalAlignment = VerticalAlignment.Center;
-        var left = (w.ResetsAt - model.Now)?.TotalSeconds;
-        var remaining = left > 0 ? ClassicUsage.Duration(left.Value) : "已重置";
-        var time = left != null ? "重置  剩余 " + remaining : "时间  未知";
-        if (left.HasValue && w.WindowSeconds is > 0 and double seconds)
+        (Border Track, Border Fill)? elapsedBar = null;
+        if (ClassicClock.Elapsed(w, now) is double elapsed)
         {
-            double elapsed = Math.Clamp(100 * (1 - Math.Max(0, left.Value) / seconds), 0, 100);
-            bars.Children.Add(Bar(mode.Percent(elapsed), 3, Classic.Elapsed, Classic.ElapsedTrack));
-            time = $"时间  已过去 {ElapsedPercent(elapsed)} · 剩余 {remaining}";
+            elapsedBar = Bar(mode.Percent(elapsed), 3, Classic.Elapsed, Classic.ElapsedTrack);
+            bars.Children.Add(elapsedBar.Value.Track);
         }
         var row = Split(bars, ClassicMono(quotaText, 12, color, 500));
         var label = ClassicMono(meter.Label, 11, Classic.WindowLabel, 500);
@@ -223,11 +230,21 @@ internal sealed partial class PanelWindow
         Grid.SetColumn((FrameworkElement)row.Children[1], 2);
         row.Children.Add(label);
         row.Height = 16;
-        string heading = meter.Label switch { "5h" => "5 小时窗口", "7d" => "7 天窗口", "Month" => "月度窗口", _ => meter.Label };
-        string quotaLabel = mode == QuotaDisplayMode.Used ? "已使用" : "剩余";
-        var lines = new List<string> { heading, $"Token 用量  {quotaLabel} {quotaText}", time };
-        lines.AddRange(meter.Breakdown.Select(p => p.Label + "  " + ClassicQuota.BreakdownText(p.Utilization, mode)));
-        ToolTipService.SetToolTip(row, string.Join("\n", lines));
+        var tip = new ToolTip { Content = ClassicClock.Tip(meter, mode, now) };
+        ToolTipService.SetToolTip(row, tip);
+        classicClockMeters.Add(new(meter, mode, elapsedBar, tip));
         return row;
+    }
+
+    /// <summary>A tick of the panel's clock on the classic quotas: each elapsed bar widens and the hover lines take the new time, in place.</summary>
+    private void ClassicMetersClockTick(DateTimeOffset now)
+    {
+        foreach (var drawn in classicClockMeters)
+        {
+            if (drawn.Elapsed is { } bar && ClassicClock.Elapsed(drawn.Meter.Window, now) is double elapsed)
+                FillTo(bar.Track, bar.Fill, drawn.Mode.Percent(elapsed));
+            var lines = ClassicClock.Tip(drawn.Meter, drawn.Mode, now);
+            if (!Equals(drawn.Tip.Content, lines)) drawn.Tip.Content = lines;
+        }
     }
 }
