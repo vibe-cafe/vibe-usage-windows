@@ -69,7 +69,8 @@ function Test-ClassicSyncDot([string]$Png, [double]$Scale, [switch]$Light) {
     } finally { $bmp.Dispose() }
 }
 
-function Invoke-Case([string]$Name, [string[]]$Extra) {
+# -Plain: the picture only (the appearance thumbnails), without the panel checks the named cases get.
+function Invoke-Case([string]$Name, [string[]]$Extra, [switch]$Plain) {
     Stop-App
     $rect = Join-Path $OutDir "$Tag-$Name.rect.txt"
     Remove-Item $rect -ErrorAction SilentlyContinue
@@ -86,7 +87,7 @@ function Invoke-Case([string]$Name, [string[]]$Extra) {
         Write-Host "${Name}: panel visible rect $($visible -join ' ')"
         $png = Join-Path $OutDir "$Tag-$Name.png"
         if (Save-Window $n[0] $visible $png) {
-            try {
+            if (-not $Plain) { try {
                 if ($Name -like 'classic*') {
                     if ([Math]::Abs($visible[2] - 520 * [int]$Tag / 100) -gt 1) { throw "Unexpected DPI in $png" }
                     $elements = [IO.Path]::ChangeExtension($png, 'uia.txt')
@@ -113,7 +114,7 @@ function Invoke-Case([string]$Name, [string[]]$Extra) {
                     }
                 } else { Test-DismissButton $png $visible $proc.Id }
             }
-            catch { Write-Host "::error::${Name}: $_"; $script:failed++ }
+            catch { Write-Host "::error::${Name}: $_"; $script:failed++ } }
         } else { $script:failed++ }
         # The same area from the screen, in case PrintWindow and the composed screen ever differ.
         $full = Join-Path $OutDir "$Tag-$Name-screen-full.png"
@@ -151,6 +152,77 @@ if (!$ClassicOnly) {
         $p = Get-ClassicBackground (Join-Path $OutDir "$Tag-$($case[0]).png")
         Write-Host "$($case[0]) background $(if ($p) { "$($p.R),$($p.G),$($p.B)" } else { 'missing' }), expected #$('{0:X6}' -f $case[1])"
         if (-not (Test-Near $p $case[1])) { Write-Host "::error::$($case[0]): not the classic panel's background"; $script:failed++ }
+    }
+}
+
+# The panel pictures Settings → 外观 shows (Mac AppearancePanelThumbnails renders its panel off screen on
+# AppearancePanelSample; Windows ships pictures of its own panel on the same sample, the scene
+# 「appearance-sample」): the new and the classic panel, dark and light, at 100 % (520 DIP wide, 1x). They
+# are saved under appearance-thumbnails/ and must still look like the shipped ones in
+# native/src/VibeUsage.App/Assets/AppearanceThumbnails: a pixel counts when a channel moved by more than
+# 8 of 255, and more than 0.1 % of the pixels (about 315 of a 520 x 606 panel) fails. Two runs of the same
+# code (8c269e1 and 40b92f9, every panel screenshot at 100 %) moved at most 33 pixels that way, all of
+# them a spinner's phase, which these still panels do not have; antialiasing and rounded corners move by 1-7.
+# A full-width 1 px line (520 pixels), a colour block or a moved layout does not pass.
+# A picture's pixels as B, G, R, A bytes.
+function Get-PixelBytes([string]$Path) {
+    $bmp = [Drawing.Bitmap]::new($Path)
+    try {
+        $data = $bmp.LockBits([Drawing.Rectangle]::new(0, 0, $bmp.Width, $bmp.Height), [Drawing.Imaging.ImageLockMode]::ReadOnly,
+            [Drawing.Imaging.PixelFormat]::Format32bppArgb)
+        try {
+            $row = $bmp.Width * 4
+            $bytes = [byte[]]::new($row * $bmp.Height)
+            for ($y = 0; $y -lt $bmp.Height; $y++) {
+                [Runtime.InteropServices.Marshal]::Copy([IntPtr]::Add($data.Scan0, $y * $data.Stride), $bytes, $y * $row, $row)
+            }
+            return , $bytes
+        } finally { $bmp.UnlockBits($data) }
+    } finally { $bmp.Dispose() }
+}
+# Pixels with a colour channel apart by more than $Level.
+function Get-MovedPixels([byte[]]$P, [byte[]]$Q, [int]$Level) {
+    $moved = 0; $low = 0 - $Level
+    for ($i = 0; $i -lt $P.Length; $i += 4) {
+        $b = [int]$P[$i] - $Q[$i]; $g = [int]$P[$i + 1] - $Q[$i + 1]; $r = [int]$P[$i + 2] - $Q[$i + 2]
+        if ($b -gt $Level -or $b -lt $low -or $g -gt $Level -or $g -lt $low -or $r -gt $Level -or $r -lt $low) { $moved++ }
+    }
+    return $moved
+}
+if (!$ClassicOnly -and $Tag -eq '100') {
+    $thumbs = Join-Path $OutDir 'appearance-thumbnails'
+    New-Item -ItemType Directory -Force -Path $thumbs | Out-Null
+    $shipped = Join-Path $PSScriptRoot '../src/VibeUsage.App/Assets/AppearanceThumbnails'
+    $cases = @(
+        @('thumb-modern-dark', 'modern-dark', @('--test-demo=appearance-sample')),
+        @('thumb-modern-light', 'modern-light', @('--test-demo=appearance-sample', '--test-appearance=light')),
+        @('thumb-classic-dark', 'classic-dark', @('--test-demo=appearance-sample', '--test-style=classic')),
+        @('thumb-classic-light', 'classic-light', @('--test-demo=appearance-sample', '--test-style=classic', '--test-appearance=light'))
+    )
+    # Every picture is saved first; the comparisons come after, so a failing one still leaves the new pictures.
+    foreach ($case in $cases) {
+        Invoke-Case $case[0] $case[2] -Plain
+        $shot = Join-Path $OutDir "$Tag-$($case[0]).png"
+        if (Test-Path $shot) { Copy-Item $shot (Join-Path $thumbs "$($case[1]).png") -Force }
+        else { Write-Host "::error::no screenshot for the $($case[1]) thumbnail"; $script:failed++ }
+    }
+    foreach ($case in $cases) {
+        $file = "$($case[1]).png"
+        $new = Join-Path $thumbs $file
+        if (-not (Test-Path $new)) { continue }
+        $fix = "Take appearance-thumbnails/$file from this run's native-ui-results artifact and put it at native/src/VibeUsage.App/Assets/AppearanceThumbnails/$file."
+        $old = Join-Path $shipped $file
+        if (-not (Test-Path $old)) { Write-Host "::error::appearance thumbnail $file is missing. $fix"; $script:failed++; continue }
+        try {
+            $a = [Drawing.Image]::FromFile($new); $b = [Drawing.Image]::FromFile($old)
+            $now = "$($a.Width)x$($a.Height)"; $was = "$($b.Width)x$($b.Height)"; $pixels = $a.Width * $a.Height
+            $a.Dispose(); $b.Dispose()
+            if ($now -ne $was) { Write-Host "::error::appearance thumbnail $file is out of date: $now now, $was shipped. $fix"; $script:failed++; continue }
+            $moved = Get-MovedPixels (Get-PixelBytes $new) (Get-PixelBytes $old) 8
+            $limit = [int]($pixels * 0.001)
+            Write-Host "appearance thumbnail ${file}: $moved of $pixels pixels moved by more than 8 (limit $limit)"
+            if ($moved -gt $limit) { Write-Host "::error::appearance thumbnail $file is out of date ($moved pixels moved, limit $limit). $fix"; $script:failed++ }
+        } catch { Write-Host "::error::appearance thumbnail ${file}: could not compare: $_"; $script:failed++ }
     }
 }
 

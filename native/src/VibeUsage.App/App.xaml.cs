@@ -71,7 +71,8 @@ public partial class ShellApp : Application
         var (roaming, local) = options.DataFolders(AppIdentity.RoamingConfig, AppIdentity.LocalData);
         // The appearance's default needs to know about an earlier install before the style saves its first choice.
         bool earlierInstall = !options.FakeBackend && StylePreference.EarlierInstall(roaming, local);
-        var style = options.FakeBackend ? new StylePreference(options.Demo.Classic) : new StylePreference(roaming, local);
+        var style = options.FakeBackend ? new StylePreference(options.Demo.Classic || options.ClassicStyle
+            || options.SettingsScene is string classicScene && DemoSettings.Find(classicScene)?.Classic == true) : new StylePreference(roaming, local);
         var appearance = options.FakeBackend
             ? new AppearancePreference(AppearancePreference.Parse(options.Appearance), SystemTheme.AppsUseLight)
             : new AppearancePreference(roaming, earlierInstall, SystemTheme.AppsUseLight);

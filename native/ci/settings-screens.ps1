@@ -25,7 +25,8 @@ $compare = Join-Path $OutDir "$set-compare-$Tag"
 $logDir = Join-Path $OutDir "logs-$set-$Tag"
 # The Mac's light renders (SettingsRenderTests.renderLightSettings), by the Windows state they show.
 $lightNames = @{
-    'general' = '通用'; 'appearance-picker' = '外观-皮肤关闭'; 'quotas' = '订阅配额'; 'quotas-status' = '订阅配额-各种状态'
+    'general' = '通用'; 'appearance-picker' = '外观-皮肤关闭'; 'appearance-picker-classic' = '外观-皮肤关闭选了经典'
+    'quotas' = '订阅配额'; 'quotas-status' = '订阅配额-各种状态'
     'quotas-cursor' = '订阅配额-展开Cursor'; 'quotas-menu' = '订阅配额-下拉菜单'; 'sync' = '数据同步'; 'sync-error' = '数据同步-出错'
     'directories-roots' = '数据目录'; 'about' = '关于'
 }
