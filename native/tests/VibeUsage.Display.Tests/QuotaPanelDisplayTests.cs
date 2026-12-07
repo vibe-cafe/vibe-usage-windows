@@ -348,24 +348,25 @@ public class QuotaPanelDisplayTests
     [Fact]
     public void emptyStatesSayWhyInTheBarsPlaceAndOfferOnlyTheApplicableWayOut()
     {
-        (Provider p, QuotaStatus status, Failure? failure, EmptyReason? empty, CursorSignIn? signIn, ReadState state, string comment, string title, string? fix, QuotaAction? action)[] cases = [
-            (Cursor,QuotaStatus.NoData,null,null,CursorSignIn.Required,ReadState.NeedsLogin,"需登录","需要登录 Cursor","去登录",QuotaAction.CursorSettings),
-            (Cursor,QuotaStatus.NoData,null,null,CursorSignIn.Expired,ReadState.LoginExpired,"登录已失效","Cursor 登录已失效","去登录",QuotaAction.CursorSettings),
-            (ClaudeCode,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.LoginExpired,"登录已失效","登录已失效，请重新登录","去登录",QuotaAction.Retry),
-            (KimiCode,QuotaStatus.Unauthorized,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","请先登录 Kimi Code","去登录",QuotaAction.Retry),
-            (ZCode,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.LoginExpired,"Key 无效","API Key 无效，请在设置中更换","去登录",QuotaAction.Retry),
-            (Antigravity,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.NeedsLogin,"需登录","请在 Antigravity 中登录","去登录",QuotaAction.Retry),
-            (OpenCodeGo,QuotaStatus.NoData,Failure.CredentialsExpired,null,null,ReadState.LoginExpired,"登录已失效","打开 OpenCode 后自动显示","去登录",null),
-            (Grok,QuotaStatus.RetryableError,Failure.EndpointTimedOut,null,null,ReadState.ReadFailed,"读取失败","暂时读不到额度","重试",QuotaAction.Retry),
-            (Codex,QuotaStatus.Error,null,null,null,ReadState.ReadFailed,"读取失败","暂时读不到额度","重试",QuotaAction.Retry),
-            (ClaudeCode,QuotaStatus.NoData,null,EmptyReason.NonessentialTrafficDisabled,null,ReadState.OrganizationPolicy,"组织策略","组织策略关闭了 Claude Code 非必要流量 · 无法读取",null,null),
-            (ClaudeCode,QuotaStatus.NoData,null,EmptyReason.SessionWithoutPlanLimits,null,ReadState.NonSubscriptionLogin,"未使用订阅登录","Claude Code 未使用订阅登录","去设置",null),
-            (Codex,QuotaStatus.NoData,null,EmptyReason.NoWindow,null,ReadState.Normal,"无窗口","没有生效的额度窗口",null,null)];
+        (Provider p, QuotaStatus status, Failure? failure, EmptyReason? empty, CursorSignIn? signIn, ReadState state, string comment, string title, string message, string? fix, QuotaAction? action)[] cases = [
+            (Cursor,QuotaStatus.NoData,null,null,CursorSignIn.Required,ReadState.NeedsLogin,"需登录","需要登录 Cursor","需登录","去登录",QuotaAction.CursorSettings),
+            (Cursor,QuotaStatus.NoData,null,null,CursorSignIn.Expired,ReadState.LoginExpired,"登录已失效","Cursor 登录已失效","登录已失效","去登录",QuotaAction.CursorSettings),
+            (Cursor,QuotaStatus.Unauthorized,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","请先登录 Cursor","需登录","去登录",QuotaAction.Retry),
+            (ClaudeCode,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.LoginExpired,"登录已失效","登录已失效，请重新登录","在 Claude Code 里重新登录",null,QuotaAction.Retry),
+            (KimiCode,QuotaStatus.Unauthorized,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","请先登录 Kimi Code","在 Kimi Code 里登录",null,QuotaAction.Retry),
+            (ZCode,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.LoginExpired,"Key 无效","API Key 无效，请在设置中更换","Key 无效","去设置",QuotaAction.Retry),
+            (Antigravity,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.NeedsLogin,"需登录","请在 Antigravity 中登录","在 Antigravity 里登录",null,QuotaAction.Retry),
+            (OpenCodeGo,QuotaStatus.NoData,Failure.CredentialsExpired,null,null,ReadState.LoginExpired,"登录已失效","打开 OpenCode 后自动显示","在 OpenCode 里重新登录",null,null),
+            (Grok,QuotaStatus.NoData,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","运行 grok login 后可实时读取","运行 grok login 登录",null,null),
+            (Grok,QuotaStatus.RetryableError,Failure.EndpointTimedOut,null,null,ReadState.ReadFailed,"读取失败","暂时读不到额度","读取失败","重试",QuotaAction.Retry),
+            (Codex,QuotaStatus.Error,null,null,null,ReadState.ReadFailed,"读取失败","暂时读不到额度","读取失败","重试",QuotaAction.Retry),
+            (ClaudeCode,QuotaStatus.NoData,null,EmptyReason.NonessentialTrafficDisabled,null,ReadState.OrganizationPolicy,"组织策略","组织策略关闭了 Claude Code 非必要流量 · 无法读取","组织策略关闭了 Claude Code 非必要流量 · 无法读取",null,null),
+            (ClaudeCode,QuotaStatus.NoData,null,EmptyReason.SessionWithoutPlanLimits,null,ReadState.NonSubscriptionLogin,"未使用订阅登录","Claude Code 未使用订阅登录","未使用订阅登录","去设置",null),
+            (Codex,QuotaStatus.NoData,null,EmptyReason.NoWindow,null,ReadState.Normal,"无窗口","没有生效的额度窗口","无窗口",null,null)];
         foreach (var e in cases)
         {
             var c = Card(new(e.p, e.status) { EmptyReason = e.empty, LiveFailure = e.failure, SignIn = e.signIn, FetchedAt = Now });
-            Assert.Equal((e.comment, e.state, e.title, e.fix, e.action), (c.Comment, c.ReadState, c.DetailTitle, c.RecoveryLabel, c.Action));
-            Assert.Equal(e.state == ReadState.OrganizationPolicy ? e.title : e.comment, c.EmptyRowMessage);
+            Assert.Equal((e.comment, e.state, e.title, e.message, e.fix, e.action), (c.Comment, c.ReadState, c.DetailTitle, c.EmptyRowMessage, c.RecoveryLabel, c.Action));
             Assert.Equal(e.state is ReadState.NeedsLogin or ReadState.LoginExpired, c.StrongMessage);
             Assert.Equal(e.failure == Failure.EndpointTimedOut ? "读取超时" : null, c.DetailReason);
             Assert.Null(c.TightestRemaining);
@@ -374,6 +375,21 @@ public class QuotaPanelDisplayTests
             Assert.Null(c.Attention);
             Assert.Equal(new QuotaPopoverItem(e.title, c.DetailReason), Assert.Single(c.PopoverAlerts(TimeZoneInfo.Utc)));
         }
+    }
+
+    /// <summary>A failure the backend does not retry has no 「重试」: a click would send a vendor request it should not.</summary>
+    [Theory]
+    [InlineData(Provider.ClaudeCode, QuotaStatus.NoData, Failure.ClaudeBinaryNotFound, "未找到 Claude Code")]
+    [InlineData(Provider.Cursor, QuotaStatus.NoData, Failure.CredentialsEncrypted, "登录信息已加密，暂时读不了")]
+    [InlineData(Provider.ClaudeCode, QuotaStatus.NoData, Failure.DesktopRecordStale, "Claude 桌面端记录已过期")]
+    [InlineData(Provider.Antigravity, QuotaStatus.NoData, Failure.ProgramNotFound, "请安装 agy 或 Antigravity")]
+    public void aFailureWithoutARetryActionOffersNoRetry(Provider p, QuotaStatus status, Failure failure, string title)
+    {
+        var c = Card(new(p, status) { LiveFailure = failure, FetchedAt = Now });
+        Assert.Equal((ReadState.ReadFailed, "读取失败", title, (QuotaAction?)null), (c.ReadState, c.EmptyRowMessage, c.DetailTitle, c.Action));
+        Assert.Null(c.Recovery);
+        Assert.Null(c.RecoveryLabel);
+        Assert.Equal($"{p.DisplayName()}，{title}", c.AccessibilityLabel(TimeZoneInfo.Utc));
     }
 
     [Theory]

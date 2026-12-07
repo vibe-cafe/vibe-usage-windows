@@ -165,8 +165,10 @@ if ($fold) {
 Move-Cursor 0 0
 $proc = Start-Scene '05'
 $ui = Elements $proc.Id
-$fixes = @('^Claude，去登录$', '^Cursor，重试$', '^Kimi Code，去设置$' | Where-Object { -not (FindButton $ui $_) })
-Add-Result 'Q13 读不到数字的行：写原因，右边是去登录 / 重试 / 去设置' ($fixes.Count -eq 0 -and [bool](FindButton $ui '^Claude，请先登录$')) $fixes
+$fixes = @('^Cursor，重试$', '^Kimi Code，去设置$' | Where-Object { -not (FindButton $ui $_) })
+# Claude signs in inside Claude Code: the row says where, with no button that could not sign in.
+$claude = FindButton $ui '^Claude，在 Claude Code 里登录$'
+Add-Result 'Q13 读不到数字的行：写原因，右边是重试 / 去设置；要在 Claude Code 里登录的只写去哪，没有按钮' ($fixes.Count -eq 0 -and [bool]$claude -and -not (FindButton $ui '^Claude，去登录$')) $fixes
 $retry = FindButton $ui '^Cursor，重试$'
 if ($retry) {
     ClickOn $retry
@@ -174,6 +176,11 @@ if ($retry) {
 }
 $reads = @(New-LogLines | Where-Object { $_ -match 'quota refresh requested scope=' })
 Add-Result 'Q14 点 Cursor 的重试：只读 Cursor 一次' ($reads.Count -eq 1 -and $reads[0] -match 'scope=Cursor$') $reads
+
+# No Claude Code and no cache: the backend will not retry, so the row offers no 「重试」.
+$proc = Start-Scene 'win-claude-not-found'
+$ui = Elements $proc.Id
+Add-Result 'Q14b 本机没有 Claude Code：只写读取失败，没有重试' ([bool](FindButton $ui '^Claude，未找到 Claude Code$') -and -not (FindButton $ui '^Claude，重试$')) @()
 
 $proc = Start-Scene 'win-retry-busy'
 $ui = Elements $proc.Id

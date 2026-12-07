@@ -63,12 +63,21 @@ internal sealed partial class PanelWindow
         return CardFrame("订阅配额", body, quota.IsEmpty ? null : RefreshButton(quota), quotaUnderlay);
     }
 
+    /// <summary>
+    /// Before the old tree comes down: events the old rows raise while they go
+    /// (pointer, focus) then find no live row and change nothing.
+    /// </summary>
+    private void DetachQuotaRows()
+    {
+        quotaRows.Clear();
+        quotaFoldAnchor = quotaFoldRow = null;
+    }
+
     /// <summary>「显示订阅配额」 is off: no card, so no rows to light, focus or hang a popover on.</summary>
     private void ForgetQuotaCard()
     {
         shownQuota = null;
-        quotaRows.Clear();
-        quotaFoldAnchor = quotaFoldRow = null;
+        DetachQuotaRows();
         hoveredQuotaRow = null;
         HideTooltip();
     }
@@ -235,16 +244,24 @@ internal sealed partial class PanelWindow
         return holder;
     }
 
-    /// <summary>A row's way out: 「重试」 reads this subscription again; the others open its line in Settings.</summary>
+    /// <summary>
+    /// A row's way out: 「重试」 reads this subscription again (only offered when
+    /// the reading allows it); 「去登录」 opens Cursor's own sign-in in Settings;
+    /// 「去设置」 opens the product's line there (ZCode's key, a sign-in that is
+    /// not a subscription).
+    /// </summary>
     private void Fix(QuotaSubscriptionDisplay row)
     {
-        if (row.Recovery == QuotaRecovery.Retry)
+        switch (row.Recovery)
         {
-            model.RefreshQuotas(row.Provider);
-            return;
+            case QuotaRecovery.Retry:
+                model.RefreshQuotas(row.Provider);
+                break;
+            case QuotaRecovery.Login or QuotaRecovery.Settings:
+                SettingsRequested?.Invoke(new Settings.SettingsDestination.Quotas(VibeUsage.App.State.DisplayMapping.Backend(row.Provider),
+                    SignIn: row.Recovery == QuotaRecovery.Login && row.Provider == Provider.Cursor));
+                break;
         }
-        bool cursorSignIn = row.Provider == Provider.Cursor && row.Action == QuotaAction.CursorSettings;
-        SettingsRequested?.Invoke(new Settings.SettingsDestination.Quotas(VibeUsage.App.State.DisplayMapping.Backend(row.Provider), SignIn: cursorSignIn));
     }
 
     /// <summary>

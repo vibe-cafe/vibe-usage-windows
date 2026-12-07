@@ -14,7 +14,7 @@ public class WindowsDisplayTests
     {
         var c = Card(new(Provider.ClaudeCode, QuotaStatus.NoData) { Source = QuotaSource.DesktopRecord, LiveFailure = failure });
         Assert.Equal(text, c.DetailTitle);
-        Assert.Equal(("读取失败", "重试"), (c.EmptyRowMessage, c.RecoveryLabel));
+        Assert.Equal(("读取失败", (string?)null), (c.EmptyRowMessage, c.RecoveryLabel));
         Assert.Empty(c.Rows);
         Assert.Null(c.RecordTime);
     }

@@ -126,6 +126,19 @@ public class DemoSceneTests
         Assert.Equal(comment, row.Comment);
     }
 
+    /// <summary>No Claude Code and no cache, or an encrypted Cursor sign-in from an older CLI: nothing to retry.</summary>
+    [Theory]
+    [InlineData("win-claude-not-found", "未找到 Claude Code")]
+    [InlineData("win-cursor-encrypted", "登录信息已加密，暂时读不了")]
+    public async Task StatesTheBackendDoesNotRetryOfferNoRetry(string id, string title)
+    {
+        var (backend, display) = await Load(id);
+        using var _ = backend;
+        var row = display.Subscriptions.Single(s => s.Provider == DemoScenes.For(new DemoScenario(id)).HoveredBadge);
+        Assert.Equal((ReadState.ReadFailed, title, (QuotaAction?)null), (row.ReadState, row.DetailTitle, row.Action));
+        Assert.Null(row.RecoveryLabel);
+    }
+
     [Fact]
     public async Task TheMacSampleReadsTheSameOnWindows()
     {

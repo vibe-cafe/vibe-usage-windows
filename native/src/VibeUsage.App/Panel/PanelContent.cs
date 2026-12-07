@@ -84,6 +84,7 @@ internal sealed partial class PanelWindow
             rowHost.Children.Add(new Grid { Height = 4 });
             // 「显示订阅配额」 off hides the card.
             bool quotas = model.ShowQuotaSection;
+            DetachQuotaRows();
             cards.Children.Clear();
             var quotaCard = quotas ? QuotaCard(quota) : null;
             if (quotaCard == null) ForgetQuotaCard();

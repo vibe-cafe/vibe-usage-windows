@@ -19,6 +19,14 @@ public static class ProviderNames
         Provider.OpenCodeGo => "OpenCode",
         _ => p.DisplayName()
     };
+    /// <summary>The app a sign-in for <paramref name="p"/> happens in, when Vibe Usage has none of its own.</summary>
+    public static string SignInApp(this Provider p) => p switch
+    {
+        Provider.ClaudeCode => "Claude Code",
+        Provider.OpenCodeGo => "OpenCode",
+        Provider.Antigravity => "Antigravity",
+        _ => p.DisplayName()
+    };
     public static string UsageSource(this Provider p) => p switch
     {
         Provider.ClaudeCode => "claude-code",

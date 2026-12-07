@@ -440,6 +440,8 @@ try {
     $refresh = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $invoke -ProcessId $app.Id -WindowName 'Vibe Usage' -Name '刷新额度'
     # 「刷新额度」 reads every enabled subscription whichever row is picked (Mac #258): Codex
     # directly, Kimi through its CLI. Watch-Wait so Kimi's node is recorded while it runs.
+    # The local HTTPS service still sees exactly one request, Codex's: the proxy holds
+    # Kimi's registry connection open, so it never reaches TLS.
     $roundLines = @()
     $deadline = (Get-Date).AddSeconds(40)
     $finished = $false
@@ -460,9 +462,8 @@ try {
     Show-Rows 'Q1 外壳日志' $roundLines
     Show-Activity 'Q1 选中 Codex 后刷新额度' $activity
     Add-Result "Q1 选中 Codex 后刷新额度读全部已启用的订阅：Codex 带账号请求 $($codexOnly.Count) 次（经代理 $($codexProxy.Count) 次），Kimi 的 CLI 经代理 $($kimiProxy.Count) 次，其他经代理 $otherProxy 次，假用量服务 $($activity.fake.Count) 次" (
-        $detail -eq 'invoked' -and $refresh -eq 'invoked' -and $finished -and $codexOnly.Count -eq 1 -and
-        @($tls | Where-Object { $_.sni -eq 'chatgpt.com' }).Count -eq 1 -and
-        $codexProxy.Count -eq 1 -and $otherProxy -eq 0 -and
+        $detail -eq 'invoked' -and $refresh -eq 'invoked' -and $finished -and $codexOnly.Count -eq 1 -and $tls.Count -eq 1 -and
+        $codexProxy.Count -eq 1 -and $kimiProxy.Count -gt 0 -and $otherProxy -eq 0 -and
         $activity.fake.Count -eq 0 -and $activity.direct.Count -eq 0)
     Key 0x1B
     Pump 500

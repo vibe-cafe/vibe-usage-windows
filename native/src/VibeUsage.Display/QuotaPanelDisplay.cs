@@ -62,24 +62,51 @@ public sealed class QuotaSubscriptionDisplay
     {
         ReadState.Paused => StateTitle,
         ReadState.OrganizationPolicy => QuotaReading.PolicyBlocksReading,
-        _ => Comment,
+        _ => SignInHint ?? Comment,
     };
+
+    /// <summary>
+    /// A sign-in Vibe Usage cannot do itself: where to do it, in a few words,
+    /// instead of a button that would only open a Settings row with nothing
+    /// to sign in on. Cursor (its own sign-in in Settings) and ZCode (its key)
+    /// keep their way to Settings.
+    /// </summary>
+    public string? SignInHint
+    {
+        get
+        {
+            if (ReadState is not (ReadState.NeedsLogin or ReadState.LoginExpired)) return null;
+            bool again = ReadState == ReadState.LoginExpired;
+            return Provider switch
+            {
+                Provider.Cursor or Provider.ZCode => null,
+                Provider.Grok => again ? "运行 grok login 重新登录" : "运行 grok login 登录",
+                _ => $"在 {Provider.SignInApp()} 里{(again ? "重新登录" : "登录")}",
+            };
+        }
+    }
 
     /// <summary>The message asks the user to act (sign in) or says used up: a step brighter than the other states.</summary>
     public bool StrongMessage => ReadState is ReadState.NeedsLogin or ReadState.LoginExpired
         || (ReadState == ReadState.Normal && Comment == "已用完");
 
+    /// <summary>
+    /// What the row's button does. A read failure offers 「重试」 only when the
+    /// reading allows one (<see cref="Action"/>): a failure the backend will
+    /// not retry (no Claude Code installed, an encrypted sign-in) must not
+    /// send a vendor request on a click. A sign-in goes to Cursor's sign-in
+    /// or ZCode's key in Settings; other products say where in <see cref="SignInHint"/>.
+    /// </summary>
     public QuotaRecovery? Recovery => ReadState switch
     {
-        ReadState.NeedsLogin or ReadState.LoginExpired => QuotaRecovery.Login,
-        ReadState.ReadFailed => QuotaRecovery.Retry,
-        ReadState.NonSubscriptionLogin => QuotaRecovery.Settings,
-        _ => Action switch
+        ReadState.NeedsLogin or ReadState.LoginExpired => Provider switch
         {
-            QuotaAction.Retry => QuotaRecovery.Retry,
-            QuotaAction.CursorSettings => QuotaRecovery.Settings,
+            Provider.Cursor => QuotaRecovery.Login,
+            Provider.ZCode => QuotaRecovery.Settings,
             _ => null,
         },
+        ReadState.NonSubscriptionLogin => QuotaRecovery.Settings,
+        _ => Action == QuotaAction.Retry ? QuotaRecovery.Retry : null,
     };
 
     /// <summary>「去登录」「重试」「去设置」 at the row's right, only when there are no bars to show.</summary>
@@ -194,7 +221,7 @@ public sealed class QuotaSubscriptionDisplay
         if (PlanLabel != null) parts.Add(PlanLabel);
         if (RowWindows.Count == 0)
         {
-            var reason = ReadState == ReadState.OrganizationPolicy ? EmptyRowMessage : StateTitle;
+            var reason = ReadState == ReadState.OrganizationPolicy || SignInHint != null ? EmptyRowMessage : StateTitle;
             if ((reason ?? EmptyRowMessage) is { } said) parts.Add(said);
             if (DetailReason != null) parts.Add(DetailReason);
         }
