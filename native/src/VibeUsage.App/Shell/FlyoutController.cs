@@ -63,13 +63,21 @@ internal sealed partial class FlyoutController : IDisposable
     private bool ticking;
     private PanelLayout layout;
     private Box card;
-    private readonly record struct PanelLayout(Box Host, Box Card, TaskbarEdge Edge, uint Dpi, bool FarCorner);
     /// <summary>
-    /// 「› 其余 N 个」 or 「› 详情」 opening or closing: the card's far edge moves from
-    /// <paramref name="From"/> to the layout's card on <see cref="DisclosureSpring"/>, starting
-    /// with <paramref name="Velocity"/> (distances per second) when it was already moving.
+    /// Where the panel goes. <paramref name="Wanted"/> is the card's height for all of its
+    /// content (physical px), <paramref name="Cap"/> the most the work area gives it; the
+    /// card is the smaller of the two.
     /// </summary>
-    private sealed record DetailResize(Box From, bool Expand, double FromOpacity, long Started, double Velocity);
+    private readonly record struct PanelLayout(Box Host, Box Card, TaskbarEdge Edge, uint Dpi, bool FarCorner, double Wanted, double Cap);
+    /// <summary>
+    /// 「› 其余 N 个」 or 「› 详情」 opening or closing. The height the content wants moves
+    /// from <paramref name="WantedFrom"/> to the layout's on <see cref="DisclosureSpring"/>,
+    /// starting with <paramref name="Velocity"/> (distances per second) when it was already
+    /// moving; the card takes that height up to the work area's cap (Mac
+    /// <c>PanelHeightAnimator</c>), its far edge moving from <paramref name="From"/>, so it
+    /// keeps pace with the box until it meets the edge.
+    /// </summary>
+    private sealed record DetailResize(Box From, bool Expand, double FromOpacity, long Started, double Velocity, double WantedFrom);
     private DetailResize? detailResize;
     private double detailOpacity;
 
@@ -490,19 +498,20 @@ internal sealed partial class FlyoutController : IDisposable
             return;
         }
         double fromOpacity = detailResize == null ? (expand ? 0 : 1) : detailOpacity;
-        // Moving already (a second click before it settled): carry the height's speed on screen into the new
-        // distance (Mac PanelHeightAnimator). Held at the host's edge (UpdateDetails), the card was not moving.
-        double speed = 0;
-        if (detailResize is { } moving && card.Y > layout.Host.Y && card.Bottom < layout.Host.Bottom)
+        // The content's height now. Moving already (a second click before it settled): the height
+        // on its way and its speed, carried into the new distance (Mac PanelHeightAnimator).
+        double wanted = layout.Wanted, speed = 0;
+        if (detailResize is { } moving)
         {
             double elapsed = Stopwatch.GetElapsedTime(moving.Started).TotalSeconds / options.PanelMotionTimeScale;
-            speed = (layout.Card.H - moving.From.H) * DisclosureSpring.Velocity(elapsed, moving.Velocity);
+            double way = layout.Wanted - moving.WantedFrom;
+            wanted = moving.WantedFrom + way * DisclosureSpring.Value(elapsed, moving.Velocity);
+            speed = way * DisclosureSpring.Velocity(elapsed, moving.Velocity);
         }
         // Set before the new layout, so placing it keeps the card where it is on screen.
-        var from = card;
-        detailResize = new(from, expand, fromOpacity, Stopwatch.GetTimestamp(), 0);
+        detailResize = new(card, expand, fromOpacity, Stopwatch.GetTimestamp(), 0, wanted);
         Place(ComputeLayout(anchor));
-        double distance = layout.Card.H - from.H;
+        double distance = layout.Wanted - wanted;
         if (Math.Abs(distance) >= 0.5) detailResize = detailResize with { Velocity = speed / distance };
         if (!ticking)
         {
@@ -521,13 +530,14 @@ internal sealed partial class FlyoutController : IDisposable
         bool animations = Win32.AnimationsEnabled;
         double t = DisclosureSpring.Progress(elapsed, resize.Velocity, animations);
         var end = layout.Card;
+        // The card follows its content's height up to the cap; its share of the way places both edges.
+        double share = DisclosureSpring.CardShare(resize.From.H, end.H, resize.WantedFrom, layout.Wanted, layout.Cap, t);
         // Interpolate edges in physical pixels so rounding preserves the anchored edge.
-        // The spring passes its end a little; the card stays inside the host (a panel at the work area's full height).
-        double y = Math.Max(layout.Host.Y, Math.Round(PanelMotion.Lerp(resize.From.Y, end.Y, t)));
-        double bottom = Math.Min(layout.Host.Bottom, Math.Round(PanelMotion.Lerp(resize.From.Bottom, end.Bottom, t)));
+        double y = Math.Max(layout.Host.Y, Math.Round(PanelMotion.Lerp(resize.From.Y, end.Y, share)));
+        double bottom = Math.Min(layout.Host.Bottom, Math.Round(PanelMotion.Lerp(resize.From.Bottom, end.Bottom, share)));
         SetCard(new(end.X, y, end.W, bottom - y));
         detailOpacity = PanelMotion.Lerp(resize.FromOpacity, resize.Expand ? 1 : 0, Math.Clamp(t, 0, 1));
-        panel.PaintDisclosure(detailOpacity, t);
+        panel.PaintDisclosure(detailOpacity, t, share);
         if (DisclosureSpring.Settled(elapsed, animations) && !panel.DetailFramePending)
         {
             EndResize();
@@ -580,10 +590,19 @@ internal sealed partial class FlyoutController : IDisposable
         double scale = dpi / 96.0;
         var work = ToBox(mi.rcWork);
         var monitorBox = ToBox(mi.rcMonitor);
+        if (options.ScreenTopDip > 0)
+        {
+            // CI: the screen starts this much lower (a panel with little room left to grow).
+            double cut = Math.Round(options.ScreenTopDip * scale);
+            work = new(work.X, work.Y + cut, work.W, work.H - cut);
+            monitorBox = new(monitorBox.X, monitorBox.Y + cut, monitorBox.W, monitorBox.H - cut);
+        }
         double w = Math.Round(PanelWindow.WidthDip * scale);
         double desired = panel.MeasureDesiredHeightDip();
         if (desired < 100) desired = 600; // not laid out yet (warm-up)
-        double h = PanelPlacement.Height(desired, scale, 0, work.H, PanelPlacement.EdgeOf(monitorBox, work, icon).Edge);
+        var edge = PanelPlacement.EdgeOf(monitorBox, work, icon).Edge;
+        double h = PanelPlacement.Height(desired, scale, 0, work.H, edge);
+        double cap = PanelPlacement.Height(double.PositiveInfinity, scale, 0, work.H, edge);
         var p = PanelPlacement.Place(monitorBox, work, icon, w, h, scale);
         var target = new Box(Math.Round(p.X), Math.Round(p.Y), w, h);
         double pad = Math.Ceiling(10 * scale);
@@ -591,7 +610,7 @@ internal sealed partial class FlyoutController : IDisposable
         var host = new Box(left, work.Y, Math.Min(work.Right, target.Right + pad) - left, work.H);
         bool far = p.Edge is TaskbarEdge.Top or TaskbarEdge.Bottom
             ? (icon?.Cx ?? work.Right) >= target.Cx : (icon?.Cy ?? work.Bottom) >= target.Cy;
-        return new(host, target, p.Edge, dpi, far);
+        return new(host, target, p.Edge, dpi, far, Math.Ceiling(desired * scale), cap);
     }
 
     private static Box ToBox(Win32.RECT r) => new(r.Left, r.Top, r.Width, r.Height);

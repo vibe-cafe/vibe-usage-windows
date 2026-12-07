@@ -25,7 +25,10 @@ Set-DarkTheme
 function Any([string[]]$Lines, [string]$Pattern) { return [bool]($Lines | Where-Object { $_ -match $Pattern }) }
 function Elements([int]$ProcessId) {
     $file = Join-Path $shots 'uia.txt'
+    # Never read the previous read back: a failed one leaves no file and counts as an empty tree.
+    Remove-Item $file -ErrorAction SilentlyContinue
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $ProcessId -OutFile $file 2>&1 | ForEach-Object { Write-Host "uia: $_" }
+    if ($LASTEXITCODE -ne 0) { Write-Host "uia: read exited with $LASTEXITCODE"; return @() }
     if (-not (Test-Path $file)) { return @() }
     return @(Get-Content $file -Encoding utf8 | ForEach-Object {
         $f = $_.Split("`t")

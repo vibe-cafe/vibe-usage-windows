@@ -294,7 +294,6 @@ internal sealed partial class PanelWindow
             // The selected row keeps its own, brighter band.
             if (selectable && shownQuota?.Selected != provider) ShowRowBand(provider, ref hoverBand, 0.06);
             PlaceTooltip();
-            if (tooltipBlock != null) Note("popover row-" + provider, "");
         }
         void Leave()
         {
@@ -546,12 +545,13 @@ internal sealed partial class PanelWindow
             quotaFloat = first;
             Note("hover fold", "");
             PlaceTooltip();
-            if (tooltipBlock != null) Note("popover fold", "");
         }
         var b = Bare(g, "fold", fold.AccessibilityLabel, () =>
         {
-            ToggleFold(fold, gap);
+            // Put the summary away first: once the rows are rebuilt, the first folded one is a row
+            // of the card and the summary's owner would hang that row's popover instead.
             if (Showing()) HideTooltip();
+            ToggleFold(fold, gap);
         }, on =>
         {
             // A plain button on the Mac: the words keep their colour; pointing shows what is folded.
@@ -656,8 +656,12 @@ internal sealed partial class PanelWindow
         HideBand(ref hoverBand);
     }
 
-    /// <summary>What the box will still add (or take away) by the end of its motion, for the panel's target height.</summary>
-    private double FoldPendingHeight => foldMoving ? foldTo - foldNow : 0;
+    /// <summary>
+    /// What the box will still add (or take away) by the end of its motion, for the panel's
+    /// target height; right after a measure, from the height it was laid out at (its margin
+    /// included), so the target does not flicker by a rounded pixel from frame to frame.
+    /// </summary>
+    private double FoldPendingHeight => !foldMoving ? 0 : foldTo - (foldBox is { Parent: not null } box ? box.DesiredSize.Height : foldNow);
 
     /// <summary>A real open: the box is closed and still.</summary>
     private void ResetFold()
@@ -730,16 +734,19 @@ internal sealed partial class PanelWindow
         if (quotaFloat is not { } owner || shownQuota is not { } quota) return;
         FrameworkElement anchor;
         FrameworkElement block;
+        string kind;
         var row = quota.Subscriptions.FirstOrDefault(s => s.Provider == owner);
         if (row != null && quotaRows.TryGetValue(owner, out var entry))
         {
             anchor = entry.Tile;
             block = RowPopover(row);
+            kind = "popover row-" + owner;
         }
         else if (quota.Overview.Remainder is { } fold && quotaFoldAnchor != null && !quotaFoldOpen)
         {
             anchor = quotaFoldAnchor;
             block = FoldPopover(fold);
+            kind = "popover fold";
         }
         else return;
         if (anchor.XamlRoot == null || anchor.ActualWidth <= 0) return;
@@ -762,6 +769,7 @@ internal sealed partial class PanelWindow
         Canvas.SetTop(block, Math.Round(y));
         overlay.Children.Add(block);
         tooltipBlock = block;
+        Note(kind, "");
     }
 
     /// <summary>The raised block every popover sits on (RecentUsageBlockBackground, 8 DIP corners).</summary>

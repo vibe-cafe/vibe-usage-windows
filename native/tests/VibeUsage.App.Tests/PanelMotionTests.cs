@@ -128,6 +128,40 @@ public class PanelMotionTests
         Assert.Equal(back, height + (back - height) * DisclosureSpring.Value(DisclosureSpring.SettlingSeconds, velocity), 6);
     }
 
+    /// <summary>Room for all of it: the card's far edge moves exactly with the box, the spring's bounce included.</summary>
+    [Fact]
+    public void WithRoomTheCardKeepsPaceWithTheBox()
+    {
+        foreach (double t in new[] { 0, .1, .5, 1, 1.006 })
+            Assert.Equal(t, DisclosureSpring.CardShare(897, 1173, 897, 1173, 1500, t), 9);
+    }
+
+    /// <summary>
+    /// Scene 04 at 150 % with 64 DIP (96 px) left above the panel and a 184 DIP (276 px)
+    /// box: the top moves as far as the box has grown, so what is under the box stays
+    /// put, until it meets the edge; then it holds there.
+    /// </summary>
+    [Fact]
+    public void ShortOfRoomTheCardKeepsPaceUntilItMeetsTheEdge()
+    {
+        const double from = 897, cap = 993, wanted = 1173;
+        foreach (double t in new[] { .05, .13, .2, .34 })
+            Assert.Equal((wanted - from) * t, (cap - from) * DisclosureSpring.CardShare(from, cap, from, wanted, cap, t), 9);
+        foreach (double t in new[] { .35, .6, 1, 1.006 })
+            Assert.Equal(1, DisclosureSpring.CardShare(from, cap, from, wanted, cap, t), 9);
+    }
+
+    /// <summary>Folding away from the edge, the card holds there until its content fits, then shrinks with it.</summary>
+    [Fact]
+    public void ClosingFromTheEdgeTheCardHoldsUntilTheContentFits()
+    {
+        const double cap = 993, wantedFrom = 1173, end = 897;
+        Assert.Equal(0, DisclosureSpring.CardShare(cap, end, wantedFrom, end, cap, .2), 9);
+        double share = DisclosureSpring.CardShare(cap, end, wantedFrom, end, cap, .8);
+        Assert.Equal(wantedFrom + (end - wantedFrom) * .8, cap + (end - cap) * share, 9);
+        Assert.Equal(1, DisclosureSpring.CardShare(cap, end, wantedFrom, end, cap, 1), 9);
+    }
+
     [Fact]
     public void WithAnimationsOffADisclosureIsAtItsEndAtOnce()
     {

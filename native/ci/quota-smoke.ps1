@@ -25,7 +25,10 @@ Set-DarkTheme
 
 function Elements([int]$ProcessId) {
     $file = Join-Path $shots 'uia.txt'
+    # Never read the previous read back: a failed one leaves no file and counts as an empty tree.
+    Remove-Item $file -ErrorAction SilentlyContinue
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $ProcessId -OutFile $file 2>&1 | ForEach-Object { Write-Host "uia: $_" }
+    if ($LASTEXITCODE -ne 0) { Write-Host "uia: read exited with $LASTEXITCODE"; return @() }
     if (-not (Test-Path $file)) { return @() }
     return @(Get-Content $file -Encoding utf8 | ForEach-Object {
         $f = $_.Split("`t")
@@ -168,6 +171,30 @@ if ($fold) {
     Pump 1000
     $l = New-LogLines
     Add-Result 'Q12 再点：收起' ((Any $l 'quota fold closed') -and -not (FindButton (Elements $proc.Id) '^Kimi Code，')) $l
+}
+
+# The keyboard on 「其余 5 个」 with its summary up, Enter opens it: the summary goes, and the first
+# folded row (Kimi Code, now a row of the card) does not hang its popover while the keyboard stays
+# on 「其余」. A fresh open, so each popover's first placement is logged.
+Move-Cursor 0 0
+$proc = Start-Scene '04'
+$agy = FindButton (Elements $proc.Id) '^Antigravity / AGY，'
+if ($agy) {
+    ClickOn $agy
+    Pump 600
+    Move-Cursor 0 0
+    Pump 300
+    New-LogLines | Out-Null
+    Key 0x09
+    Pump 600
+    $summary = New-LogLines
+    Key 0x0D
+    Pump 1000
+    $l = New-LogLines
+    Add-Result 'Q12b 键盘停在「其余 5 个」、挂着摘要时回车展开：摘要收起，不换成 Kimi 那一行的浮层' (
+        (Any $summary 'panel popover fold') -and (Any $l 'quota fold opened') -and -not (Any $l 'panel popover row-KimiCode')) @(@($summary) + @($l))
+} else {
+    Add-Result 'Q12b 键盘停在「其余 5 个」、挂着摘要时回车展开（找不到 Antigravity 那一行）' $false
 }
 
 # --- 05: no numbers → the reason in the bar's place and a way out -----------------------------

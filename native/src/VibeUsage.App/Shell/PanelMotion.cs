@@ -113,6 +113,22 @@ internal static class DisclosureSpring
 
     public static bool Settled(double seconds, bool animations) => !animations || seconds >= SettlingSeconds;
 
+    /// <summary>
+    /// The card's share of its way from <paramref name="fromHeight"/> to
+    /// <paramref name="endHeight"/> at spring progress <paramref name="t"/>. It takes
+    /// the height its content wants on the spring (<paramref name="wantedFrom"/> to
+    /// <paramref name="wantedTo"/>, physical px) up to the work area's
+    /// <paramref name="cap"/> (Mac <c>PanelHeightAnimator</c>), so until it meets the cap
+    /// its far edge moves exactly as far as the box has grown, and what is under the box
+    /// stays put. Past its end with the spring it passes 1 a little, never at the cap.
+    /// </summary>
+    public static double CardShare(double fromHeight, double endHeight, double wantedFrom, double wantedTo, double cap, double t)
+    {
+        double height = Math.Min(cap, wantedFrom + (wantedTo - wantedFrom) * t);
+        double span = endHeight - fromHeight;
+        return Math.Abs(span) >= 0.5 ? (height - fromHeight) / span : t;
+    }
+
     // x(t) − 1 = e^(−ζωt) (c1 cos ωd t + c2 sin ωd t), x(0) = 0, x′(0) = velocity.
     private static (double C1, double C2) Coefficients(double velocity) => (-1, (velocity - Zeta * Omega) / DampedOmega);
 }

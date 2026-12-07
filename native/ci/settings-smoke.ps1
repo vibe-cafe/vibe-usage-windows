@@ -28,6 +28,7 @@ function Elements([int]$ProcessId, [string]$Window = $SettingsTitle) {
     $file = Join-Path $shots 'uia.txt'
     Remove-Item $file -ErrorAction SilentlyContinue
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $ProcessId -OutFile $file -WindowName $Window 2>&1 | ForEach-Object { Write-Host "uia: $_" }
+    if ($LASTEXITCODE -ne 0) { Write-Host "uia: read exited with $LASTEXITCODE"; return @() }
     if (-not (Test-Path $file)) { return @() }
     return @(Get-Content $file -Encoding utf8 | ForEach-Object {
         $f = $_.Split("`t")

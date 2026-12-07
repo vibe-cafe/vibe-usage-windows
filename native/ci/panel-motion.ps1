@@ -1,10 +1,12 @@
 # Animated counterpart to panel-opening.ps1. Coordinates below come from
 # desktop pixels; the rect file only supplies the settled reference and click.
 # The default steps run on the 4-subscription scene (「› 详情」); the fold
-# steps run on scene 04 (8 subscriptions, 「› 其余 5 个」) with -SkipGutter.
+# steps run on scene 04 (8 subscriptions, 「› 其余 5 个」) with -SkipGutter;
+# fold-limited runs with the app's screen started -ScreenTopDip lower
+# (--test-screen-top), so the box needs more room than is left above.
 param([int[]]$Rect, [IntPtr]$PanelHandle, [double]$Scale, [int]$IconX, [int]$IconY, [string]$Prefix,
     [string[]]$Steps = @('open', 'expand', 'collapse', 'reverse', 'close', 'snap-open', 'snap-expand', 'snap-collapse', 'snap-close'),
-    [switch]$SkipGutter)
+    [switch]$SkipGutter, [int]$ScreenTopDip = 0)
 
 $workArea = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $reference = [System.Drawing.Rectangle]::new($Rect[0], $Rect[1], $Rect[2], $Rect[3])
@@ -50,12 +52,17 @@ try {
             Move-Cursor ($reference.X + [int](48 * $Scale)) ($reference.Bottom - [int](64 * $Scale))
         } elseif ($disclosure -eq 'collapse') {
             Move-Cursor ($reference.X + [int](48 * $Scale)) ($expandedTop + $reference.Height - [int](64 * $Scale))
-        } elseif ($disclosure -eq 'fold-expand') {
+        } elseif ($disclosure -in 'fold-expand', 'fold-limited') {
             Move-Cursor ($reference.X + [int](68 * $Scale)) ($reference.Top + [int](211 * $Scale))
         } elseif ($disclosure -eq 'fold-collapse') {
             Move-Cursor ($reference.X + [int](68 * $Scale)) ($foldTop + [int](211 * $Scale))
         } else { Move-Cursor $IconX $IconY }
         $capture = [PanelFrameSampler]::new($area, $reference, $Scale, $hostRect, $hidden)
+        if ($step -eq 'fold-limited') {
+            # Under the box: the curve's foot, its axis and the 「› 详情」 row (50 to 130 DIP above the bottom).
+            $capture.Watch([System.Drawing.Rectangle]::FromLTRB(($reference.Left + [int](24 * $Scale)), ($reference.Bottom - [int](130 * $Scale)),
+                ($reference.Right - [int](24 * $Scale)), ($reference.Bottom - [int](50 * $Scale))))
+        }
         try {
             $capture.Tap($down, $up, ($step -eq 'reverse'), $pumpEvents)
             $last = $capture.Bounds[$capture.Bounds.Count - 1]
@@ -124,6 +131,25 @@ try {
                 $target = [VuNative]::RootAt(($reference.X + [int]($reference.Width / 2)), $detailY)
                 $expected = if ($step -like '*expand') { $PanelHandle } else { $back.Handle }
                 Add-Result "$name $step 原上方空白的命中窗口随卡片变化" ($target -eq $expected) @("y=$detailY root=$target expected=$expected")
+            }
+            if ($step -eq 'fold-limited') {
+                # The work area's usable top: the app's moved screen top plus its 8 DIP inset.
+                $edgeTop = $workArea.Top + [Math]::Round($ScreenTopDip * $Scale) + [Math]::Round(8 * $Scale)
+                $atEdge = -not $last.IsEmpty -and [Math]::Abs($last.Top - $edgeTop) -le 1
+                # Frames with the top on its way: off the reference, not yet at the edge.
+                $before = @(for ($i = 1; $i -lt $capture.Bounds.Count; $i++) {
+                    $b = $capture.Bounds[$i]
+                    if (-not $b.IsEmpty -and $b.Top -lt $reference.Top - 1 -and $b.Top -gt $edgeTop + 2) { $i }
+                })
+                # Half a percent of the band's pixels may differ after the best shift of up to 2 px.
+                $limit = [int](0.005 * ($reference.Width - 48 * $Scale) * (80 * $Scale))
+                $clicked = Any (New-LogLines) 'quota fold opened'
+                $slid = @($before | Where-Object { $capture.BandMoved[$_] -gt $limit })
+                $worst = if ($before.Count) { ($before | ForEach-Object { $capture.BandMoved[$_] } | Measure-Object -Maximum).Maximum } else { 0 }
+                Add-Result '其余 上方空间不够时：顶边长到工作区上沿停住' ($clicked -and $atEdge -and $before.Count -ge 2) @(
+                    "clicked=$clicked last=$last edge top=$edgeTop reference top=$($reference.Top) frames on the way=$($before.Count)")
+                Add-Result '其余 上方空间不够时：碰边以前，盒子下面的内容在屏幕上不动' ($before.Count -ge 2 -and $slid.Count -eq 0) @(
+                    "frames on the way=$($before.Count) moved=$($slid.Count) worst=$worst px limit=$limit px (2 px shift allowed)")
             }
             if ($step -in 'snap-expand', 'snap-collapse', 'snap-fold-expand', 'snap-fold-collapse') {
                 # Animations off (Mac: 减少动态效果), the panel takes its other height in one step.
