@@ -179,13 +179,14 @@ Shot 'appearance-quotas-off'
 
 # 浅色 / 深色 / 跟随系统: a choice repaints at once; following the system tracks Windows' app mode live.
 # The log names no values, so the screenshot's sidebar tells light from dark.
-function Test-LightShot([string]$Name) {
+# Light or dark from one background pixel (all three channels): the settings sidebar by default.
+function Test-LightShot([string]$Name, [double]$X = 90 / 702, [double]$Y = 0.7) {
     $file = Join-Path $shots "$Name.png"
     if (-not (Test-Path $file)) { return $null }
     $bmp = [Drawing.Bitmap]::new($file)
     try {
-        $p = $bmp.GetPixel([int]($bmp.Width * 90 / 702), [int]($bmp.Height * 0.7))
-        Write-Host "$Name sidebar pixel $($p.R),$($p.G),$($p.B)"
+        $p = $bmp.GetPixel([int]($bmp.Width * $X), [int]($bmp.Height * $Y))
+        Write-Host "$Name background pixel $($p.R),$($p.G),$($p.B)"
         return ($p.R + $p.G + $p.B) -gt 450
     } finally { $bmp.Dispose() }
 }
@@ -289,6 +290,30 @@ $login = Ctl $ui '^登录 Cursor$'
 $rect = Read-Numbers $rectFile
 Add-Result 'S19 面板 Cursor 那一行的「去登录」：设置停在订阅配额，展开的登录按钮在窗口内' ((Ctl $ui '^收起 Cursor$') -and $login -and $rect -and $login.Y -ge $rect[2] -and ($login.Y + $login.H) -le ($rect[2] + $rect[4])) $l
 Shot 'from-cursor-card'
+
+# The open panel follows Windows' app mode live too (跟随系统): the header's background, light then dark again.
+Stop-App
+Remove-Item $panelRect -ErrorAction SilentlyContinue
+$proc = Start-App @('--fake-backend', '--test-pin', '--test-demo=01', '--test-appearance=system', "--test-rect-file=$panelRect", "--test-log-dir=$logDir")
+$end = [DateTime]::UtcNow.AddSeconds(15)
+while (-not (Test-Path $panelRect) -and [DateTime]::UtcNow -lt $end) { Pump 200 }
+Pump 1500
+function PanelShot([string]$Name) {
+    $n = Read-Numbers $panelRect
+    if ($n) { Save-Window $n[0] @([int]$n[1], [int]$n[2], [int]$n[3], [int]$n[4]) (Join-Path $shots "$Name.png") | Out-Null }
+}
+New-LogLines | Out-Null
+PanelShot 'panel-system-dark'
+Set-RunnerTheme -Light
+Pump 1500
+PanelShot 'panel-system-light'
+Set-DarkTheme
+Pump 1500
+PanelShot 'panel-system-dark-again'
+$l = New-LogLines
+Add-Result 'S19b 面板开着、跟随系统：Windows 切到浅色再切回深色，面板当场跟着变' (
+    (Test-LightShot 'panel-system-dark' 0.5 0.035) -eq $false -and (Test-LightShot 'panel-system-light' 0.5 0.035) -eq $true -and
+    (Test-LightShot 'panel-system-dark-again' 0.5 0.035) -eq $false -and (Count $l 'appearance: system theme changed') -ge 2) $l
 if ((Get-Content $log -Encoding utf8 | Where-Object { $_ -match 'unhandled|launch failed' }).Count -gt 0) { Add-Result 'S20 日志里没有未处理的异常' $false }
 $valuePattern = 'settings:?.* (?:on|off)$|settings.*egress.*\b(?:Auto|Pause|Allow)\b|settings.*zcode region.*\b(?:BigModel|ZAi)\b|fixturekey|WDJB-MJHT'
 Add-Result 'S21 外壳日志不含开关值、出口策略、ZCode 区域、样例 Key 或验证码' (-not (Select-String -Path $log -Pattern $valuePattern -Quiet))

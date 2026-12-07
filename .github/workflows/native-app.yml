@@ -250,6 +250,10 @@ jobs:
         if: matrix.percent == 100 || steps.dpi.outputs.scaled == 'true'
         shell: pwsh
         run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag ${{ matrix.percent }} -Files 'DemoScenes.Quota.cs'
+      - name: A few 订阅配额 scenes in light at 150 %
+        if: always() && matrix.percent == 150 && steps.dpi.outputs.scaled == 'true'
+        shell: pwsh
+        run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag 150 -Files 'DemoScenes.Quota.cs' -Only '01,05,07,09' -Name quota-light -Light
       - name: 订阅配额 driven by pointer and keyboard
         if: always() && matrix.percent == 100
         shell: pwsh
@@ -497,13 +501,16 @@ jobs:
               if ($LASTEXITCODE -ne 0) { $failed++ }
             } catch { Write-Host "::error::$tag %: $_"; $failed++ }
           }
-          # Light: the 100 % light screenshots of the quota and usage jobs beside the Mac's light set.
+          # Light: the quota and usage jobs' light screenshots (every scene at 100 %, a few at 150 %) beside the Mac's light set.
           "### Windows beside Mac (new style, light)" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
-          try {
-            $dirs = @("C:\vu\win\native-quota-100\quota-light-100", "C:\vu\win\native-usage-100\usage-light-100")
-            ./native/ci/panel-compare.ps1 -WinDir $dirs -MacDir C:\vu\mac\panel-light -OutDir "C:\vu\out\panel-compare-light-100" -Tag 100 -Label 'Mac 新版浅色'
-            if ($LASTEXITCODE -ne 0) { $failed++ }
-          } catch { Write-Host "::error::light: $_"; $failed++ }
+          foreach ($tag in 100, 150) {
+            $dirs = @("C:\vu\win\native-quota-$tag\quota-light-$tag", "C:\vu\win\native-usage-$tag\usage-light-$tag") | Where-Object { Test-Path -LiteralPath $_ }
+            if (-not $dirs) { Write-Host "::warning::no light screenshots at $tag %, skipped"; continue }
+            try {
+              ./native/ci/panel-compare.ps1 -WinDir $dirs -MacDir C:\vu\mac\panel-light -OutDir "C:\vu\out\panel-compare-light-$tag" -Tag $tag -Label 'Mac 新版浅色'
+              if ($LASTEXITCODE -ne 0) { $failed++ }
+            } catch { Write-Host "::error::light $tag %: $_"; $failed++ }
+          }
           if ($failed -gt 0) { exit 1 }
       - uses: actions/upload-artifact@v7
         if: always()
