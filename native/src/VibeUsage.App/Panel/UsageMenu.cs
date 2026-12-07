@@ -39,13 +39,14 @@ internal sealed partial class PanelWindow
 
     // -- title row ---------------------------------------------------------------------------
 
-    private FrameworkElement UsageControls(DateTimeOffset now)
+    /// <param name="titleRoom">What the subscription chip takes beside the title.</param>
+    private FrameworkElement UsageControls(DateTimeOffset now, double titleRoom = 0)
     {
         var chips = model.Panel.Chips(model.Enabled, model.UsageNames);
         // With many conditions the quick periods not in effect step aside (the time submenu still has them).
         var full = Conditions(chips);
         full.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        double room = Theme.PanelWidth - 2 * Theme.CardInset - 2 * Theme.CardPadding - 64 - 26 + 7;
+        double room = Theme.PanelWidth - 2 * Theme.CardInset - 2 * Theme.CardPadding - 64 - 26 + 7 - titleRoom;
         var conditions = full.DesiredSize.Width <= room ? full : Conditions(chips, room);
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2, Margin = new Thickness(0, 0, -7, 0) };
         row.Children.Add(conditions);
@@ -65,8 +66,9 @@ internal sealed partial class PanelWindow
             row.Children.Add(Chip(p.Label, mono: p.Period != Period.Today, on: range == p, "period-" + p.Label, () => SelectPeriod(period)));
         }
         bool hasConditions = range.Period == Period.Custom || chips.Chips.Count > 0;
+        // A little air, no rule, between the periods and the conditions (Mac #270).
         if (periods.Length > 0 && (allPeriods || hasConditions))
-            row.Children.Add(new Rectangle { Width = 1, Height = 12, Fill = Theme.Solid(Theme.TextC(0.16)), Margin = new Thickness(4, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
+            row.Children.Add(new Grid { Width = 3 });
         if (range.Period == Period.Custom)
             row.Children.Add(Chip(range.ChipLabel, mono: true, on: true, "chip-custom", () => OpenMenu("time")));
         double chipWidth = 140;
@@ -84,6 +86,36 @@ internal sealed partial class PanelWindow
             row.Children.Add(b);
         }
         return row;
+    }
+
+    /// <summary>
+    /// 「Codex ×」 beside the title while 近期消耗 counts the subscription picked in
+    /// 订阅配额 (Mac <c>ModernFilterChip</c>): its mark, its name and a × back to all.
+    /// Only with more than one subscription, where a pick exists.
+    /// </summary>
+    private FrameworkElement? SubscriptionChip()
+    {
+        var enabled = model.Enabled;
+        if (enabled.Count <= 1 || model.Panel.SelectedSubscription is not { } provider || !enabled.Contains(provider)) return null;
+        var name = provider.DisplayName();
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5, Height = 20 };
+        var mark = QuotaIcons.Glyph(provider, 11, Theme.Text);
+        mark.Width = mark.Height = 11 * ProviderMarks.DrawnSize(provider, 22) / 18;
+        mark.VerticalAlignment = VerticalAlignment.Center;
+        row.Children.Add(mark);
+        row.Children.Add(Theme.AtBaseline(Theme.T(name, 12, Face.Text, Wt.Medium, Theme.Strong), Theme.BaselineIn(20, (12, Face.Text))));
+        var cross = Icons.Fluent(Icons.Cancel, 7.5, Theme.Secondary);
+        cross.FontWeight = Microsoft.UI.Text.FontWeights.Bold;
+        var crossBox = new Grid { Width = 12, Height = 12, Background = Theme.Transparent };
+        crossBox.Children.Add(cross);
+        var clear = Bare(crossBox, "subscription-clear", $"取消只看{name}", () => model.Select(null),
+            Lights(Theme.Secondary, b => cross.Foreground = b), "看全部");
+        row.Children.Add(clear);
+        return new Border
+        {
+            Height = 20, CornerRadius = new CornerRadius(10), Padding = new Thickness(7, 0, 4, 0),
+            Background = Theme.Chip, Child = row, VerticalAlignment = VerticalAlignment.Center,
+        };
     }
 
     private void SelectPeriod(UsageRange range)

@@ -164,6 +164,7 @@ public sealed class DemoUsage(DemoScene scene, DateTimeOffset now, TimeZoneInfo 
             for (int i = 0; i < slots.Count; i++)
             {
                 var (start, cost) = slots[i];
+                if (scene.OnlyActiveHour is int hour && TimeZoneInfo.ConvertTime(start, zone).Hour != hour) continue;
                 long active = today && scene.PeakAtMidnight ? Math.Min(3_600, (long)(cost * 26))
                     : today ? TodayActive[i]
                     : range.Hourly ? Math.Min(3_600, (long)(cost * 300))
@@ -261,11 +262,13 @@ public sealed class DemoUsage(DemoScene scene, DateTimeOffset now, TimeZoneInfo 
         return list;
     }
 
-    private JsonArray PanelBuckets(UsageQuery query)
+    private JsonArray PanelBuckets(UsageQuery query) => PanelBuckets(query, Lines);
+
+    private JsonArray PanelBuckets(UsageQuery query, Line[] lines)
     {
         var starts = BucketStarts(query);
         var buckets = new JsonArray();
-        foreach (var line in Lines)
+        foreach (var line in lines)
         {
             var weights = starts.Select((_, i) => 1.0 + (i * 7 + line.Model.Length) % 5).ToArray();
             double sum = weights.Sum();
@@ -290,6 +293,12 @@ public sealed class DemoUsage(DemoScene scene, DateTimeOffset now, TimeZoneInfo 
     public JsonObject Response(UsageQuery query)
     {
         bool recent = scene.Usage == DemoUsageSet.Recent;
+        // Mac 63: the 30-day read answers today's split scaled to the scene's spend (none: Token without cost).
+        if (recent && scene.ThirtyDaySpend is double spend && query is UsageQuery.Days { Count: 30 })
+        {
+            var scaled = PanelBuckets(query, TodayLines("claude-opus-5-5").Select(l => l with { Cost = l.Cost * spend / 41.20 }).ToArray());
+            return new JsonObject { ["buckets"] = scaled, ["hasAnyData"] = scaled.Count > 0, ["names"] = PanelNames.DeepClone() };
+        }
         var buckets = scene.EmptyUsage ? new JsonArray() : recent ? RecentBuckets(query) : PanelBuckets(query);
         return new JsonObject
         {

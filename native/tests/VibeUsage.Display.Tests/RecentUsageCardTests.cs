@@ -17,7 +17,7 @@ public class RecentUsageCardTests
         Assert.Equal(FiguresState.Faded, Show(Week, null, true).State);
         var failed = Show(Week, null, false);
         Assert.Equal(FiguresState.Unavailable, failed.State);
-        Assert.Equal("—", new RecentUsageFigures(failed.Snapshot?.Total, null, new()).Text(RecentRow.Cost));
+        Assert.Equal("—", new RecentUsageFigures(failed.Snapshot?.Total, null, new()).Text(Hero.Cost));
         Assert.Equal(FiguresState.Loading, Show(Week, null, true).State);
     }
 
@@ -47,10 +47,10 @@ public class RecentUsageCardTests
         LoadedActivity Reading(ActivityReadKey key, int minutes) => new(key, new(new(minutes * 60, minutes * 120, 2), [], Now.AddYears(-1), Now, true, Zone));
         var earlier = Reading(old, 9);
         RecentUsageFigures Figures(LoadedActivity loaded) => new(null, loaded.For(selected)?.Summary, new());
-        Assert.Equal("—", Figures(earlier).Text(RecentRow.ActiveTime));
-        Assert.Equal("—", Figures(earlier).Text(RecentRow.WorkTime));
+        Assert.Equal("—", Figures(earlier).Text(Hero.ActiveTime));
+        Assert.Equal("—", Figures(earlier).WorkTimeText);
         var fresh = Figures(Reading(selected, 17));
-        Assert.Equal("17m", fresh.Text(RecentRow.ActiveTime));
-        Assert.Equal("34m", fresh.Text(RecentRow.WorkTime));
+        Assert.Equal(("0.3h", "17m"), (fresh.Text(Hero.ActiveTime), fresh.ExactActive));
+        Assert.Equal("34m", fresh.WorkTimeText);
     }
 }

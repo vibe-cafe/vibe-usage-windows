@@ -269,13 +269,23 @@ internal sealed partial class PanelWindow
 
     // -- cards ----------------------------------------------------------------------------------
 
-    /// <summary>Mac <c>ModernCard</c>: 20 DIP title row (13 semibold, secondary) with an optional control at its right edge, the body 8 below.</summary>
+    /// <summary>Mac <c>ModernCard</c>: 20 DIP title row (13 semibold, secondary) with an optional control at its right edge, the body 16 below (12-04 design).</summary>
     /// <param name="underlay">When given, lies behind the whole card interior (padding included), for highlights that reach past the body.</param>
-    private static Grid CardFrame(string title, UIElement body, FrameworkElement? accessory = null, Canvas? underlay = null)
+    /// <param name="titleAccessory">A small part 8 DIP after the title (近期消耗's 「Codex ×」).</param>
+    private static Grid CardFrame(string title, UIElement body, FrameworkElement? accessory = null, Canvas? underlay = null,
+        FrameworkElement? titleAccessory = null)
     {
-        var stack = new StackPanel { Spacing = 8 };
+        var stack = new StackPanel { Spacing = 16 };
         var titleRow = new Grid { Height = 20 };
-        titleRow.Children.Add(Theme.AtBaseline(Theme.T(title, 13, Face.Text, Wt.SemiBold, Theme.Secondary), Theme.BaselineIn(20, (13, Face.Text))));
+        var titleText = Theme.AtBaseline(Theme.T(title, 13, Face.Text, Wt.SemiBold, Theme.Secondary), Theme.BaselineIn(20, (13, Face.Text)));
+        if (titleAccessory == null) titleRow.Children.Add(titleText);
+        else
+        {
+            var lead = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Left };
+            lead.Children.Add(titleText);
+            lead.Children.Add(titleAccessory);
+            titleRow.Children.Add(lead);
+        }
         if (accessory != null)
         {
             accessory.HorizontalAlignment = HorizontalAlignment.Right;

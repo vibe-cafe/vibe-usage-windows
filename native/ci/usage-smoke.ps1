@@ -1,7 +1,8 @@
 # Drives 近期消耗 and 展开详情 with real (injected) pointer and keyboard input
 # on the fake backend and judges each step from the app's log and UI
 # Automation (what Narrator reads): Narrator names, picking a period, the
-# big number's unit, making a row the big number, the curve's hover, the
+# curve figure's unit, picking another figure (缓存 too), the curve's hover,
+# the subscription chip's ×, the
 # filter menu (a tool, Esc closing only the menu), custom dates, 展开详情,
 # a card's Token / 费用 switch, 「其余 N 个」 and a click outside it, and the
 # tool locked inside a subscription. Runner only (see common.ps1).
@@ -57,21 +58,20 @@ function Start-Scene([string]$Scene) {
     return $p
 }
 
-# --- 134a: today ----------------------------------------------------------------------------
-$proc = Start-Scene '134a'
+# --- win-usage-today: today ----------------------------------------------------------------
+$proc = Start-Scene 'win-usage-today'
 $ui = Elements $proc.Id
 $ui | Where-Object { $_.Type -eq 'Button' } | ForEach-Object { Write-Host ("  {0}  ({1},{2} {3}x{4}) enabled={5}" -f $_.Name, $_.X, $_.Y, $_.W, $_.H, $_.Enabled) }
-$names = @('^预估费用 \$41\.20$', '^Token 65\.5M$', '^活跃 3h 12m$', '^今天$', '^24H$', '^7D$', '^30D$', '^90D$', '^筛选$', '^展开详情$')
+$names = @('^预估费用 \$41\.2$', '^总 Token 65\.5M$', '^缓存 Token 62\.5M$', '^活跃时长 3\.2h$', '^今天$', '^24H$', '^7D$', '^30D$', '^90D$', '^筛选$', '^展开详情$')
 $missing = @($names | Where-Object { -not (Find $ui $_) })
-Add-Result "U1 讲述人名字：大数字、小数字、周期、筛选、展开详情都在，缺 $($missing.Count) 个" ($missing.Count -eq 0) $missing
+Add-Result "U1 讲述人名字：四个数字、周期、筛选、展开详情都在，缺 $($missing.Count) 个" ($missing.Count -eq 0) $missing
 $texts = @($ui | Where-Object { $_.Type -eq 'Text' } | ForEach-Object { $_.Name })
-Add-Result 'U2 当日数字照 Mac 样例：$ 41.20、65.5M、3h 12m、4h 28m，坐标 9:00 和「现在」' ((@('$ 41.20', '65.5M', '3h 12m', '4h 28m', '现在', '$9.4') | Where-Object { $texts -notcontains $_ }).Count -eq 0) ($texts | Select-Object -First 30)
+Add-Result 'U2 当日数字照 Mac 样例：一位小数 $ 41.2、65.5 M、62.5 M、3.2 h，峰值 $9.4，坐标「现在」' ((@('$ 41.2', '65.5 M', '62.5 M', '3.2 h', '现在', '$9.4') | Where-Object { $texts -notcontains $_ }).Count -eq 0) ($texts | Select-Object -First 30)
 
-# The curve's hover.
-$tokenRow = FindButton $ui '^Token 65\.5M$'
+# The curve's hover: the curve starts 64 DIP under the figures' top and runs the card's width.
 $hero = Find $ui '^预估费用 '
 if ($hero) {
-    Move-Cursor ($hero.X + 520 * 0.55) ($hero.Y + 60)
+    Move-Cursor ($hero.X + 250) ($hero.Y + 120)
     Pump 900
     $l = New-LogLines
     Add-Result 'U3 鼠标停在曲线上：吸到一格并出提示' (Any $l 'panel hover curve-slot') $l
@@ -91,21 +91,26 @@ if ($week) {
     Shot 'cost-roll-after'
     $hero = Find (Elements $proc.Id) '^预估费用 '
 }
-# The big number's unit, then Token as the big number.
+# The curve figure's unit, then 缓存 and Token as the curve.
 Tap $hero
 $l = New-LogLines
 $ui = Elements $proc.Id
-Add-Result 'U4 点大数字：费用换成人民币' ((Any $l 'usage unit cny=True') -and [bool](Find $ui '^预估费用 ¥288\.40$')) $l
-Tap (FindButton $ui '^Token 65\.5M$')
+Add-Result 'U4 点曲线画的数字：费用换成人民币' ((Any $l 'usage unit cny=True') -and [bool](Find $ui '^预估费用 ¥288\.4$')) $l
+Tap (FindButton $ui '^缓存 Token 62\.5M$')
 $l = New-LogLines
 $ui = Elements $proc.Id
-Add-Result 'U5 点小数字 Token：Token 当大数字' ((Any $l 'usage hero Token') -and [bool](Find $ui '^总 Token 65\.5M$')) $l
+Add-Result 'U4b 点缓存：曲线画缓存' (Any $l 'usage hero Cached') $l
+Shot 'cached-curve'
+Tap (FindButton $ui '^总 Token 65\.5M$')
+$l = New-LogLines
+$ui = Elements $proc.Id
+Add-Result 'U5 点 Token：曲线画 Token' ((Any $l 'usage hero Token') -and [bool](FindButton $ui '^总 Token 65\.5M$')) $l
 # A period.
 Tap (FindButton $ui '^7D$')
 Pump 600
 $l = New-LogLines
 $ui = Elements $proc.Id
-Add-Result 'U6 点 7D：读 7 天，数字换成这 7 天的' ((Any $l 'usage period 7D') -and [bool](Find $ui '^总 Token 426M$')) $l
+Add-Result 'U6 点 7D：读 7 天，数字换成这 7 天的' ((Any $l 'usage period 7D') -and [bool](Find $ui '^总 Token 426\.1M$')) $l
 Shot 'period-7d'
 
 # The filter menu: a tool, then Esc closes only the menu.
@@ -161,6 +166,16 @@ if ($n) { Click ([int]$n[1] + 60) ([int]$n[2] + 30); Pump 700 }
 $l = New-LogLines
 Add-Result 'U13 点列表以外：列表收起，这一下照常落到下面' (Any $l 'remainder Model closed \(outside\)') $l
 
+# --- The subscription chip: 「Codex ×」 beside the title, × back to all --------------------------
+$proc = Start-Scene 'win-usage-subscription-active'
+$ui = Elements $proc.Id
+$clear = FindButton $ui '^取消只看Codex$'
+Shot 'subscription-chip'
+Tap $clear
+$l = New-LogLines
+$ui = Elements $proc.Id
+Add-Result 'U17 订阅胶囊：标题旁「Codex ×」，点 × 回到全部' ([bool]$clear -and (Any $l 'click subscription-clear') -and -not (FindButton $ui '^取消只看Codex$')) $l
+
 # --- Inside a subscription the tool is locked -------------------------------------------------
 $proc = Start-Scene '131a'
 $ui = Elements $proc.Id
@@ -173,7 +188,7 @@ Add-Result 'U14 点进 Codex：工具一行锁在 Codex，点不了' ([bool]$too
 Shot 'locked-tool'
 
 # The text in all three surfaces keeps the end of a long terminal name.
-$proc = Start-Scene '134-long-terminal'
+$proc = Start-Scene 'win-usage-long-terminal'
 $hostName = 'build-server-shanghai-02.internal'
 $hostPattern = [regex]::Escape($hostName)
 $ui = Elements $proc.Id
@@ -193,6 +208,6 @@ Add-Result 'U16 终端长名称：菜单选项、当前值和胶囊都保留尾�
 Stop-App
 $all = if (Test-Path $log) { @(Get-Content $log -Encoding utf8) } else { @() }
 $bad = @($all | Where-Object { $_ -match 'unhandled|launch failed|backend: native' })
-Add-Result 'U15 整个过程走假后端、没有未处理的异常' ($bad.Count -eq 0 -and [bool]($all | Where-Object { $_ -match 'backend: fake \(134a\)' })) $bad
+Add-Result 'U15 整个过程走假后端、没有未处理的异常' ($bad.Count -eq 0 -and [bool]($all | Where-Object { $_ -match 'backend: fake \(win-usage-today\)' })) $bad
 Write-Summary (Join-Path $OutDir 'usage-smoke-results.json')
 if ($script:Results | Where-Object { -not $_.Pass }) { exit 1 }

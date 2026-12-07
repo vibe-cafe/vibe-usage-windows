@@ -14,6 +14,8 @@ public sealed class RecentUsageChart
     public IReadOnlyList<AxisTick> Ticks { get; }
     public bool HasKnownPoints => Curve.Count > 0;
     public double Peak { get; }
+    /// <summary>Where the first positive maximum sits (0–1); null for a flat zero or unknown series, which has no peak label.</summary>
+    public double? PeakX { get; }
     public string PeakLabel { get; }
     public string StartLabel { get; }
     public string EndLabel { get; }
@@ -44,18 +46,22 @@ public sealed class RecentUsageChart
                 {
                     rows.Add(new("活跃", RecentUsageNumber.Duration(time.ActiveSeconds)));
                     if (time.WorkSeconds > 0) rows.Add(new("AI 工时", RecentUsageNumber.Duration(time.WorkSeconds)));
-                    if (time.ParallelText is { } parallel) rows.Add(new("平均同时", parallel));
+                    if (time.ParallelValue is { } parallel) rows.Add(new("平均并行", parallel));
                 }
                 tips.Add(new(period, time == null ? "—" : null, rows));
             }
             else
             {
                 var a = snapshot.Series[i];
-                hover.Add(new(x, metric == Hero.Cost ? a.Cost : a.TotalTokens));
+                hover.Add(new(x, metric switch { Hero.Cost => a.Cost, Hero.Cached => a.Cached, _ => a.TotalTokens }));
                 string Tokens(long n) => RecentUsageNumber.Tokens(n, units.UsesChineseTokens);
-                tips.Add(metric == Hero.Cost ? new(period, RecentUsageNumber.Cost(a.Cost, units.UsesCny), [])
-                    : new(period, null, [new("总 Token", Tokens(a.TotalTokens)), new("输出", Tokens(a.Output)),
-                        new("输入", Tokens(a.Input)), new("缓存", Tokens(a.Cached))]));
+                tips.Add(metric switch
+                {
+                    Hero.Cost => new(period, RecentUsageNumber.Cost(a.Cost, units.UsesCny), []),
+                    Hero.Cached => new(period, Tokens(a.Cached), []),
+                    _ => new(period, null, [new("总 Token", Tokens(a.TotalTokens)), new("输出", Tokens(a.Output)),
+                        new("输入", Tokens(a.Input)), new("缓存", Tokens(a.Cached))]),
+                });
             }
         }
         HoverPoints = hover;
@@ -64,7 +70,9 @@ public sealed class RecentUsageChart
         if (hover.FirstOrDefault() is { IsKnown: true, X: > 0 } first)
             curve.Insert(0, new(0, grid.Range.Period == Period.RollingDay ? first.Value : 0));
         Curve = curve;
-        Peak = curve.Select(p => p.Value).DefaultIfEmpty().Max();
+        var highest = curve.Count == 0 ? null : curve.Aggregate((best, p) => p.Value > best.Value ? p : best);
+        Peak = highest?.Value ?? 0;
+        PeakX = Peak > 0 ? highest!.X : null;
         PeakLabel = AxisLabel(Peak, metric, units);
         StartLabel = slots.Count > 0 ? labels.Start(slots[0]) : "";
         EndLabel = slots.Count > 0 ? labels.End(slots[^1]) : "";
@@ -88,7 +96,7 @@ public sealed class RecentUsageChart
     {
         var invariant = CultureInfo.InvariantCulture;
         if (metric == Hero.ActiveTime) return RecentUsageNumber.Duration((long)Math.Round(value));
-        if (metric == Hero.Token)
+        if (metric is Hero.Token or Hero.Cached)
         {
             var text = RecentUsageNumber.Tokens((long)Math.Round(value), units.UsesChineseTokens);
             if (!"KMB".Contains(text[^1])) return text;

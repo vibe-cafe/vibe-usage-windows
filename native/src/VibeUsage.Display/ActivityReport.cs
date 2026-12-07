@@ -38,7 +38,11 @@ public sealed record LoadedActivity(ActivityReadKey Key, ActivityReport Report)
 
 public sealed record ActivityTime(long ActiveSeconds, long WorkSeconds, double? Parallel)
 {
-    public string? ParallelText => Parallel is double p ? p.ToString("0.#", CultureInfo.InvariantCulture) + " 个" : null;
+    private string? ParallelCount => Parallel is double p ? p.ToString("0.#", CultureInfo.InvariantCulture) : null;
+    /// <summary>The hover over 活跃 (Mac #257): 「平均并行 1.8 个 AI」.</summary>
+    public string? ParallelText => ParallelCount is { } n ? $"平均并行 {n} 个 AI" : null;
+    /// <summary>The value beside 「平均并行」 in the curve's activity hover: 「1.8 个」.</summary>
+    public string? ParallelValue => ParallelCount is { } n ? n + " 个" : null;
 }
 public sealed record ActivityPeriod(DateTimeOffset Start, long ActiveSeconds, long WorkSeconds);
 
@@ -64,7 +68,7 @@ public sealed class ActivityReport
         }
         Summary = totals;
         var parts = new List<string>();
-        if (totals.ParallelText is { } text) parts.Add("平均同时 " + text);
+        if (totals.ParallelText is { } text) parts.Add(text);
         if (partial) parts.Add(UsageRange.LocalDate(firstRecorded.Value, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + " 之前的记录无法重算");
         PanelHelp = string.Join(" · ", parts);
     }

@@ -527,6 +527,14 @@ internal sealed partial class AppModel
         }
     }
 
+    /// <summary>A click on one of 近期消耗's four figures: the selected one switches its unit, another becomes the curve (Mac <c>clickFigure</c>).</summary>
+    public void ClickFigure(Hero metric)
+    {
+        if (Classic) return;
+        if (metric == Panel.Hero) ToggleHeroUnit();
+        else _ = SetHeroAsync(metric);
+    }
+
     public void ToggleHeroUnit()
     {
         Panel.ToggleHeroUnit();

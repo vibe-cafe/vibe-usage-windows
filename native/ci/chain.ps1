@@ -48,9 +48,10 @@ $assetHost = 'release-assets.githubusercontent.com'
 $updateFeed = Join-Path $OutDir 'update-feed'
 $HttpsHosts = @('chatgpt.com', 'github.com', 'registry.npmjs.org', $assetHost)
 $Ours = @('vibe-usage-app.exe', 'node.exe')
-# What the fake service returns for today (fake_vibecafe.py), as the panel shows it.
-$ExpectedCost = '$ 12.34'
-$ExpectedTokens = '4.2M'
+# What the fake service returns for the last 24 hours, the new panel's period at start
+# (fake_vibecafe.py: today's buckets only), as the panel's figures read (one decimal).
+$ExpectedCost = '$ 12.3'
+$ExpectedTokens = '4.2 M'
 
 # ConvertFrom-Json may already have turned the ISO stamp into a DateTime.
 function Get-Stamp($Value) {
@@ -294,7 +295,7 @@ try {
 
     # The panel with what the fake service returned (a start of the exe opens it).
     $startupActivity = @($fakeA | Where-Object path -eq '/api/usage/activity')
-    Add-Result 'P0 自启和面板预热只读今天一次用量和一次时长' ($usageAtFake.Count -eq 1 -and $startupActivity.Count -eq 1 -and @($fakeA | Where-Object period -ne 'today').Count -eq 0)
+    Add-Result 'P0 自启和面板预热只读 24H 一次用量和一次时长' ($usageAtFake.Count -eq 1 -and $startupActivity.Count -eq 1 -and @($fakeA | Where-Object period -ne '1').Count -eq 0)
     Focus-Form
     $openedAt = Get-Date
     Start-App @("--test-data-dir=$dataA", "--test-log-dir=$logA") | Out-Null
@@ -307,11 +308,11 @@ try {
     $costShown = [bool]($texts | Where-Object { $_ -ceq $ExpectedCost })
     $tokensShown = [bool]($texts | Where-Object { $_ -ceq $ExpectedTokens })
     Add-Result "P1 面板打开并画出假服务的当日用量：金额 $ExpectedCost $(if ($costShown) { '在' } else { '不在' })，Token $ExpectedTokens $(if ($tokensShown) { '在' } else { '不在' })" ((Any $l 'show source=Relaunch') -and $costShown -and $tokensShown -and [bool]$n) $l
-    Add-Result 'P1a 近期消耗显示假服务返回的活跃时长和 AI 工时' (('37m' -cin $texts) -and ('1h 14m' -cin $texts))
+    Add-Result 'P1a 近期消耗显示假服务返回的活跃时长（37 分钟写 0.6h）' ('0.6 h' -cin $texts)
     $readsOnOpen = @(Read-Jsonl $fakeLog $openedAt)
-    $prefetch = @($readsOnOpen | Where-Object period -ne 'today')
+    $prefetch = @($readsOnOpen | Where-Object period -ne '1')
     $pairs = @($prefetch | ForEach-Object { "$($_.path) $($_.period)" } | Sort-Object)
-    $expected = @(foreach ($days in 1,7,30,90) { "/api/usage $days"; "/api/usage/activity $days" })
+    $expected = @(foreach ($period in 'today', '7', '30', '90') { "/api/usage $period"; "/api/usage/activity $period" })
     $badActivity = @(@($startupActivity) + $readsOnOpen | Where-Object {
         $_.process -notmatch '^python' -or -not $_.vibe_key -or $_.vendor_account -or
         ($_.path -eq '/api/usage/activity' -and $_.granularity -ne $(if ($_.period -in 'today','1') { 'hour' } else { 'day' }))
@@ -323,7 +324,7 @@ try {
     $frame = @(New-LogLines | Where-Object { $_ -match 'period frame' })
     $selected = if ($n) { Read-PanelTexts $n[0] } else { @() }
     Add-Result 'P1d 首次选 30D 同次更新费用、Token 和时长，假服务新增零请求' (
-        $clicked -eq 'invoked' -and $ready -and '$ 15619' -cin $selected -and '38B' -cin $selected -and '2h' -cin $selected -and
+        $clicked -eq 'invoked' -and $ready -and '$ 15619.0' -cin $selected -and '38.0 B' -cin $selected -and '2.0 h' -cin $selected -and
         @(Read-Jsonl $fakeLog $selectionAt).Count -eq 0) $frame
     Key 0x1B
     Pump 800
@@ -332,7 +333,7 @@ try {
     Start-App @("--test-data-dir=$dataA", "--test-log-dir=$logA") | Out-Null
     Pump 3000
     Add-Result 'P1c 一分钟内确实重开且假服务收到零请求' ((Any (New-LogLines) 'show source=Relaunch') -and @(Read-Jsonl $fakeLog $reopenedAt).Count -eq 0)
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $app.Id -WindowName 'Vibe Usage' -Name '今天' | Out-Null
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $app.Id -WindowName 'Vibe Usage' -Name '24H' | Out-Null
     Pump 61000
     New-LogLines | Out-Null
     New-Item -ItemType File -Path $holdThirty -Force | Out-Null
@@ -353,10 +354,10 @@ try {
     do {
         Pump 200
         $after = if ($n) { Read-PanelTexts $n[0] } else { @() }
-    } while ('$ 15620' -cnotin $after -and (Get-Date) -lt $deadline)
+    } while ('$ 15620.0' -cnotin $after -and (Get-Date) -lt $deadline)
     Add-Result 'P1e 30D 过期重读时首帧和等待中仍显示旧数字，假服务放行后金额更新' (
         $clicked -eq 'invoked' -and $request.Count -eq 1 -and (Any $frame 'period frame 30D figures=Current activity=True') -and
-        '$ 15619' -cin $during -and '38B' -cin $during -and '2h' -cin $during -and '$ 15620' -cin $after) $frame
+        '$ 15619.0' -cin $during -and '38.0 B' -cin $during -and '2.0 h' -cin $during -and '$ 15620.0' -cin $after) $frame
     Key 0x1B
     Pump 800
 
@@ -516,7 +517,7 @@ try {
     $l = New-LogLines
     $openReads = @(Read-Jsonl $fakeLog $tOpen | Where-Object { $_.path -eq '/api/usage' })
     $failedOpen = @(Read-Jsonl $fakeLog $tOpen)
-    Add-Result 'P2a 当前周期用量失败，只读今天的用量和时长，其他周期零请求' ($failedOpen.Count -eq 2 -and @($failedOpen | Where-Object period -ne 'today').Count -eq 0 -and @($failedOpen | Where-Object path -eq '/api/usage/activity').Count -eq 1)
+    Add-Result 'P2a 当前周期用量失败，只读 24H 的用量和时长，其他周期零请求' ($failedOpen.Count -eq 2 -and @($failedOpen | Where-Object period -ne '1').Count -eq 0 -and @($failedOpen | Where-Object path -eq '/api/usage/activity').Count -eq 1)
     Show-Rows '开面板后假服务收到的用量请求（返回 500）' $openReads
     Add-Result "P2 开面板时假服务返回 500：/api/usage 只收到 $($openReads.Count) 次（应为 1），面板收到读取失败" ((Any $l 'show source=Relaunch') -and $openReads.Count -eq 1 -and (Any $l 'usage: read failed')) $l
     Key 0x1B

@@ -242,8 +242,9 @@ $tipFile = Join-Path $OutDir "$Tag-tray-tip.txt"
 if (Test-Path $tipFile) { Remove-Item $tipFile }
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/find-chevron.ps1" -UsageTipFile $tipFile
 $trayText = if (Test-Path $tipFile) { Get-Content $tipFile -Raw -Encoding utf8 } else { '' }
-Add-Result 'T2 首次打开前：Explorer 托盘提示带今天费用和上次同步时间，Token 开关关着' (
-    $startupUsage -and $trayText -match 'Vibe Usage · \$31\.50 · 上次同步' -and $trayText -notmatch ' tokens'
+# The figure follows the panel's period, 24H from the start (the fake backend's 24 hours: $44.50).
+Add-Result 'T2 首次打开前：Explorer 托盘提示带 24H 费用和上次同步时间，Token 开关关着' (
+    $startupUsage -and $trayText -match 'Vibe Usage · \$44\.50 · 上次同步' -and $trayText -notmatch ' tokens'
 ) @("pid=$($proc.Id) startup usage=$startupUsage", $trayText)
 Save-Screen (Join-Path $OutDir "$Tag-startup-tray-tip.png")
 Pump 1000

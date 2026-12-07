@@ -37,7 +37,7 @@ C 签名见 [vibe_ffi.h](vibe_ffi.h)。Windows x64 加载 `vibe_ffi.dll`，macOS
 
 ## 状态订阅
 
-初始化、`panel_opened` 和 `select_period` 可传 `classic: true`。经典模式启动时选 24H，打开面板、选周期和同步成功时只读取所选周期的 `/api/usage`，筛选使用回复里的桶和会话。省略该字段沿用新版的时长查询与预取。
+初始化、`panel_opened` 和 `select_period` 可传 `classic: true`。两种模式启动时都选 24H（`days=1`）。经典模式打开面板、选周期和同步成功时只读取所选周期的 `/api/usage`，筛选使用回复里的桶和会话。省略该字段沿用新版的时长查询与预取。
 
 `panel_opened` 和 `select_period` 带 `query` 和生效的 `filters`（`sources`、`hostnames` 字符串数组）。旧宿主省略打开命令的筛选时使用空筛选。`select_period` 返回所选周期的用量。`change_filters` 只按当前周期更新活跃时长。`activity-updated` 携带同样的周期和筛选，以及包含 `series` 的服务端时长结果；`data: null` 表示读取失败。面板打开或切换条件时可直接收到缓存结果。同条件的在途请求由后端合并。
 
@@ -51,7 +51,7 @@ C# 外壳共用一个 `IBackend`。创建 `NativeBackend` 时传入界面线程�
 
 设置快照包含两种面板共用的 `showQuotaSection`（布尔值，「显示订阅配额」）。缺省为 `true`，存的不是布尔值也按 `true`。`{"change":{"showQuotaSection":false}}` 只修改 `settings.json` 中的这项设置；关掉只隐藏配额卡，额度照常读取。
 
-设置快照包含新版面板的 `recentUsageMetric`（`cost`、`token`、`activeTime`）。缺省为 `cost`。`{"change":{"recentUsageMetric":"token"}}` 只修改 `settings.json` 中的这项设置。
+设置快照包含新版面板的 `recentUsageMetric`（`cost`、`token`、`cached`、`activeTime`）。缺省为 `cost`。旧版读到不认识的值退回 `cost`，其他设置照常读取。`{"change":{"recentUsageMetric":"token"}}` 只修改 `settings.json` 中的这项设置。
 
 `WatchUpdatesAsync` 同时处理发现新版和撤回，`WatchQuotasAsync` 同时处理额度快照和刷新状态。两者先挂事件再读当前值；读回之前已交付了新事件，就丢弃旧快照。其他状态共用 `WatchAsync`，传入当前值读取方法和对应的事件选择器。
 

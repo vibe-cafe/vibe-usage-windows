@@ -35,6 +35,10 @@ public sealed class UsageDisplaySnapshot
         filters ??= new();
         var grid = new UsagePlotGrid(range, now, zone);
         var amounts = new UsageAmount[grid.Slots.Count];
+        // Costs add up in decimal: a total on a midpoint ($1.45 from four buckets) must not
+        // read $1.4 in one order and $1.5 in another (binary sums differ by a step).
+        var slotCosts = new decimal[grid.Slots.Count];
+        decimal totalCost = 0;
         int? first = null, firstActivity = null;
         var groups = new Dictionary<Dimension, Dictionary<string, UsageAmount>>();
         foreach (var b in buckets)
@@ -55,6 +59,8 @@ public sealed class UsageDisplaySnapshot
             var amount = b.Amount;
             amounts[slot] += amount;
             Total += amount;
+            slotCosts[slot] += (decimal)amount.Cost;
+            totalCost += (decimal)amount.Cost;
             void Add(Dimension d, string name)
             {
                 if (!groups.TryGetValue(d, out var names)) groups[d] = names = [];
@@ -66,6 +72,8 @@ public sealed class UsageDisplaySnapshot
             Add(Dimension.Tool, names?.ToolName(b.Source) ?? b.Source);
         }
 
+        Total = Total with { Cost = (double)totalCost };
+        for (int i = 0; i < amounts.Length; i++) amounts[i] = amounts[i] with { Cost = (double)slotCosts[i] };
         Grid = grid.ForUsage(first);
         ActivityGrid = firstActivity == null ? grid : firstActivity == first ? Grid : grid.ForUsage(firstActivity);
         Series = amounts[(amounts.Length - Grid.Slots.Count)..];

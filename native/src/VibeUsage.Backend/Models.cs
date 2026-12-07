@@ -62,6 +62,7 @@ public enum RecentUsageMetric
 {
     [JsonStringEnumMemberName("cost")] Cost,
     [JsonStringEnumMemberName("token")] Token,
+    [JsonStringEnumMemberName("cached")] Cached,
     [JsonStringEnumMemberName("activeTime")] ActiveTime
 }
 

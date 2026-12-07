@@ -27,7 +27,7 @@ public class UsageActivityTests
         var start = grid.Slots[0].Start;
         ActivityReport Report(DateTimeOffset? first, long seconds) => new(new(seconds, seconds, seconds > 0 ? 1 : null), [], first, start, true, Zone);
         var partial = Report(start.AddHours(3), 120);
-        Assert.Equal("平均同时 1 个 · 2026-11-27 之前的记录无法重算", partial.PanelHelp);
+        Assert.Equal("平均并行 1 个 AI · 2026-11-27 之前的记录无法重算", partial.PanelHelp);
         Assert.Null(partial.Series(grid)[2]);
         Assert.Equal(0, partial.Series(grid)[3]!.ActiveSeconds);
         Assert.Null(Report(null, 0).Summary);

@@ -10,25 +10,31 @@ using VibeUsage.App.Shell;
 using VibeUsage.App.State;
 using VibeUsage.Display;
 using Windows.Foundation;
+using RectangleF = System.Drawing.RectangleF;
 
 namespace VibeUsage.App.Panel;
 
 /// <summary>
-/// 近期消耗 (Mac <c>ModernRecentUsage.swift</c>, design 134): the big number
-/// and three small rows on the left, the curve on the right, both the card
-/// body's 148 DIP. What it shows follows the figures rule shared with the
-/// details cards (<see cref="UsageFigures"/>): figures, the previous period
-/// faded while a new one loads, loading blocks, or 「—」 after a read without
-/// figures; 「暂无数据」 when the period has nothing. Numbers, labels, the
-/// curve's points, ticks and hover contents all come from the display
-/// library; this file draws them.
+/// 近期消耗 (Mac <c>ModernRecentUsage.swift</c> and <c>RecentUsageStrip.swift</c>,
+/// the 12-04 design with #257, #268 and #270): four figures side by side over a
+/// curve the card's whole width. What it shows follows the figures rule shared
+/// with the details cards (<see cref="UsageFigures"/>): figures, the previous
+/// period faded while a new one loads, loading blocks, or 「—」 after a read
+/// without figures; 「暂无数据」 when the period has nothing. Numbers, labels,
+/// sizes, the curve's points, ticks, the peak label and hover positions all
+/// come from the display library; this file draws them.
 /// </summary>
 internal sealed partial class PanelWindow
 {
-    private const double CurveHeight = Theme.CardBodyHeight - 2 - 18;
-    private const double AxisHeight = 18;
+    private const double CurveHeight = RecentUsageStrip.CurveHeight;
+    private const double AxisHeight = RecentUsageStrip.AxisHeight;
+    /// <summary>The curve's top under the strip's top.</summary>
+    private const double PlotTop = RecentUsageStrip.Height + RecentUsageStrip.CurveGap;
     private int? hoveredSlot;
-    private bool heroHovered, activityHovered;
+    /// <summary>The figure under the pointer, kept across redraws (and set by CI scenes).</summary>
+    private Hero? hoveredFigure;
+    /// <summary>The drawn peak label in the curve's coordinates; empty when none is drawn.</summary>
+    private RectangleF peakLabel;
     private FrameworkElement? usageFloat;
     private readonly UsageNumberRoll usageRoll = new();
 
@@ -73,18 +79,20 @@ internal sealed partial class PanelWindow
         usageRoll.Begin(model.Panel, model.Panel.EffectiveFilters(model.Enabled), model.UsageAccountGeneration, figures.State, Win32.AnimationsEnabled);
         // Faded figures keep the active time of their own period (134r).
         var activity = figures.State == FiguresState.Faded ? model.ActivityForShown() : model.Activity();
-        var body = new Grid { Height = Theme.CardBodyHeight };
         var hero = model.Panel.Hero;
         var units = model.Panel;
+        peakLabel = RectangleF.Empty;
+        FrameworkElement plot;
+        Grid strip;
         switch (figures.State)
         {
             case FiguresState.Loading:
-                body.Children.Add(LoadingNumbers(hero));
-                body.Children.Add(Right(LoadingPlot(showsLabel: true)));
+                plot = LoadingPlot(showsLabel: true);
+                strip = Strip(null, hero, activity, heroEmpty: false, usageEmpty: false, faded: false);
                 break;
             case FiguresState.Unavailable:
-                body.Children.Add(Right(LoadingPlot(showsLabel: false)));
-                body.Children.Add(Numbers(new RecentUsageFigures(null, activity.Report?.Summary, units), hero, activity, isEmpty: true, interactive: true));
+                plot = LoadingPlot(showsLabel: false);
+                strip = Strip(new RecentUsageFigures(null, activity.Report?.Summary, units), hero, activity, heroEmpty: true, usageEmpty: true, faded: false);
                 break;
             default:
             {
@@ -92,239 +100,215 @@ internal sealed partial class PanelWindow
                 bool faded = figures.State == FiguresState.Faded;
                 var chart = new RecentUsageChart(snapshot, hero, units, activity.Report);
                 var shown = new RecentUsageFigures(snapshot.Total, activity.Report?.Summary, units);
+                bool usageEmpty = RecentUsageStrip.UsageEmpty(snapshot);
                 if (chart.IsEmpty && faded)
                 {
                     usageRoll.Reset();
-                    body.Children.Add(LoadingNumbers(hero));
-                    body.Children.Add(Right(LoadingPlot(showsLabel: true)));
+                    plot = LoadingPlot(showsLabel: true);
+                    strip = Strip(null, hero, activity, heroEmpty: false, usageEmpty: false, faded: false);
                 }
                 else if (chart.IsEmpty)
                 {
-                    body.Children.Add(Right(EmptyMessage()));
-                    body.Children.Add(Numbers(shown, hero, activity, isEmpty: true, interactive: true));
+                    plot = EmptyMessage();
+                    strip = Strip(shown, hero, activity, heroEmpty: true, usageEmpty: usageEmpty, faded: false);
                 }
                 else
                 {
-                    var numbers = Numbers(shown, hero, activity, isEmpty: false, interactive: !faded);
-                    numbers.Opacity = faded ? 0.38 : 1;
-                    if (hero == Hero.ActiveTime && activity.Report == null && activity.Loading)
-                        body.Children.Add(Right(LoadingPlot(showsLabel: true)));
-                    else
-                        body.Children.Add(Right(Plot(chart, faded)));
-                    body.Children.Add(numbers);
+                    plot = hero == Hero.ActiveTime && activity.Report == null && activity.Loading ? LoadingPlot(showsLabel: true) : Plot(chart, faded);
+                    strip = Strip(shown, hero, activity, heroEmpty: false, usageEmpty: usageEmpty, faded: faded);
                 }
                 break;
             }
         }
-        return CardFrame("近期消耗", body, UsageControls(now));
+        // The Mac body is 209.5; its 14.5 gap to the 详情 row (#145 W4) makes the card whole again.
+        // Until that row is here, round up: a half-DIP card height shifts the bottom-anchored
+        // panel's controls off whole pixels at 150 % (the header's × measured 47 px, not 48).
+        var body = new Grid { Width = RecentUsageStrip.Width, Height = Math.Ceiling(RecentUsageStrip.BodyHeight), HorizontalAlignment = HorizontalAlignment.Left };
+        body.Children.Add(Theme.At(plot, 0, RecentUsageStrip.Top + PlotTop));
+        body.Children.Add(Theme.At(strip, 0, RecentUsageStrip.Top));
+        var chip = SubscriptionChip();
+        double chipRoom = 0;
+        if (chip != null)
+        {
+            chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            chipRoom = chip.DesiredSize.Width + 8;
+        }
+        return CardFrame("近期消耗", body, UsageControls(now, chipRoom), titleAccessory: chip);
     }
 
-    private static FrameworkElement Right(FrameworkElement e)
-    {
-        e.Width = Theme.RightColumnWidth;
-        e.HorizontalAlignment = HorizontalAlignment.Left;
-        e.VerticalAlignment = VerticalAlignment.Top;
-        e.Margin = new Thickness(Theme.LeadingColumnWidth, 0, 0, 0);
-        return e;
-    }
+    // -- the four figures ------------------------------------------------------------------------
 
-    // -- numbers (left column) -----------------------------------------------------------------
+    /// <summary>The names over the figures: weaker than the card title (45 %); the curve's and the pointed one 72 % (Mac <c>RecentUsageStripCell</c>).</summary>
+    private static SolidColorBrush NameBrush(bool lit) =>
+        Theme.Solid(Theme.TextC(Theme.Palette.IsDark ? (lit ? 0.72 : 0.45) : (lit ? 0.8 : 0.56)));
 
     /// <summary>
-    /// The big number with its caption on top and the small rows at the
-    /// bottom, level with the axis: the two other metrics, then AI 工时.
-    /// Clicking the big number switches its unit; clicking a metric's row
-    /// makes it the big number. AI 工时 is only a figure.
+    /// 费用, Token, 缓存 and 活跃 side by side (Mac <c>RecentUsageStrip</c>): the name
+    /// on top, the number under it at one shared size, a hairline under the row
+    /// and a bright stretch of it under the figure the curve draws. A click picks
+    /// the curve; on the curve's own figure it switches the unit. <paramref name="figures"/>
+    /// null draws loading blocks. <paramref name="heroEmpty"/>: the curve has nothing (「暂无数据」,
+    /// no exact value to hover); each figure's own emptiness dims it (<see cref="RecentUsageStrip.Muted"/>).
     /// </summary>
-    private Grid Numbers(RecentUsageFigures figures, Hero hero, ActivityState activity, bool isEmpty, bool interactive)
+    private Grid Strip(RecentUsageFigures? figures, Hero hero, ActivityState activity, bool heroEmpty, bool usageEmpty, bool faded)
     {
-        var g = new Grid { Width = Theme.LeadingColumnWidth, Height = Theme.CardBodyHeight, HorizontalAlignment = HorizontalAlignment.Left };
-        string? Value(Hero metric) => metric == Hero.ActiveTime ? ActivityValue(figures, activity, RecentRow.ActiveTime) : figures.Text((RecentRow)metric);
-        string? heroValue = Value(hero);
-
-        // Big number: drawn in the column (2 DIP left, as the Mac), the button a transparent area over it.
-        double heroWidth = 108;
-        if (heroValue != null)
+        bool activeEmpty = RecentUsageStrip.ActiveEmpty(activity.Report);
+        var strip = new Grid
         {
-            var parts = RecentUsageNumber.Parts(heroValue, dropCents: hero == Hero.Cost);
-            var number = BigNumber(parts, isEmpty);
-            number.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            heroWidth = Math.Min(Theme.LeadingColumnWidth, Math.Ceiling(number.DesiredSize.Width));
-            var displayed = string.Concat(parts.Select(p => p.Role == NumberRole.Fraction ? "." + p.Text : p.Text));
-            var roll = hero == Hero.Cost
-                ? usageRoll.Read(RecentRow.Cost, displayed, figures.Total?.Cost, Environment.TickCount64) : null;
-            var face = RollingNumber.AtBaseline(number, roll, old => BigNumber(RecentUsageNumber.Parts(old), isEmpty),
-                37.8, Theme.LeadingColumnWidth, 44);
-            g.Children.Add(Theme.At(face, -2, 0));
+            Width = RecentUsageStrip.Width, Height = RecentUsageStrip.Height,
+            HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
+        };
+        strip.Children.Add(new Rectangle { Height = 1, Fill = Theme.Solid(Theme.TextC(0.1)), VerticalAlignment = VerticalAlignment.Bottom });
+        var metrics = Enum.GetValues<Hero>();
+        string? Value(Hero metric) => figures == null ? null
+            : metric == Hero.ActiveTime ? ActivityValue(figures, activity) : figures.Text(metric);
+        var values = metrics.ToDictionary(m => m, Value);
+        double size = RecentUsageStrip.Size(values.Values);
+        if (faded) hoveredFigure = null;
+        foreach (var metric in metrics)
+        {
+            var cell = FigureCell(strip, metric, values[metric], size, figures, hero, activity, heroEmpty,
+                RecentUsageStrip.Muted(metric, usageEmpty, activeEmpty), faded);
+            strip.Children.Add(Theme.At(cell, RecentUsageStrip.ColumnX(metric), 0));
         }
-        else
-        {
-            g.Children.Add(HeroPlaceholder());
-        }
-        var heroBox = new Grid { Height = 44, Width = heroWidth, Background = Theme.Transparent, HorizontalAlignment = HorizontalAlignment.Left };
-        var heroHover = interactive ? HeroHover(figures, hero, activity, isEmpty) : null;
-        void ShowHeroHover()
-        {
-            if (heroHover is var (primary, secondary) && (primary ?? secondary) != null)
-                ShowUsageFloat(g, -2, 47, HoverBlock(primary, secondary));
-        }
-        var heroButton = Bare(heroBox, "usage-hero", $"{RecentUsageFigures.Label(hero)} {heroValue ?? "加载中"}", model.ToggleHeroUnit, on =>
-        {
-            if (!interactive || heroHovered == on) return;
-            heroHovered = on;
-            if (on) ShowHeroHover();
-            else HideUsageFloat();
-        });
-        heroButton.IsEnabled = interactive && !(hero == Hero.ActiveTime && activity.Report == null);
-        heroButton.VerticalAlignment = VerticalAlignment.Top;
-        g.Children.Add(heroButton);
-        g.Children.Add(Theme.At(Theme.AtBaseline(Theme.T(RecentUsageFigures.Label(hero), 11, Face.Text, Wt.Regular, Theme.Secondary),
-            44 + Theme.BaselineIn(18, (11, Face.Text))), 0, 0));
-
-        // Small rows.
-        var rows = RecentUsageFigures.Rows(hero);
-        for (int i = 0; i < rows.Count; i++)
-        {
-            var row = rows[i];
-            double top = Theme.CardBodyHeight - 18 * (rows.Count - i);
-            string? value = row switch
-            {
-                RecentRow.ActiveTime or RecentRow.WorkTime => ActivityValue(figures, activity, row),
-                _ => figures.Text(row),
-            };
-            double? amount = row switch
-            {
-                RecentRow.Token => figures.Total?.TotalTokens,
-                RecentRow.ActiveTime => figures.Activity?.ActiveSeconds,
-                RecentRow.WorkTime => figures.Activity?.WorkSeconds,
-                _ => null,
-            };
-            var roll = usageRoll.Read(row, value, amount, Environment.TickCount64);
-            var line = RowLabel(RecentUsageFigures.RowLabel(row), value, isEmpty, roll, out var title);
-            if (row == RecentRow.WorkTime)
-            {
-                g.Children.Add(Theme.At(line, 0, top));
-                continue;
-            }
-            var metric = (Hero)row;
-            double rowTop = top;
-            var b = Bare(line, "usage-row-" + row, $"{RecentUsageFigures.RowLabel(row)} {value ?? "加载中"}", () => _ = model.SetHeroAsync(metric), on =>
-            {
-                title.Foreground = on && interactive ? Theme.Text : Theme.Secondary;
-                if (row != RecentRow.ActiveTime || !interactive || activityHovered == on) return;
-                activityHovered = on;
-                if (on && activity.Report?.PanelHelp is { Length: > 0 } help) ShowUsageFloat(g, -2, rowTop + 18 - 22 - 27, HoverBlock(null, help));
-                else HideUsageFloat();
-            });
-            b.IsEnabled = interactive;
-            g.Children.Add(Theme.At(b, 0, top));
-        }
+        strip.Opacity = faded ? 0.38 : 1;
 
         // A hover that was on before this redraw (or a CI scene's) shows again once laid out.
-        if (interactive && (heroHovered || activityHovered))
+        if (hoveredFigure is { } pointed && figures != null && !faded)
         {
             bool shown = false;
-            g.SizeChanged += (_, _) =>
+            strip.SizeChanged += (_, _) =>
             {
                 if (shown) return;
                 shown = true;
-                if (heroHovered) ShowHeroHover();
-                else if (activityHovered && activity.Report?.PanelHelp is { Length: > 0 } help && rows.Contains(RecentRow.ActiveTime))
-                {
-                    int index = rows.ToList().IndexOf(RecentRow.ActiveTime);
-                    double rowBottom = Theme.CardBodyHeight - 18 * (rows.Count - index) + 18;
-                    ShowUsageFloat(g, -2, rowBottom - 22 - 27, HoverBlock(null, help));
-                }
+                ShowFigureHover(strip, pointed, hero, figures, activity, heroEmpty);
             };
         }
-        return g;
+        return strip;
+    }
+
+    private FrameworkElement FigureCell(Grid strip, Hero metric, string? value, double size, RecentUsageFigures? figures,
+        Hero hero, ActivityState activity, bool heroEmpty, bool muted, bool faded)
+    {
+        bool isCurve = metric == hero;
+        double width = RecentUsageStrip.CellWidth(metric);
+        var cell = new Grid { Width = width, Height = RecentUsageStrip.Height, Background = Theme.Transparent };
+        var name = Theme.T(RecentUsageFigures.Label(metric), 11, Face.Text, Wt.Regular, NameBrush(isCurve || hoveredFigure == metric));
+        cell.Children.Add(Theme.AtBaseline(name, Theme.BaselineIn(RecentUsageStrip.NameHeight, (11, Face.Text))));
+        if (value != null)
+        {
+            var parts = RecentUsageNumber.Parts(value);
+            double ink = RecentUsageStrip.LeadingInk(parts, size);
+            // The number's line box is its size, at the bottom of the value area (the baseline about a seventh of it up).
+            double baseline = RecentUsageStrip.ValueHeight - size + Theme.BaselineIn(size, (size, Face.Mono));
+            var roll = figures == null || faded ? null
+                : usageRoll.Read(RecentUsageFigures.Row(metric), value, figures.Amount(metric), Environment.TickCount64);
+            var number = RollingNumber.AtBaseline(StripNumber(parts, size, muted), roll, old => StripNumber(RecentUsageNumber.Parts(old), size, muted),
+                baseline, width + ink, RecentUsageStrip.ValueHeight + RecentUsageStrip.Bottom);
+            cell.Children.Add(Theme.At(number, -ink, RecentUsageStrip.NameHeight));
+        }
+        else
+        {
+            cell.Children.Add(Theme.At(new Border { Width = 56, Height = 18, CornerRadius = new CornerRadius(4), Background = Theme.Placeholder },
+                0, RecentUsageStrip.NameHeight + RecentUsageStrip.ValueHeight - 3 - 18));
+        }
+        if (isCurve)
+            cell.Children.Add(new Rectangle { Height = 1.5, Fill = Theme.Solid(Theme.InkC(0.92)), VerticalAlignment = VerticalAlignment.Bottom });
+
+        var button = Bare(cell, "usage-figure-" + metric, $"{RecentUsageFigures.SpokenName(metric)} {value ?? "加载中"}", () => model.ClickFigure(metric), on =>
+        {
+            if (faded) return;
+            name.Foreground = NameBrush(isCurve || on);
+            if (on == (hoveredFigure == metric)) return;
+            hoveredFigure = on ? metric : null;
+            if (on && figures != null) ShowFigureHover(strip, metric, hero, figures, activity, heroEmpty);
+            else HideUsageFloat();
+        });
+        button.IsEnabled = !faded;
+        button.VerticalAlignment = VerticalAlignment.Top;
+        if (isCurve) AutomationProperties.SetItemStatus(button, "已选中");
+        return button;
+    }
+
+    /// <summary>
+    /// The hover block under a figure (134p): over 活跃 its exact time and how many
+    /// AIs ran in parallel; over the curve's own figure (费用, Token, 缓存) its exact
+    /// value and what a click does. It covers the peak's label whole or steps under it.
+    /// </summary>
+    private void ShowFigureHover(FrameworkElement strip, Hero metric, Hero hero, RecentUsageFigures figures, ActivityState activity, bool heroEmpty)
+    {
+        string? primary, secondary;
+        if (metric == Hero.ActiveTime)
+        {
+            primary = ActivityValue(figures, activity) == null ? null : figures.ExactActive;
+            secondary = activity.Report?.PanelHelp is { Length: > 0 } help ? help : null;
+        }
+        else if (metric == hero && !heroEmpty)
+        {
+            primary = figures.ExactText(metric);
+            secondary = primary == null ? null : figures.UnitHint(metric);
+        }
+        else return;
+        if ((primary ?? secondary) == null) return;
+        var block = HoverBlock(primary, secondary);
+        block.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var frame = RecentUsageStrip.FigureHover(metric, new((float)block.DesiredSize.Width, (float)block.DesiredSize.Height), peakLabel);
+        ShowUsageFloat(strip, frame.X, PlotTop + frame.Y, block);
     }
 
     /// <summary>A missing active time draws a loading block while it is read; a finished read can show 「—」.</summary>
-    private static string? ActivityValue(RecentUsageFigures figures, ActivityState activity, RecentRow row) =>
-        activity.Report == null && activity.Loading ? null : figures.Text(row);
+    private static string? ActivityValue(RecentUsageFigures figures, ActivityState activity) =>
+        activity.Report == null && activity.Loading ? null : figures.Text(Hero.ActiveTime);
 
-    /// <summary>134p: the exact figure and what a click does; for active time, its help line.</summary>
-    private static (string? Primary, string? Secondary)? HeroHover(RecentUsageFigures figures, Hero hero, ActivityState activity, bool isEmpty)
-    {
-        if (hero == Hero.ActiveTime) return activity.Report?.PanelHelp is { Length: > 0 } help ? (null, help) : null;
-        if (isEmpty || figures.ExactText(hero) is not { } exact) return null;
-        return (exact, figures.UnitHint(hero));
-    }
-
-    /// <summary>「$41.20」: the sign 22 / 50 %, the integer 44, the decimals and units 22 / 62 %, JetBrains Mono Light; muted all 30 %.</summary>
-    private static TextBlock BigNumber(IReadOnlyList<NumberPart> parts, bool muted = false)
+    /// <summary>
+    /// A big number (Mac <c>RecentUsageStripNumber</c>, #257): integer and decimal one
+    /// size and colour, JetBrains Mono Light, tracked 6 % tighter, the point 0.1 em
+    /// closer on each side; the currency sign and unit six tenths of it, a weight up,
+    /// on the same baseline. Nothing in the period: all 30 %; 「—」 steps back.
+    /// </summary>
+    private static TextBlock StripNumber(IReadOnlyList<NumberPart> parts, double size, bool muted)
     {
         var tb = Theme.Block();
-        Brush Tone(Brush b) => muted ? Theme.MutedFigure : b;
+        bool dash = !parts.Any(p => p.Text.Any(char.IsAsciiDigit));
+        tb.Foreground = dash ? Theme.Tertiary : muted ? Theme.MutedFigure : Theme.Text;
+        var digits = Theme.Palette.IsDark ? Wt.Light : Wt.Regular;
+        var unitWeight = Theme.Palette.IsDark ? Wt.Regular : Wt.Medium;
+        double unit = RecentUsageStrip.UnitSize(size), k = size / 44, tracking = RecentUsageStrip.FigureTracking * size;
+        // Tracking stops at a run's last digit; before the point that digit gives up its 0.1 em instead.
+        void Digits(string text, double trailing)
+        {
+            if (text.Length > 1) tb.Inlines.Add(Theme.R(text[..^1], size, Face.Mono, digits, null, tracking));
+            tb.Inlines.Add(Theme.R(text[^1..], size, Face.Mono, digits, null, trailing));
+        }
         for (int i = 0; i < parts.Count; i++)
         {
             var part = parts[i];
+            bool beforePoint = i + 1 < parts.Count && parts[i + 1].Role == NumberRole.Fraction;
+            double pointGap = -RecentUsageStrip.PointTightening * size;
             switch (part.Role)
             {
                 case NumberRole.Symbol:
-                    tb.Inlines.Add(Theme.R(part.Text, 22, Face.Mono, Wt.Light, Tone(Theme.Tertiary)));
-                    tb.Inlines.Add(Theme.Gap(1));
+                    tb.Inlines.Add(Theme.R(part.Text, unit, Face.Mono, unitWeight, muted ? Theme.MutedFigure : Theme.Tertiary));
+                    tb.Inlines.Add(Theme.Gap(RecentUsageStrip.SymbolGap));
+                    break;
+                case NumberRole.Integer when dash:
+                    tb.Inlines.Add(Theme.R(part.Text, size, Face.Mono, digits));
                     break;
                 case NumberRole.Integer:
-                    tb.Inlines.Add(Theme.R(part.Text, 44, Face.Mono, Wt.Light, Tone(Theme.Text), -2.64));
+                    Digits(part.Text, beforePoint ? pointGap : 0);
                     break;
                 case NumberRole.Fraction:
-                    tb.Inlines.Add(Theme.R(".", 22, Face.Mono, Wt.Light, Tone(Theme.Secondary), -7 * 0.6));
-                    tb.Inlines.Add(Theme.R(part.Text, 22, Face.Mono, Wt.Light, Tone(Theme.Secondary), -1.1));
+                    tb.Inlines.Add(Theme.R(".", size, Face.Mono, digits, null, pointGap));
+                    Digits(part.Text, 0);
                     break;
                 default:
-                    tb.Inlines.Add(Theme.Gap(2));
-                    tb.Inlines.Add(Theme.R(part.Text, 22, Face.Mono, Wt.Light, Tone(Theme.Secondary)));
-                    if (i + 1 < parts.Count && parts[i + 1].Role == NumberRole.Integer) tb.Inlines.Add(Theme.Gap(7));
+                    tb.Inlines.Add(Theme.Gap(2 * k));
+                    tb.Inlines.Add(Theme.R(part.Text, unit, Face.Mono, unitWeight, muted ? Theme.MutedFigure : Theme.Secondary));
+                    if (i + 1 < parts.Count && parts[i + 1].Role == NumberRole.Integer) tb.Inlines.Add(Theme.Gap(7 * k));
                     break;
             }
         }
         return tb;
-    }
-
-    /// <summary>A small row: 11 DIP label in a 36 DIP column (AI 工时 runs past it), the value 13 medium, or a loading block.</summary>
-    private static Grid RowLabel(string label, string? value, bool muted, NumberRoll? roll, out TextBlock title)
-    {
-        var row = new Grid { Height = 18, Width = Theme.LeadingColumnWidth, Background = Theme.Transparent };
-        double baseline = Theme.BaselineIn(18, (11, Face.Text), (13, Face.Mono));
-        title = Theme.T(label, 11, Face.Text, Wt.Regular, Theme.Secondary);
-        row.Children.Add(Theme.AtBaseline(title, baseline));
-        if (value != null)
-        {
-            TextBlock Words(string text) => Theme.Words(text, 13, 4.5, Face.Mono, Wt.Medium, muted ? Theme.Secondary : Theme.Text);
-            var number = RollingNumber.AtBaseline(Words(value), roll, Words, baseline, Theme.LeadingColumnWidth - 46, 18);
-            row.Children.Add(Theme.At(number, 46, 0));
-        }
-        else
-        {
-            row.Children.Add(Theme.At(new Border { Width = 42, Height = 10, CornerRadius = new CornerRadius(3), Background = Theme.Placeholder }, 46, 4));
-        }
-        return row;
-    }
-
-    /// <summary>134q: a gray block where the big number will be.</summary>
-    private static Border HeroPlaceholder() => new()
-    {
-        Width = 108, Height = 32, CornerRadius = new CornerRadius(6), Background = Theme.Placeholder,
-        HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 7, 0, 0),
-    };
-
-    private static Grid LoadingNumbers(Hero hero)
-    {
-        var g = new Grid { Width = Theme.LeadingColumnWidth, Height = Theme.CardBodyHeight, HorizontalAlignment = HorizontalAlignment.Left };
-        g.Children.Add(HeroPlaceholder());
-        g.Children.Add(Theme.At(Theme.AtBaseline(Theme.T(RecentUsageFigures.Label(hero), 11, Face.Text, Wt.Regular, Theme.Secondary),
-            44 + Theme.BaselineIn(18, (11, Face.Text))), 0, 0));
-        var rows = RecentUsageFigures.Rows(hero);
-        double baseline = Theme.BaselineIn(18, (11, Face.Text), (13, Face.Mono));
-        for (int i = 0; i < rows.Count; i++)
-        {
-            double top = Theme.CardBodyHeight - 18 * (rows.Count - i);
-            g.Children.Add(Theme.At(Theme.AtBaseline(Theme.T(RecentUsageFigures.RowLabel(rows[i]), 11, Face.Text, Wt.Regular, Theme.Secondary), baseline), 0, top));
-            g.Children.Add(Theme.At(new Border { Width = i == 0 ? 50 : 42, Height = 10, CornerRadius = new CornerRadius(3), Background = Theme.Placeholder }, 46, top + 4));
-        }
-        return g;
     }
 
     /// <summary>The dark block a hover shows over a number (134p): the exact figure, then a note in the secondary colour.</summary>
@@ -357,12 +341,12 @@ internal sealed partial class PanelWindow
         return g;
     }
 
-    // -- curve (right column) ------------------------------------------------------------------
+    // -- the curve, the card's whole width -----------------------------------------------------
 
     /// <summary>134s: 「暂无数据」 alone where 「加载中」 sits, centred on the curve's area; no axis, no second line.</summary>
     private static Grid EmptyMessage()
     {
-        var g = new Grid { Height = Theme.CardBodyHeight };
+        var g = new Grid { Width = RecentUsageStrip.Width, Height = Theme.CardBodyHeight };
         var text = Theme.T("暂无数据", 13, Face.Text, Wt.Regular, Theme.Secondary);
         var holder = new Grid { Height = CurveHeight, VerticalAlignment = VerticalAlignment.Top };
         holder.Children.Add(Theme.AtBaseline(text, Theme.BaselineIn(CurveHeight, (13, Face.Text)), HorizontalAlignment.Center));
@@ -373,7 +357,7 @@ internal sealed partial class PanelWindow
     /// <summary>134q: the baseline and 「加载中」 where the curve will be; after a read that brought nothing, only the baseline.</summary>
     private static Grid LoadingPlot(bool showsLabel)
     {
-        var g = new Grid { Height = Theme.CardBodyHeight };
+        var g = new Grid { Width = RecentUsageStrip.Width, Height = Theme.CardBodyHeight };
         var area = new Grid { Height = CurveHeight, VerticalAlignment = VerticalAlignment.Top };
         area.Children.Add(new Rectangle { Height = 1, Fill = Theme.Rule, VerticalAlignment = VerticalAlignment.Bottom });
         if (showsLabel) area.Children.Add(LoadingLabel());
@@ -390,14 +374,14 @@ internal sealed partial class PanelWindow
     }
 
     /// <summary>
-    /// The curve (134a–134d): the peak's label at the top, the dashed peak
-    /// line under it, the filled curve with its end dot, two ticks, the axis
+    /// The curve (134a–134d, #270): the filled curve with its end dot across the
+    /// card, the peak's label over the peak (no dashed line), two ticks, the axis
     /// labels. The pointer snaps to a slot and shows its figures.
     /// </summary>
     private Grid Plot(RecentUsageChart chart, bool faded)
     {
-        const double width = Theme.RightColumnWidth;
-        var g = new Grid { Height = Theme.CardBodyHeight };
+        const double width = RecentUsageStrip.Width;
+        var g = new Grid { Width = width, Height = Theme.CardBodyHeight };
         var area = new Grid { Height = CurveHeight, Width = width, VerticalAlignment = VerticalAlignment.Top, Background = Theme.Transparent };
         var curve = Curve(chart, width);
         curve.Opacity = faded ? 0.3 : 1;
@@ -405,19 +389,15 @@ internal sealed partial class PanelWindow
         var ink = new Canvas { IsHitTestVisible = false };
         ink.Children.Add(curve);
         area.Children.Add(ink);
-        double peakLabelWidth = 0;
-        if (!faded && chart.HasKnownPoints)
+        if (!faded && chart.PeakX is double peakX)
         {
             var label = Theme.T(chart.PeakLabel, 11, Face.Mono, Wt.Regular, Theme.Secondary);
             label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            peakLabelWidth = label.DesiredSize.Width;
-            area.Children.Add(Theme.At(Theme.AtBaseline(label, 2 + Theme.BaselineIn(12, (11, Face.Mono))), 0, 0));
-            area.Children.Add(new Line
-            {
-                X1 = 0, X2 = width, Y1 = PanelLayout.PeakY, Y2 = PanelLayout.PeakY,
-                Stroke = Theme.Solid(Theme.TextC(0.12)), StrokeThickness = 1, StrokeDashArray = new DoubleCollection { 3, 3 },
-                IsHitTestVisible = false,
-            });
+            peakLabel = PanelLayout.PeakLabel(peakX, (float)width, (float)label.DesiredSize.Width);
+            area.Children.Add(Theme.At(Theme.AtBaseline(label, PanelLayout.LabelTop + Theme.BaselineIn(PanelLayout.LabelHeight, (11, Face.Mono))), peakLabel.X, 0));
+        }
+        if (!faded && chart.HasKnownPoints)
+        {
             foreach (var tick in chart.Ticks)
                 area.Children.Add(Theme.At(new Rectangle { Width = 1, Height = 4, Fill = Theme.Solid(Theme.TextC(0.2)), IsHitTestVisible = false }, Math.Round(tick.X * width), CurveHeight - 4));
         }
@@ -426,14 +406,14 @@ internal sealed partial class PanelWindow
         markers.Children.Add(hover);
         area.Children.Add(markers);
         if (faded) area.Children.Add(LoadingLabel());
-        var peakLabel = new System.Drawing.RectangleF(0, 2, (float)peakLabelWidth, chart.HasKnownPoints ? 12 : 0);
+        var drawnLabel = peakLabel;
         void Show(int? index)
         {
             hoveredSlot = index;
             hover.Children.Clear();
             HideUsageFloat();
             if (faded || index is not int i || i >= chart.HoverPoints.Count) return;
-            if (Marker(hover, chart, i, width, peakLabel) is var (block, x, y)) ShowUsageFloat(area, x, y, block);
+            if (Marker(hover, chart, i, width, drawnLabel) is var (block, x, y)) ShowUsageFloat(area, x, y, block);
         }
         area.PointerMoved += (_, e) =>
         {
@@ -453,7 +433,7 @@ internal sealed partial class PanelWindow
 
         var axis = Axis(chart, width, faded);
         axis.Opacity = faded ? 0.3 : 1;
-        axis.Margin = new Thickness(0, CurveHeight + 2, 0, 0);
+        axis.Margin = new Thickness(0, CurveHeight + RecentUsageStrip.AxisSpacing, 0, 0);
         g.Children.Add(axis);
         return g;
     }
@@ -486,7 +466,7 @@ internal sealed partial class PanelWindow
 
     /// <summary>
     /// The filled curve: a monotone cubic through the slot points (never
-    /// overshooting, so it stays under the peak line), a gradient under it,
+    /// overshooting, so it stays under the peak's label), a gradient under it,
     /// a 1.5 DIP stroke, the baseline and the end dot.
     /// </summary>
     private static Canvas Curve(RecentUsageChart chart, double width)
@@ -556,14 +536,14 @@ internal sealed partial class PanelWindow
     }
 
     /// <summary>The hovered slot: a line down to the axis and a ringed point on the curve; returns its figures' block and where it goes in the plot.</summary>
-    private static (FrameworkElement Block, double X, double Y)? Marker(Canvas c, RecentUsageChart chart, int index, double width, System.Drawing.RectangleF peakLabel)
+    private static (FrameworkElement Block, double X, double Y)? Marker(Canvas c, RecentUsageChart chart, int index, double width, RectangleF peakLabel)
     {
         var point = chart.HoverPoints[index];
         double x = point.X * width;
         double y = PanelLayout.CurveY(point.Value, chart.Peak, (float)CurveHeight);
         if (point.IsKnown)
         {
-            var rule = new Rectangle { Width = 1, Height = Math.Max(0, CurveHeight - y), Fill = Theme.Solid(Theme.TextC(0.3)) };
+            var rule = new Rectangle { Width = 1, Height = Math.Max(0, CurveHeight - y), Fill = Theme.MutedFigure };
             Canvas.SetLeft(rule, x - 0.5);
             Canvas.SetTop(rule, y);
             c.Children.Add(rule);
@@ -582,7 +562,7 @@ internal sealed partial class PanelWindow
             block = RaisedBlock(line, 6, new Thickness(8, 0, 8, 0));
             block.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             var size = block.DesiredSize;
-            var origin = PanelLayout.CostTooltip(new System.Drawing.PointF((float)x, (float)y), new System.Drawing.SizeF((float)size.Width, (float)size.Height), (float)width, peakLabel);
+            var origin = PanelLayout.LineTooltip(new System.Drawing.PointF((float)x, (float)y), new System.Drawing.SizeF((float)size.Width, (float)size.Height), (float)width, peakLabel);
             (left, top) = (origin.X, origin.Y);
         }
         else
@@ -607,8 +587,9 @@ internal sealed partial class PanelWindow
             table.Children.Add(grid);
             block = RaisedBlock(table, 8, new Thickness(10, 7, 10, 8));
             block.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double w = block.DesiredSize.Width;
-            (left, top) = (x > width / 2 ? x - 14 - w : x + 14, -4);
+            var size = block.DesiredSize;
+            var origin = PanelLayout.TableTooltip((float)x, new System.Drawing.SizeF((float)size.Width, (float)size.Height), (float)width, peakLabel);
+            (left, top) = (origin.X, origin.Y);
         }
         return (block, left, top);
     }

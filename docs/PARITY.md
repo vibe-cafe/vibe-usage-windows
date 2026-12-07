@@ -129,7 +129,7 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 
 经典面板画的颜色都集中在 `Panel/ClassicPalette.cs`，名字照 Mac `ClassicPalette`（vibe-usage-app #271），数值仍取冻结面板。Mac 没有对应、或冻结面板单独配色的部件列在文件末尾，并注明对应的 Mac 颜色。目前只有深色。
 
-和 Mac `AppState` 一样，切到新版回到「今天」，切到经典回到「24H」。终端、工具和模型的手动选择在两种样式间共用，切换后按当前样式计算用量。项目选择在经典面板保留，回到经典时继续生效。
+和 Mac 0.10.0 的 `AppState` 一样，两种样式启动和切换时都回到「24H」。终端、工具和模型的手动选择在两种样式间共用，切换后按当前样式计算用量。项目选择在经典面板保留，回到经典时继续生效。
 
 与 Mac 0.9.3（#178）一致，可切换「订阅额度显示」；和 Mac 0.10.0 一样放在「外观」页的「面板」卡里，同一张卡还有「样式」（新版 / 经典）和「显示订阅配额」。新装、Tauri 升级和外测均默认「已用」。两种面板共用原生应用 `settings.json` 中的 `quotaDisplayMode`（`used` / `remaining`），缺失或未知值按「已用」。切换后立即重绘数字、填充、时间标记和标签。最紧窗口、排序、告警和用完预测仍取实际额度。
 
@@ -142,10 +142,10 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 | `ModernTheme`（配色、字号、卡片表面） | `Panel/Theme.cs`：数值照抄，点数换成 DIP；颜色集中在 `Panel/Palette.cs`（目前只有深色），`Theme` 按当前配色给出，窗口和对话框请求的系统深浅（`Theme.ElementTheme`）也跟着它；Schibsted Grotesk 和 JetBrains Mono 随包，中文回退到微软雅黑；面板文字不随系统「文本大小」放大 |
 | `ModernPanelView`（顶栏和概览行固定、中间滚动、底栏固定，高度跟内容） | `Panel/PanelWindow.cs`：同样的结构，滚动条浮在卡片上不占宽度；可见边框离任务栏 6 DIP，其他屏幕边缘至少留 8 DIP，高度上限按所在边扣除间距 |
 | `ModernHeaderBar`、`ModernSubscriptionRow`、`ModernFooterBar`、`ModernSyncLabel` | `Panel/PanelContent.cs` 的 `Header`、`SubscriptionRow`、`Footer`，同步文字由 `Panel/SyncLabel.cs` 按 Mac 规则生成 |
-| `ModernCard` | `CardFrame`：20 DIP 标题行（右边可放一个按钮）、正文在下方 8 DIP，卡片表面照 `ModernCardBackground` |
+| `ModernCard` | `CardFrame`：20 DIP 标题行（右边可放一个按钮，标题后面可跟一个小块，即近期消耗的「Codex ×」），正文在下方 16 DIP（12-04 定稿起，两张卡一起），卡片表面照 `ModernCardBackground` |
 | `ModernQuotaCard`（概览、一家、空态）、`ModernQuotaGauges`（概览条、双环、圆钮面、额度提示）、`ModernSubscriptionButtons`（圆钮、拖动排序）、`ModernRefreshQuotasButton` | `Panel/QuotaCard.cs`、`Panel/QuotaGauges.cs`：尺寸、行距、字号和画法照抄；排序、告警、评语、中心取值、各状态文案全部取自展示库 `QuotaPanelDisplay`，界面层不另算。拖动排序写设置的 `quotaProductOrder`。CI 的 `--test-demo=<场景编号>` 用 Mac `PanelSnapshotTests` 的同一批场景和样例数（`State/DemoScenes.cs`），截图可以和 Mac 离屏渲染并排对照 |
-| `ModernRecentUsage`（近期消耗：大数字和小数字、曲线、悬停、读取中灰块、换周期变淡、「—」、「暂无数据」）、`ModernUsageFilters`（标题行胶囊、筛选菜单、自定义日期）、`ModernDetailsCards`（四张分布卡、72 刻度环、「其余 N 个」列表） | `Panel/RecentUsage.cs`、`Panel/UsageMenu.cs`、`Panel/DetailsCards.cs`：尺寸、字号和画法照抄；数字、曲线点、刻度和坐标、悬停内容、排名、份额、格式、筛选胶囊和模型家族全部取自展示库（`UsageDisplaySnapshot`、`RecentUsageChart`、`UsageFiguresKeeper` 等）。打开面板用 `panel_opened`、切换周期用 `select_period`，均传入当前周期和生效的工具、终端。后端分别缓存完整用量桶和服务端时长，时长以 `activity-updated` 事件交付。`change_filters` 只重读对应时长，切换模型在本地筛选。面板开着跨过午夜时重读所选周期。打开时先核对账号（`get_app_status`，本地），核对完之前卡片画加载块；换账号或服务器时清掉终端筛选。CI 场景 134、135 用 Mac 同编号和同一组样例数（`State/DemoUsage.cs`，时钟固定在今天 15:42） |
-| `AppState.panelWillOpen`、`ModernPanelState.hero`（macOS 0.9.3，#180） | 每次真正打开时 `UsagePanelState.PanelDidOpen()` 回到概览并收起详情，保留近期消耗主指标。点选费用、Token 或活跃时写入原生 `settings.json` 的 `recentUsageMetric`，重启后恢复，缺省为费用。时间范围、手动筛选和单位仍随会话保留，经典面板使用自己的趋势指标。预热不算打开，也不触发读取 |
+| `ModernRecentUsage`、`RecentUsageStrip`（近期消耗：费用、Token、缓存、活跃四个数字并排，一位小数，四个同一字号在 30 到 20 之间一起缩；点哪个画哪个，再点切单位；整行宽的曲线，峰值标签跟着峰顶，不画虚线和竖线；悬停、读取中灰块、换周期变淡、「—」、「暂无数据」）、`ModernUsageFilters`（标题行的订阅胶囊和条件胶囊、筛选菜单、自定义日期）、`ModernDetailsCards`（四张分布卡、72 刻度环、「其余 N 个」列表） | `Panel/RecentUsage.cs`、`Panel/UsageMenu.cs`、`Panel/DetailsCards.cs`：尺寸、字号和画法照抄；数字、字号、曲线点、刻度和坐标、峰值标签和悬停块的位置、悬停内容、排名、份额、格式、筛选胶囊和模型家族全部取自展示库（`UsageDisplaySnapshot`、`RecentUsageChart`、`RecentUsageStrip`、`UsageFiguresKeeper` 等）。AI 工时随详情改版（#145 W4）挪进详情盒子。打开面板用 `panel_opened`、切换周期用 `select_period`，均传入当前周期和生效的工具、终端。后端分别缓存完整用量桶和服务端时长，时长以 `activity-updated` 事件交付。`change_filters` 只重读对应时长，切换模型在本地筛选。面板开着跨过午夜时重读所选周期。打开时先核对账号（`get_app_status`，本地），核对完之前卡片画加载块；换账号或服务器时清掉终端筛选。CI 场景 134、135 用 Mac 同编号和同一组样例数（`State/DemoUsage.cs`，时钟固定在今天 15:42） |
+| `AppState.panelWillOpen`、`ModernPanelState.hero`（macOS 0.9.3，#180） | 每次真正打开时 `UsagePanelState.PanelDidOpen()` 回到概览并收起详情，保留近期消耗主指标。点选费用、Token、缓存或活跃时写入原生 `settings.json` 的 `recentUsageMetric`（`cost`、`token`、`cached`、`activeTime`），重启后恢复，缺省为费用；旧版读到 `cached` 退回费用。时间范围、手动筛选和单位仍随会话保留，经典面板使用自己的趋势指标。预热不算打开，也不触发读取 |
 | `MenuBarController`（菜单栏面板的开合） | `Shell/FlyoutController.cs`、`Shell/TrayIcon.cs`，行为照 Windows，见下 |
 | `SettingsView` + `SettingsTheme.modern`（700 宽、180 侧边栏六页、520 页面列；卡片、36 行、组标题、30×18 开关、24 胶囊按钮、区域胶囊、24 输入框、6 点状态、菜单） | `Settings/SettingsWindow*.cs`：数值照抄；页面规则（状态列短词、告警快照、表格顺序和拖放、同步行和十条记录、Cursor 一行的字和按钮、版本、链接）在 `Settings/SettingsRules.cs`，窗口自己的状态和动作在 `Settings/SettingsModel.cs`，都能在 macOS 上单测。读取跟着页面走：默认打开「通用」，「外观」什么都不读，「数据同步」（同步记录 `get_sync_history`）和「关于」也只读本机状态；进入「订阅配额」时发 `settings_shown`（后端让 CLI 看支不支持 Cursor 登录），进入「数据目录」时用本机 CLI 读隔离目录。目录读取失败会显示原因，下次进页再试。成功后切页或重开窗口都复用结果。增删目录成功后立即重读，重置配置成功后等下次进页再读。收集诊断、检查更新、打开链接都等点击。CI 的 `settings` 作业把每个状态（`State/DemoSettings.cs`，和 Mac `SettingsRenderTests` 同名）和 Mac 离屏渲染并排；`chain` 作业在真后端上断言打开通用设置、同步记录和关于不发请求 |
 
@@ -161,7 +161,7 @@ Windows CI 的托盘冒烟 M3b–M3d 等待实际的「设置」菜单项可点�
 
 - 未链接时按 Mac `ModernSignInBody`（136j、136k、136k-asking、136l）保留「近期消耗」卡片高度和订阅配额，底栏只留退出。面板与设置共用同一次设备链接。首次链接或重新链接成功后，和 Mac `DeviceLinkFlow` 一样，按当前周期和生效的筛选立即补读一次服务器用量，与 CLI 同步并行。收起面板保留步骤，取消后旧验证码、旧错误和已排队的旧事件都失效。浏览器由 Rust 打开。
 - 顶栏使用 Mac 136b 的「发现更新」胶囊。Windows 直接调用已有的 NSIS 更新入口。面板和设置共用下载中、失败原因和重试状态。后端只在「自动检查更新」开启时执行启动和每 24 小时的检查。显示面板只消费本地快照和事件，设置里的手动检查仍须点击。ABI v1 没有已下载字节数和总量，下载时显示转圈和「正在下载更新…」。
-- Mac 在菜单栏图标旁显示数字。Windows 在 Explorer 悬停提示里按「悬停托盘时显示费用 / Token」两项开关显示。首次开面板前用启动已有的 `days=1` 结果按本地「今天」汇总，自启等代理期间只显示应用名。之后跟随面板周期和后端同步成功后的用量事件，始终按全部终端、工具和模型求和。右键四项见下方平台差异第 4 条，「立即同步」与底栏共用用量同步命令。
+- Mac 在菜单栏图标旁显示数字。Windows 在 Explorer 悬停提示里按「悬停托盘时显示费用 / Token」两项开关显示。首次开面板前用启动已有的 `days=1` 结果汇总（面板默认 24H；选了「今天」时按本地今天截取），自启等代理期间只显示应用名。之后跟随面板周期和后端同步成功后的用量事件，始终按全部终端、工具和模型求和。右键四项见下方平台差异第 4 条，「立即同步」与底栏共用用量同步命令。
 
 原生设置页的状态列跟随 Mac。没有更优先的读取告警时，ZCode 当前区域缺少 Key 就显示「需 Key」，Cursor 单独登录已失效就显示「已失效」，关闭卡片也能看到。冻结的 Tauri 设置页按当前区域显示「待配置 / 已配置」，关闭 Cursor 时显示本机检测结果，详见 [SUBSCRIPTION_QUOTAS.md 的设置页状态列](SUBSCRIPTION_QUOTAS.md#设置页状态列)。
 

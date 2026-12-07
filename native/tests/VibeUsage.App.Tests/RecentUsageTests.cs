@@ -45,7 +45,7 @@ public class DemoUsageTests
     [Fact]
     public void TheClockIsTodayAtFifteenFortyTwo()
     {
-        var (backend, demo) = Start("134a");
+        var (backend, demo) = Start("win-usage-today");
         using var _ = backend;
         var local = TimeZoneInfo.ConvertTime(demo.Now, TimeZoneInfo.Local);
         Assert.Equal((15, 42), (local.Hour, local.Minute));
@@ -54,7 +54,7 @@ public class DemoUsageTests
     [Fact]
     public async Task TodayMatchesTheMacRender()
     {
-        var (backend, demo) = Start("134a");
+        var (backend, demo) = Start("win-usage-today");
         using var _ = backend;
         var query = UsageQueries.For(UsageRange.Today, demo.Now, TimeZoneInfo.Local);
         var data = await backend.FetchUsageAsync(query);
@@ -63,16 +63,41 @@ public class DemoUsageTests
         Assert.Equal("65.5M", RecentUsageNumber.Tokens(snapshot.Total.TotalTokens));
         var activity = demo.Activity(UsageRange.Today, new UsageFilters()).Report!;
         var figures = new RecentUsageFigures(snapshot.Total, activity.Summary, new UsagePanelState());
-        Assert.Equal(("3h 12m", "4h 28m"), (figures.Text(RecentRow.ActiveTime), figures.Text(RecentRow.WorkTime)));
+        Assert.Equal(("$41.2", "65.5M"), (figures.Text(Hero.Cost), figures.Text(Hero.Token)));
+        Assert.Equal(("3.2h", "3h 12m", "4.5h"), (figures.Text(Hero.ActiveTime), figures.ExactActive, figures.WorkTimeText));
         var chart = new RecentUsageChart(snapshot, Hero.Cost, new UsagePanelState(), activity);
         Assert.Equal(("$9.4", "9:00", "现在"), (chart.PeakLabel, chart.StartLabel, chart.EndLabel));
         Assert.Equal(["Claude", "GPT", "Gemini"], DisplayMapping.Names(data.Names)!.FilterGroups(snapshot.Grid.Slots.Count > 0 ? DisplayMapping.Buckets(data) : []).Select(g => g.Label).ToArray());
     }
 
     [Fact]
+    public async Task MacNumberedScenesKeepTheirFixtureOptions()
+    {
+        // 54: today's active time only at 10:00 (48m at 1.4×).
+        var (onlyTen, onlyTenDemo) = Start("54");
+        using var _a = onlyTen;
+        var report = onlyTenDemo.Activity(UsageRange.Today, new UsageFilters()).Report!;
+        Assert.Equal((2880L, 1.4), (report.Summary!.ActiveSeconds, report.Summary.Parallel));
+        // 63: the 30-day read has Token but no cost; the other periods keep theirs.
+        var (zero, zeroDemo) = Start("63");
+        using var _b = zero;
+        foreach (var (period, free) in new[] { (Period.ThirtyDays, true), (Period.SevenDays, false) })
+        {
+            var range = new UsageRange(period);
+            var data = await zero.FetchUsageAsync(UsageQueries.For(range, zeroDemo.Now, TimeZoneInfo.Local));
+            var snapshot = new UsageDisplaySnapshot(DisplayMapping.Buckets(data), range, zeroDemo.Now, TimeZoneInfo.Local);
+            Assert.True(snapshot.Total.TotalTokens > 0);
+            Assert.Equal(free, snapshot.Total.Cost == 0);
+        }
+        // Ids go on the command line (--test-demo=<id>): no spaces; the Mac numbers pair by their two digits.
+        Assert.All(DemoScenes.UsageScenes, s => Assert.Matches(@"^(\d{2}|win-usage-[a-z0-9-]+)$", s.Id));
+        Assert.Equal(Period.RollingDay, new DemoScene("x", "y").Period);
+    }
+
+    [Fact]
     public async Task NinetyDaysAreDrawnByTheWeek()
     {
-        var (backend, demo) = Start("134-90d");
+        var (backend, demo) = Start("52");
         using var _ = backend;
         var range = new UsageRange(Period.NinetyDays);
         var data = await backend.FetchUsageAsync(UsageQueries.For(range, demo.Now, TimeZoneInfo.Local));
@@ -83,12 +108,12 @@ public class DemoUsageTests
     [Fact]
     public async Task HeldAndFailedReads()
     {
-        var (held, heldDemo) = Start("134q");
+        var (held, heldDemo) = Start("22");
         using var _h = held;
         var read = held.FetchUsageAsync(UsageQueries.For(UsageRange.Today, heldDemo.Now, TimeZoneInfo.Local));
         await Task.Delay(100);
         Assert.False(read.IsCompleted);
-        var (failed, failedDemo) = Start("134-unavailable");
+        var (failed, failedDemo) = Start("24");
         using var _f = failed;
         await Assert.ThrowsAsync<BackendException>(() => failed.FetchUsageAsync(UsageQueries.For(UsageRange.Today, failedDemo.Now, TimeZoneInfo.Local)));
     }
@@ -96,7 +121,7 @@ public class DemoUsageTests
     [Fact]
     public async Task EveryUsageSceneAnswersThroughTheContract()
     {
-        foreach (var scene in DemoScenes.All.Where(s => s.Id.StartsWith("134") || s.Id.StartsWith("135")))
+        foreach (var scene in DemoScenes.UsageScenes.Concat(DemoScenes.All.Where(s => s.Id.StartsWith("135"))))
         {
             if (scene.UsageHangs || scene.UsageFails) continue;
             var (backend, demo) = Start(scene.Id);
@@ -116,11 +141,12 @@ public class AppModelUsageTests
     [Theory]
     [InlineData(Hero.Cost, RecentUsageMetric.Cost)]
     [InlineData(Hero.Token, RecentUsageMetric.Token)]
+    [InlineData(Hero.Cached, RecentUsageMetric.Cached)]
     [InlineData(Hero.ActiveTime, RecentUsageMetric.ActiveTime)]
     public async Task RecentMetricSurvivesReopeningAndRestart(Hero hero, RecentUsageMetric metric)
     {
         ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
-        using var backend = DemoBackend.Create(new DemoScenario("134a"), new Inline());
+        using var backend = DemoBackend.Create(new DemoScenario("win-usage-today"), new Inline());
         using var model = new AppModel(backend);
         await model.StartAsync();
         Assert.Equal(Hero.Cost, model.Panel.Hero);
@@ -145,7 +171,7 @@ public class AppModelUsageTests
     public async Task RapidMetricSelectionsSaveTheLastClick()
     {
         ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
-        using var backend = DemoBackend.Create(new DemoScenario("134a"), new Inline());
+        using var backend = DemoBackend.Create(new DemoScenario("win-usage-today"), new Inline());
         using var model = new AppModel(backend);
         await model.StartAsync();
         var respond = backend.Respond!;
@@ -319,9 +345,9 @@ public class AppModelUsageTests
             if (!watch.IsRunning || firstDraw != null || model.Panel.Range != range) return;
             var figures = model.Figures(now);
             var shown = new RecentUsageFigures(figures.Snapshot?.Total, model.Activity().Report?.Summary, model.Panel);
-            if (figures.State != FiguresState.Current || shown.Text(RecentRow.Cost) != "$15619.00" || shown.Text(RecentRow.ActiveTime) != "2h") return;
+            if (figures.State != FiguresState.Current || shown.Text(Hero.Cost) != "$15619.0" || shown.Text(Hero.ActiveTime) != "2.0h") return;
             allDrawnBeforeCommand &= !selected;
-            firstDraw = [shown.Text(RecentRow.Cost), shown.Text(RecentRow.Token), shown.Text(RecentRow.ActiveTime)];
+            firstDraw = [shown.Text(Hero.Cost), shown.Text(Hero.Token), shown.Text(Hero.ActiveTime)];
             numberMs = watch.Elapsed.TotalMilliseconds;
         };
         backend.Respond = (name, args) =>
@@ -345,7 +371,7 @@ public class AppModelUsageTests
             model.SelectPeriod(range);
             watch.Stop();
             Assert.NotNull(firstDraw);
-            Assert.Equal(["$15619.00", "38B", "2h"], firstDraw);
+            Assert.Equal(["$15619.0", "38.0B", "2.0h"], firstDraw);
             Assert.True(selected);
             Console.WriteLine($"30D sample {i}: click-to-figures={numberMs:F3}ms reply-ready={replyMs:F3}ms activity-event={activityMs:F3}ms handler={watch.Elapsed.TotalMilliseconds:F3}ms");
             model.SelectPeriod(UsageRange.Today);
@@ -586,12 +612,13 @@ public class AppModelUsageTests
             Assert.EndsWith("同步中…", model.TrayTooltip());
             backend.Publish(new BackendEvent.SyncChanged(new SyncState("idle")));
         }
-        Assert.Equal(AppIdentity.Product + " · $7.50", model.TrayTooltip());
+        // The panel starts on 24H, which the cached read answers: both buckets.
+        Assert.Equal(AppIdentity.Product + " · $106.50", model.TrayTooltip());
         var settings = model.Settings!;
         backend.Publish(new BackendEvent.SettingsChanged(settings with { ShowCostInTray = false, ShowTokensInTray = true }));
-        Assert.Equal(AppIdentity.Product + " · 20 tokens", model.TrayTooltip());
+        Assert.Equal(AppIdentity.Product + " · 40 tokens", model.TrayTooltip());
         backend.Publish(new BackendEvent.SettingsChanged(settings with { ShowTokensInTray = true }));
-        Assert.Equal(AppIdentity.Product + " · $7.50 · 20 tokens", model.TrayTooltip());
+        Assert.Equal(AppIdentity.Product + " · $106.50 · 40 tokens", model.TrayTooltip());
         backend.Publish(new BackendEvent.SettingsChanged(settings with { ShowCostInTray = false }));
         backend.Publish(new BackendEvent.SyncChanged(new SyncState("syncing")));
         Assert.Equal(AppIdentity.Product + " · 同步中…", model.TrayTooltip());
@@ -621,6 +648,7 @@ public class AppModelUsageTests
         var script = new Script { Usage = _ => Usage(Local(28, 22, 0), 30) };
         var (model, backend) = Start(script, () => now);
         using var close = model;
+        model.Panel.Range = UsageRange.Today;
         model.PanelOpening();
         Assert.Contains("$30.00", model.TrayTooltip());
         var lastQuery = script.Recent!.Value.Query;

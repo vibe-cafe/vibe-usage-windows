@@ -19,6 +19,7 @@ pub enum RecentUsageMetric {
     #[default]
     Cost,
     Token,
+    Cached,
     ActiveTime,
 }
 

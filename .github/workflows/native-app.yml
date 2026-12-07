@@ -14,7 +14,7 @@
 #           the card driven by pointer and keyboard, on the fake backend
 #           (--test-demo=<scene> implies --fake-backend): no network, no
 #           credentials, no user data;
-#   usage — the same for 近期消耗 and 展开详情 (scenes 134, 135);
+#   usage — the same for 近期消耗 and 展开详情 (DemoScenes.Usage.cs, DemoScenes.Details.cs);
 #   mac-settings — the Mac new-style Settings rendered off screen by
 #           vibe-usage-app's own SettingsRenderTests (fixtures only) at the
 #           commit the native shell is checked against;
@@ -245,7 +245,7 @@ jobs:
       - name: 订阅配额 scenes at ${{ matrix.percent }} %
         if: matrix.percent == 100 || steps.dpi.outputs.scaled == 'true'
         shell: pwsh
-        run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag ${{ matrix.percent }} -Skip '^13[456]'
+        run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag ${{ matrix.percent }} -Files 'DemoScenes.Quota.cs'
       - name: 订阅配额 driven by pointer and keyboard
         if: always() && matrix.percent == 100
         shell: pwsh
@@ -284,7 +284,7 @@ jobs:
       - name: 近期消耗 and 展开详情 scenes at ${{ matrix.percent }} %
         if: matrix.percent == 100 || steps.dpi.outputs.scaled == 'true'
         shell: pwsh
-        run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag ${{ matrix.percent }} -Match '^13[45]' -Name usage
+        run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag ${{ matrix.percent }} -Files 'DemoScenes.Usage.cs,DemoScenes.Details.cs' -Name usage
       - name: 近期消耗 and 展开详情 driven by pointer and keyboard
         if: always() && matrix.percent == 100
         shell: pwsh

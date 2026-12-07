@@ -82,10 +82,12 @@ pub(crate) struct Dashboard {
 pub(crate) type Usage = Mutex<Dashboard>;
 
 impl Dashboard {
+    /// Both styles start on the rolling 24 hours (Mac 0.10.0), so the start-up
+    /// read is the one the panel shows first.
     pub(crate) fn new(classic: bool) -> Self {
         Self {
             classic,
-            selected: classic.then_some(UsageQuery::Days { days: 1 }),
+            selected: Some(UsageQuery::Days { days: 1 }),
             ..Self::default()
         }
     }

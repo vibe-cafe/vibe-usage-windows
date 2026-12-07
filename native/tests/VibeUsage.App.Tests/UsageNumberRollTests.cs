@@ -35,7 +35,7 @@ public class UsageNumberRollTests
         rolls.Read(RecentRow.Token, "2.5M", 2500000, 0);
         rolls.Read(RecentRow.ActiveTime, "1h", 3600, 0);
         rolls.Read(RecentRow.WorkTime, "2h", 7200, 0);
-        panel.Range = new(Period.RollingDay);
+        panel.Range = UsageRange.Today;
         Frame(FiguresState.Faded);
         Frame(FiguresState.Faded);
         Assert.Null(rolls.Read(RecentRow.WorkTime, null, null, 300));
@@ -71,7 +71,7 @@ public class UsageNumberRollTests
     {
         Frame();
         rolls.Read(RecentRow.Token, "12", 12, 0);
-        panel.Range = new(Period.RollingDay);
+        panel.Range = UsageRange.Today;
         Frame(FiguresState.Faded);
         if (!sameOpen) panel.PanelDidOpen();
         Frame(motion: motion, account: account);

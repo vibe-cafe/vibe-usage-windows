@@ -217,7 +217,7 @@ public class UsageDisplayRulesTests
         Assert.True(s.UsesCny && s.UsesChineseTokens);
         Assert.Equal(Metric.Cost, s[Dimension.Terminal]);
         var relaunched = new UsagePanelState();
-        Assert.Equal(Period.Today, relaunched.Range.Period);
+        Assert.Equal(Period.RollingDay, relaunched.Range.Period);
         Assert.False(relaunched.UsesCny || relaunched.UsesChineseTokens);
         Assert.Equal(Metric.Tokens, relaunched[Dimension.Terminal]);
     }
