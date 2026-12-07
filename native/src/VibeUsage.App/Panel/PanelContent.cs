@@ -102,7 +102,11 @@ internal sealed partial class PanelWindow
         cards.Children.Add(UsageCard(now));
         if (!(model.IsConfigured && model.Panel.DetailsExpanded))
         {
-            if (!retainDetails) detailHost.Children.Clear();
+            if (!retainDetails)
+            {
+                detailHost.Children.Clear();
+                DetachDetails();
+            }
             if (openRemainder != null)
             {
                 openRemainder = null;
@@ -289,7 +293,9 @@ internal sealed partial class PanelWindow
             g.Children.Add(status);
             bool syncing = label is SyncLabel.Syncing;
             string title = label is SyncLabel.Failed ? "重试更新" : "更新数据";
-            var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData);
+            // The whole error also on the button, which the keyboard reaches (the status line is not focusable).
+            string? help = label is SyncLabel.Failed { Detail.Length: > 0 } failed ? failed.Detail : null;
+            var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData, help);
             update.IsEnabled = !syncing;
             update.Opacity = syncing ? 0.48 : 1;
             right.Children.Add(update);
@@ -379,6 +385,8 @@ internal sealed partial class PanelWindow
         if (reason != null)
         {
             reason.TextTrimming = TextTrimming.CharacterEllipsis;
+            // Narrator reads it in 「同步出错，原因」 on the lead.
+            AutomationProperties.SetAccessibilityView(reason, AccessibilityView.Raw);
             var reasonBox = Theme.AtBaseline(reason, baseline);
             Grid.SetColumn(reasonBox, 2);
             g.Children.Add(reasonBox);

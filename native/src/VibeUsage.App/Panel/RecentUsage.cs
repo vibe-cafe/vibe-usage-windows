@@ -72,6 +72,8 @@ internal sealed partial class PanelWindow
     {
         if (!model.IsConfigured)
         {
+            // No box in a signed-out card: the height measure must not take one off.
+            DetachDetails();
             usageRoll.Reset();
             return CardFrame("近期消耗", model.Status == null ? new Grid { Height = Theme.CardBodyHeight } : SignInBody());
         }
