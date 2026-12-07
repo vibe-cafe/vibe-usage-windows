@@ -52,6 +52,17 @@ public sealed class PaletteTests
         yield return new object[] { "ProminentLabel", p.ProminentLabel, Drawn(0x16191C) };
         yield return new object[] { "InkOff", p.InkOff, Drawn(0xEDE9E1, 0.13) };
         yield return new object[] { "RingGap", p.RingGap, Drawn(0xEDE9E1, 0.07) };
+        // Mac ModernTheme and ModernInsetWell (订阅配额 rows, #145 W2).
+        yield return new object[] { "Hairline", p.Hairline, Drawn(0xE7EBEE, 0.1) };
+        yield return new object[] { "Attention", p.Attention, Drawn(0xD2BC8A) };
+        yield return new object[] { "BadgeMuted", p.BadgeMuted, Drawn(0x8E9296) };
+        yield return new object[] { "BadgeMark", p.BadgeMark, Drawn(0x1D2025) };
+        yield return new object[] { "BadgeRing", p.BadgeRing, Drawn(0x1C1F24) };
+        yield return new object[] { "InsetTop", p.InsetTop, Drawn(0x000000, 0.26) };
+        yield return new object[] { "InsetBottom", p.InsetBottom, Drawn(0x000000, 0.15) };
+        yield return new object[] { "InsetShade", p.InsetShade, Drawn(0x000000, 0.6) };
+        yield return new object[] { "InsetEdge", p.InsetEdge, Drawn(0x000000, 0.45) };
+        yield return new object[] { "InsetLip", p.InsetLip, Drawn(0xFFFFFF, 0.07) };
     }
 
     [Theory]

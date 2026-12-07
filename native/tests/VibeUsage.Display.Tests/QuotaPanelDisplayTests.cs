@@ -11,7 +11,7 @@ public class QuotaPanelDisplayTests
     private static QuotaSnapshot S(Provider p, QuotaWindow? shortWindow = null, QuotaWindow? week = null) =>
         new(p) { FiveHour = shortWindow, SevenDay = week };
     private static QuotaMeter Fable(double remaining = 3, double due = 50) => new("fable", "Fable", Window(remaining, 168, due));
-    internal static QuotaSubscriptionDisplay Card(QuotaSnapshot s) => new QuotaPanelDisplay([s], [s.Provider], null, Now).Detail!;
+    internal static QuotaSubscriptionDisplay Card(QuotaSnapshot s) => new QuotaPanelDisplay([s], [s.Provider], null, Now).Subscriptions[0];
     private static string[] Labels(IEnumerable<QuotaPanelMeter> rows) => rows.Select(r => r.Label).ToArray();
     private static QuotaSnapshot[] Fixtures => [
         S(Codex, Window(12, 5, 29), Window(79, 168, 53)),
@@ -31,55 +31,79 @@ public class QuotaPanelDisplayTests
         foreach (var mode in Enum.GetValues<QuotaDisplayMode>())
         {
             var panel = new QuotaPanelDisplay([fresh, codex, empty], [Grok, Codex, ClaudeCode], Codex, Now, mode: mode);
-            var detail = panel.Detail!;
+            var detail = panel.Subscriptions[1];
             bool used = mode == QuotaDisplayMode.Used;
-            Assert.Equal(new[] { Codex, ClaudeCode, Grok }, panel.Overview.Rows.Select(s => s.Provider));
+            Assert.Equal(new[] { Grok, Codex, ClaudeCode }, panel.Overview.Rows.Select(s => s.Provider));
+            Assert.Equal(Codex, panel.Selected);
             Assert.Equal(Red, detail.Tone);
-            var center = detail.RingCenter!;
-            Assert.Same(detail.Tightest, center);
-            Assert.Equal("5h", center.Label);
-            Assert.Equal(used ? 92 : 8, center.Percent(mode));
-            Assert.Equal(used ? 40 : 60, center.ExpectedPercent(mode));
-            Assert.Equal(used ? 56 : 5, center.LitTicks(QuotaFormat.OverviewTicks, mode));
-            Assert.Equal(new double[] { used ? 92 : 8, used ? 8 : 92 }, detail.OverviewChips.Select(c => c.Percent));
-            Assert.Equal(center.Percent(mode), detail.ButtonPercent);
-            Assert.Equal("约 10 分钟后用完", center.Prediction!.Text);
-            Assert.Equal(new("已使用", "92%"), QuotaFormat.Tooltip(center)!.Lines[0]);
-            var exhausted = panel.Buttons.Single(s => s.Provider == ClaudeCode);
-            Assert.Equal("已用完", exhausted.ButtonStatus);
-            Assert.Equal(used ? 100 : 0, exhausted.ButtonPercent);
-            Assert.Equal(used ? ButtonRing.NeutralArc | ButtonRing.RedStartPoint : ButtonRing.RedStartPoint, exhausted.ButtonRing);
-            Assert.Equal(used ? 0 : 100, panel.Buttons[0].ButtonPercent);
-            Assert.Equal(used ? ButtonRing.Empty : ButtonRing.NeutralArc, panel.Buttons[0].ButtonRing);
+            var tightest = detail.Tightest!;
+            Assert.Equal("5h", tightest.Label);
+            Assert.Equal(used ? 92 : 8, tightest.Percent(mode));
+            Assert.Equal(used ? 40 : 60, tightest.ExpectedPercent(mode));
+            Assert.Equal(new double?[] { used ? 92 : 8, used ? 8 : 92 }, detail.RowWindows.Select(m => m.Percent(mode)));
+            Assert.Equal(new QuotaPopoverItem("5h 额度快用完了", "预计 10 分钟后用完"), Assert.Single(detail.PopoverAlerts(TimeZoneInfo.Utc)));
+            var exhausted = panel.Subscriptions.Single(s => s.Provider == ClaudeCode);
+            Assert.Equal(("已用完", 0d, true), (exhausted.Comment, exhausted.TightestRemaining, exhausted.StrongMessage));
+            Assert.Equal(used ? 0 : 100, panel.Subscriptions[0].RowWindows[0].Percent(mode));
         }
     }
 
     [Fact]
-    public void fiveSubscriptionsAsIn132c()
+    public void fiveSubscriptionsKeepTheSettingsOrderAndFoldTheLastTwo()
     {
         Provider[] order = [Cursor, Codex, ClaudeCode, KimiCode, Grok];
         var panel = new QuotaPanelDisplay([S(KimiCode, Window(71, 5, 34), Window(60, 168, 52)), .. Fixtures], order, null, Now);
         var o = panel.Overview;
-        Assert.Equal(order, panel.Buttons.Select(b => b.Provider));
-        Assert.Equal([Codex, ClaudeCode, Cursor], o.Rows.Select(r => r.Provider));
-        Assert.Equal(["超额 17%", "超额 8%", "进度正常"], o.Rows.Select(r => r.Comment));
-        Assert.Equal((5, 1, 1, Red, 42.5), (o.Total, o.NearlyEmpty, o.Fast, o.Tone, o.RowPitch));
+        Assert.Equal(order, panel.Subscriptions.Select(b => b.Provider));
+        Assert.Equal([Cursor, Codex, ClaudeCode], o.Rows.Select(r => r.Provider));
+        Assert.Equal(["进度正常", "超额 17%", "超额 8%"], o.Rows.Select(r => r.Comment));
+        Assert.Equal((5, 7d), (o.Total, o.Gap));
         Assert.Equal([KimiCode, Grok], o.Remainder!.Providers);
-        Assert.Equal("都正常", o.Remainder.Summary);
+        Assert.Null(o.Remainder.BadgeAttention);
+        Assert.Equal("其余 2 个订阅", o.Remainder.AccessibilityLabel);
     }
 
     [Fact]
-    public void eightSubscriptionsAsIn132d()
+    public void eightSubscriptionsShowTheFirstThreeOfSettings()
     {
         Provider[] order = [Cursor, KimiCode, Codex, Antigravity, Grok, ClaudeCode, OpenCodeGo, ZCode];
         var panel = new QuotaPanelDisplay(Fixtures, order, null, Now);
         var o = panel.Overview;
-        Assert.Equal(order, panel.Buttons.Select(b => b.Provider));
-        Assert.Equal([Codex, Antigravity, KimiCode], o.Rows.Select(r => r.Provider));
-        Assert.Equal(["超额 17%", "超额 13%", "超额 12%"], o.Rows.Select(r => r.Comment));
-        Assert.Equal((8, 2, 2, 4), (o.Total, o.NearlyEmpty, o.Fast, o.AttentionCount));
-        Assert.Equal([ClaudeCode, Cursor, Grok, OpenCodeGo, ZCode], o.Remainder!.Providers);
-        Assert.Equal(("1 个超额", Amber), (o.Remainder.Summary, o.Remainder.Tone));
+        Assert.Equal(order, panel.Subscriptions.Select(b => b.Provider));
+        Assert.Equal([Cursor, KimiCode, Codex], o.Rows.Select(r => r.Provider));
+        Assert.Equal(["进度正常", "超额 12%", "超额 17%"], o.Rows.Select(r => r.Comment));
+        Assert.Equal([Antigravity, Grok, ClaudeCode, OpenCodeGo, ZCode], o.Remainder!.Providers);
+        Assert.Equal(QuotaAttention.Alert, o.Remainder.BadgeAttention);
+        Assert.Equal("其余 5 个订阅，其中有需要留意的", o.Remainder.AccessibilityLabel);
+        Assert.Equal(2, o.Remainder.SlotCount);
+    }
+
+    [Fact]
+    public void upToFourSubscriptionsAreAllRowsAndTheGapNarrowsAtFourSlots()
+    {
+        QuotaOverviewDisplay Overview(params Provider[] enabled) => new QuotaPanelDisplay(Fixtures, enabled, null, Now).Overview;
+        Assert.Equal((2, 12d), (Overview(Codex, ClaudeCode).Rows.Count, Overview(Codex, ClaudeCode).Gap));
+        Assert.Equal(12d, Overview(Codex, ClaudeCode, Cursor).Gap);
+        var four = Overview(Codex, ClaudeCode, Cursor, Grok);
+        Assert.Equal((4, 7d), (four.Rows.Count, four.Gap));
+        Assert.Null(four.Remainder);
+    }
+
+    /// <summary>Mac #261: a paused row first in the fold must not hide an alert further down.</summary>
+    [Fact]
+    public void theFoldedBadgeShowsAnAlertBeforeAnyEarlierPauseOrStaleRow()
+    {
+        var paused = S(Grok, null, Window(88, 168, 71)) with { Status = QuotaStatus.Ok, Source = QuotaSource.Cache, LiveFailure = Failure.ProxyNotDetected };
+        var stale = S(ZCode, null, Window(72, 168, 67)) with { LiveFailure = Failure.ClaudeBlockedByPolicy };
+        var fast = S(KimiCode, Window(71, 5, 34), Window(40, 168, 52));
+        var calm = S(OpenCodeGo, Window(64, 5, 16), Window(48, 168, 42));
+        QuotaRemainder Fold(params QuotaSnapshot[] hidden) => new QuotaPanelDisplay([.. Fixtures.Take(3), .. hidden],
+            [Codex, ClaudeCode, Cursor, .. hidden.Select(h => h.Provider)], null, Now).Overview.Remainder!;
+        Assert.Equal(QuotaAttention.Alert, Fold(paused, stale, fast).BadgeAttention);
+        Assert.Equal(QuotaAttention.Paused, Fold(paused, stale, calm).BadgeAttention);
+        Assert.Equal(QuotaAttention.Stale, Fold(calm, stale).BadgeAttention);
+        Assert.Null(Fold(calm, S(Grok, null, Window(88, 168, 71))).BadgeAttention);
+        Assert.Equal("其余 3 个订阅，其中有需要留意的，其中有读取已暂停的，其中有显示上次读取额度的", Fold(paused, stale, fast).AccessibilityLabel);
     }
 
     [Fact]
@@ -102,7 +126,7 @@ public class QuotaPanelDisplayTests
             var row = Assert.Single(card.Rows);
             Assert.Equal((tone, comment), (card.Tone, card.Comment));
             Assert.Equal(tone, row.Tone);
-            Assert.Equal(comment == null ? Neutral : tone, card.CommentTone);
+            Assert.Equal(tone == Neutral ? null : QuotaAttention.Alert, card.Attention);
             if (prediction == "eta")
                 Assert.Equal(left * hours * 3600 * (1 - due / 100) / (100 - left), row.Prediction!.RunsOutInSeconds!.Value, 3);
             else Assert.Equal(prediction == null ? null : new Forecast(null), row.Prediction);
@@ -130,7 +154,7 @@ public class QuotaPanelDisplayTests
             Meters = [new("daily","Daily", new(99, Now.AddHours(1))),
             new("weekly","Weekly",new(90, WindowSeconds: 604800)), new("old","Model A",new(100,Now))]
         });
-        Assert.Equal(("1d", 1d, Red), (c.Tightest!.Label, c.ButtonRemaining, c.Tone));
+        Assert.Equal(("1d", 1d, Red), (c.Tightest!.Label, c.TightestRemaining, c.Tone));
         Assert.Null(c.Comment);
         Assert.All(c.Rows, r => { Assert.Null(r.Prediction); Assert.Null(r.ExpectedRemaining); });
         var daily = Assert.Single(c.Rows, r => r.Id == "daily");
@@ -138,7 +162,7 @@ public class QuotaPanelDisplayTests
         Assert.Equal(3600, daily.SecondsLeft);
         Assert.Null(Assert.Single(c.Rows, r => r.Id == "weekly").Elapsed);
         Assert.Equal("已重置，等下次读取", c.Rows[2].Message);
-        Assert.Equal("已用完", Card(S(Codex, new(100))).ButtonStatus);
+        Assert.Equal("已用完", Card(S(Codex, new(100))).Comment);
     }
 
     [Fact]
@@ -147,8 +171,8 @@ public class QuotaPanelDisplayTests
         foreach (double? duration in new double?[] { 604800, null })
         {
             var c = Card(S(ClaudeCode, Window(12, 5, 29)) with { ModelScopedMeters = [new("f", "Fable", new(100, Now.AddHours(1), duration))] });
-            Assert.Equal(("已用完", "已用完", Red), (c.Comment, c.ButtonStatus, c.CommentTone));
-            Assert.True(c.ButtonRing.HasFlag(ButtonRing.RedStartPoint));
+            Assert.Equal(("已用完", 0d, Red, QuotaAttention.Alert), (c.Comment, c.TightestRemaining, c.Tone, c.TileAttention));
+            Assert.Contains(new QuotaPopoverItem("Fable 额度已用完", null), c.PopoverAlerts(TimeZoneInfo.Utc));
         }
     }
 
@@ -156,47 +180,54 @@ public class QuotaPanelDisplayTests
     public void hiddenFableGetsTheAlertWhenWeeklyIsEquallyUrgentButFurtherBehind()
     {
         var c = Card(S(ClaudeCode, Window(50, 5, 50), Window(8, 168, 50)) with { SevenDayOpus = Window(6, 168, 35), ModelScopedMeters = [Fable(3, 10)] });
-        Assert.Equal(("7d", Red, "Fable", 3d, "超额 42%"), (c.Outer!.Label, c.Outer.Tone, c.AdditionalAlert!.Label, c.ButtonRemaining, c.Comment));
+        Assert.Equal(("7d", Red, "Fable", 3d, "超额 42%"), (c.Outer!.Label, c.Outer.Tone, c.AdditionalAlert!.Label, c.TightestRemaining, c.Comment));
     }
 
     [Fact]
-    public void claudeWeeklyWithFableHasOneRingAndAlertsOnFable()
+    public void claudeWeeklyWithFableHasOneBarAndAlertsOnFable()
     {
         var c = Card(S(ClaudeCode, null, Window(60, 168, 50)) with { ModelScopedMeters = [Fable()] });
         Assert.Equal(["7d", "Fable"], Labels(c.Rows));
+        Assert.Equal(["7d"], Labels(c.RowWindows));
         Assert.Null(c.Inner);
-        Assert.Equal(("Fable", Red, 3d, 60d), (c.AdditionalAlert!.Label, c.Tone, c.ButtonRemaining, c.RingCenter!.Remaining));
+        Assert.Equal(("Fable", Red, 3d), (c.AdditionalAlert!.Label, c.Tone, c.TightestRemaining));
+        Assert.Equal("Fable 额度快用完了", Assert.Single(c.PopoverAlerts(TimeZoneInfo.Utc)).Title);
     }
 
     [Fact]
-    public void ringCenterIsTheTighterRingWindowAndNeverAModelAllowanceOrExtra()
+    public void rowBarsAreTheRecognisedPeriodsAndNeverAModelAllowanceOrExtra()
     {
         var s = Fixtures[1] with { SevenDayOpus = Window(4, 168, 14), ModelScopedMeters = [Fable(9, 61)], ExtraUsage = new(true, 99, 100) };
         var c = Card(s);
-        Assert.Equal(("Opus", 4d, "7d", 31d), (c.Tightest!.Label, c.ButtonRemaining, c.RingCenter!.Label, c.RingCenter.Remaining));
-        Assert.Equal("5h", Card(s with { FiveHour = Window(12, 5, 29) }).RingCenter!.Label);
+        Assert.Equal(("Opus", 4d), (c.Tightest!.Label, c.TightestRemaining));
+        Assert.Equal(["5h", "7d"], Labels(c.RowWindows));
+        Assert.Equal(["7d"], Labels(Card(s with { FiveHour = null }).RowWindows));
         var pool = Card(S(Cursor) with { Meters = [new("team", "Team", Window(5, 720, 33))] });
         Assert.Null(pool.Outer);
-        Assert.Equal("Team", pool.RingCenter!.Label);
+        Assert.Equal(["Team"], Labels(pool.RowWindows));
+        // Without 5h the shorter period is drawn (Mac ModernQuotaWindows.split).
+        var daily = Card(S(KimiCode) with { Meters = [new("d", "Daily", Window(50, 24, 50)), new("w", "Weekly", Window(60, 168, 50))] });
+        Assert.Equal(["1d"], Labels(daily.RowWindows));
     }
 
     [Fact]
-    public void expiredRingWindowsLeaveTheMiddleEmptyRatherThanShowFable()
+    public void expiredPeriodsLeaveTheTightestAllowanceAsTheOnlyBar()
     {
         var expired = new QuotaWindow(40, Now.AddMinutes(-1), 18000);
         var c = Card(S(ClaudeCode, expired, expired) with { ModelScopedMeters = [Fable()] });
         Assert.Null(c.Outer);
-        Assert.Null(c.RingCenter);
         Assert.Equal("Fable", c.Tightest!.Label);
-        Assert.Null(Card(S(ClaudeCode) with { SevenDayOpus = Window(30, 168, 50), ExtraUsage = new(true, 90, 100) }).RingCenter);
-        Assert.Equal("Code review", Card(S(Codex) with { Meters = [new("r", "Code review", new(10))] }).RingCenter!.Label);
+        Assert.Equal(["Fable"], Labels(c.RowWindows));
+        Assert.Equal(["Opus"], Labels(Card(S(ClaudeCode) with { SevenDayOpus = Window(30, 168, 50), ExtraUsage = new(true, 90, 100) }).RowWindows));
+        Assert.Equal(["Code review"], Labels(Card(S(Codex) with { Meters = [new("r", "Code review", new(10))] }).RowWindows));
+        Assert.Empty(Card(S(Codex, expired)).RowWindows);
     }
 
     [Fact]
     public void claudeProWithoutModelAllowancesShowsOnlyItsTwoWindows()
     {
         var c = Card(Fixtures[1] with { PlanLabel = "Pro" });
-        Assert.Equal("Claude Pro · 偏快", c.ButtonHelp);
+        Assert.Equal(("Claude", "Pro"), (c.RowName, c.PlanLabel));
         Assert.Equal(["5h", "7d"], Labels(c.Rows));
         Assert.Null(c.AdditionalAlert);
         Assert.Equal(("7d", "5h"), (c.Outer!.Label, c.Inner!.Label));
@@ -222,7 +253,8 @@ public class QuotaPanelDisplayTests
         Assert.Equal("review", c.AdditionalAlert!.Id);
         var feature = Card(s with { SevenDay = null });
         Assert.Null(feature.Outer);
-        Assert.Equal(5, feature.ButtonRemaining);
+        Assert.Equal(5, feature.TightestRemaining);
+        Assert.Equal(["Code review"], Labels(feature.RowWindows));
     }
 
     [Fact]
@@ -238,9 +270,9 @@ public class QuotaPanelDisplayTests
             ModelScopedMeters = [new("a", "Model A", Window(9, 168, 61)), new("b", "Model B", new(98))]
         });
         Assert.Equal(["5h", "7d", "Model A", "Model B", "Opus", "Sonnet", "额外"], Labels(c.Rows));
-        Assert.Equal(["5h", "7d", "Model B"], Labels(c.CompactRows));
-        Assert.Equal(("另有 4 项", "超额 52%", "Model A", 2d, "Max", "重置券 ×2"),
-            (c.FoldLabel, c.Comment, c.AdditionalAlert!.Label, c.ButtonRemaining, c.PlanLabel, c.CreditsText));
+        Assert.Equal(["5h", "7d"], Labels(c.RowWindows));
+        Assert.Equal(("超额 52%", "Model A", 2d, "Max", 2),
+            (c.Comment, c.AdditionalAlert!.Label, c.TightestRemaining, c.PlanLabel, c.ResetCreditsCount));
         Assert.Equal(Neutral, c.Rows[^1].Tone);
     }
 
@@ -253,33 +285,36 @@ public class QuotaPanelDisplayTests
         Assert.Equal("mo", c.Tightest!.Label);
         Assert.Equal(("7d", "5h"), (c.Outer!.Label, c.Inner!.Label));
         var cursor = Card(S(Cursor) with { Meters = [new("on-demand", "On-demand", new(100)), month] });
-        Assert.Equal(("mo", 22d, Neutral), (cursor.Outer!.Label, cursor.ButtonRemaining, cursor.Tone));
+        Assert.Equal(("mo", 22d, Neutral), (cursor.Outer!.Label, cursor.TightestRemaining, cursor.Tone));
+        Assert.Equal(["mo"], Labels(cursor.RowWindows));
         Assert.Null(cursor.Inner);
         Assert.Null(cursor.Outer.Prediction);
     }
 
     [Fact]
-    public void countSelectionAndRefreshScopeFollowOnlyEnabledSubscriptions()
+    public void selectionAndRefreshFollowOnlyEnabledSubscriptions()
     {
         QuotaPanelDisplay Panel(Provider[] enabled, Provider? selected) => new(Fixtures, enabled, selected, Now);
         var empty = Panel([], Codex);
         Assert.True(empty.IsEmpty);
         Assert.Equal(("还没有要看的订阅", "去设置"), (empty.EmptyTitle, empty.EmptyActionLabel));
-        Assert.Empty(empty.Buttons);
+        Assert.Empty(empty.Subscriptions);
         Assert.Empty(empty.RefreshTargets);
-        var single = Panel([Grok], null);
-        Assert.Empty(single.Buttons);
-        Assert.Null(single.UsageProvider);
-        Assert.Equal(Grok, single.Detail!.Provider);
+        Assert.Null(empty.Selected);
+        var single = Panel([Grok], Grok);
+        Assert.False(single.Selectable);
+        Assert.Null(single.Selected);
+        Assert.Equal(Grok, Assert.Single(single.Overview.Rows).Provider);
         Provider[] order = [Grok, ClaudeCode, Cursor, Codex];
         var overview = Panel(order, ZCode);
+        Assert.True(overview.Selectable);
+        Assert.Null(overview.Selected);
         Assert.Equal(order, overview.RefreshTargets);
-        Assert.Equal([Codex, ClaudeCode, Grok, Cursor], overview.Overview.Rows.Select(r => r.Provider));
+        Assert.Equal(order, overview.Overview.Rows.Select(r => r.Provider));
         Assert.Null(overview.Overview.Remainder);
-        Assert.Equal(38.5, overview.Overview.RowPitch);
         var selected = Panel(order, Cursor);
-        Assert.Equal(Cursor, selected.UsageProvider);
-        Assert.Equal([Cursor], selected.RefreshTargets);
+        Assert.Equal(Cursor, selected.Selected);
+        Assert.Equal(order, selected.RefreshTargets);
     }
 
     [Fact]
@@ -287,10 +322,13 @@ public class QuotaPanelDisplayTests
     {
         var s = new QuotaSnapshot(Codex, QuotaStatus.NoData) { EmptyReason = EmptyReason.LimitReached };
         var p = new QuotaPanelDisplay([s], [Codex, Cursor], Codex, Now);
-        Assert.Equal((1, Red), (p.Overview.AttentionCount, p.Overview.Tone));
-        Assert.Equal(("已用完", 0d, false), (p.Detail!.DetailTitle, p.Detail.ButtonRemaining, p.Detail.ShowsWhiteDot));
-        Assert.Empty(p.Detail.Rows);
-        Assert.Null(p.Detail.RingCenter);
+        var codex = p.Subscriptions[0];
+        Assert.Equal(("已用完", 0d, Red), (codex.DetailTitle, codex.TightestRemaining, codex.Tone));
+        Assert.Empty(codex.Rows);
+        Assert.Empty(codex.RowWindows);
+        Assert.Equal(("已用完", true, (QuotaAttention?)null), (codex.EmptyRowMessage, codex.StrongMessage, codex.TileAttention));
+        Assert.Equal(QuotaAttention.Alert, codex.Attention);
+        Assert.Null(codex.RecoveryLabel);
     }
 
     [Fact]
@@ -298,38 +336,79 @@ public class QuotaPanelDisplayTests
     {
         var p = new QuotaPanelDisplay([Fixtures[0]], [Cursor, Codex], Cursor, Now, new HashSet<Provider> { Cursor, Codex });
         Assert.True(p.IsRefreshing);
-        Assert.True(p.Detail!.ShowsSkeleton);
-        Assert.Equal("正在读取…", p.Detail.DetailTitle);
-        Assert.Null(p.Detail.ButtonRemaining);
-        Assert.False(p.Detail.ShowsWhiteDot);
-        Assert.Equal((ReadState.Normal, 12d), (p.Buttons[1].ReadState, p.Buttons[1].ButtonRemaining));
+        var cursor = p.Subscriptions[0];
+        Assert.True(cursor.ShowsSkeleton);
+        Assert.Equal("正在读取…", cursor.DetailTitle);
+        Assert.Null(cursor.TightestRemaining);
+        Assert.Null(cursor.Attention);
+        Assert.Null(cursor.RecoveryLabel);
+        Assert.Equal((ReadState.Normal, 12d), (p.Subscriptions[1].ReadState, p.Subscriptions[1].TightestRemaining));
     }
 
     [Fact]
-    public void emptyStatesSupplyReasonDotAndOnlyTheApplicableAction()
+    public void emptyStatesSayWhyInTheBarsPlaceAndOfferOnlyTheApplicableWayOut()
     {
-        (Provider p, QuotaStatus status, Failure? failure, EmptyReason? empty, CursorSignIn? signIn, ReadState state, string comment, string title, bool dot, QuotaAction? action)[] cases = [
-            (Cursor,QuotaStatus.NoData,null,null,CursorSignIn.Required,ReadState.NeedsLogin,"需登录","需要登录 Cursor",true,QuotaAction.CursorSettings),
-            (Cursor,QuotaStatus.NoData,null,null,CursorSignIn.Expired,ReadState.LoginExpired,"登录已失效","Cursor 登录已失效",true,QuotaAction.CursorSettings),
-            (ClaudeCode,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.LoginExpired,"登录已失效","登录已失效，请重新登录",true,QuotaAction.Retry),
-            (KimiCode,QuotaStatus.Unauthorized,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","请先登录 Kimi Code",true,QuotaAction.Retry),
-            (ZCode,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.LoginExpired,"Key 无效","API Key 无效，请在设置中更换",true,QuotaAction.Retry),
-            (Antigravity,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.NeedsLogin,"需登录","请在 Antigravity 中登录",true,QuotaAction.Retry),
-            (OpenCodeGo,QuotaStatus.NoData,Failure.CredentialsExpired,null,null,ReadState.LoginExpired,"登录已失效","打开 OpenCode 后自动显示",true,null),
-            (Grok,QuotaStatus.RetryableError,Failure.EndpointTimedOut,null,null,ReadState.ReadFailed,"读取失败","暂时读不到额度",true,QuotaAction.Retry),
-            (Codex,QuotaStatus.Error,null,null,null,ReadState.ReadFailed,"读取失败","暂时读不到额度",true,QuotaAction.Retry),
-            (ClaudeCode,QuotaStatus.NoData,null,EmptyReason.NonessentialTrafficDisabled,null,ReadState.OrganizationPolicy,"组织策略","组织策略关闭了 Claude Code 非必要流量 · 无法读取",true,null),
-            (ClaudeCode,QuotaStatus.NoData,null,EmptyReason.SessionWithoutPlanLimits,null,ReadState.NonSubscriptionLogin,"未使用订阅登录","Claude Code 未使用订阅登录",false,null),
-            (Codex,QuotaStatus.NoData,null,EmptyReason.NoWindow,null,ReadState.Normal,"无窗口","没有生效的额度窗口",false,null)];
+        (Provider p, QuotaStatus status, Failure? failure, EmptyReason? empty, CursorSignIn? signIn, ReadState state, string comment, string title, string message, string? fix, QuotaAction? action)[] cases = [
+            (Cursor,QuotaStatus.NoData,null,null,CursorSignIn.Required,ReadState.NeedsLogin,"需登录","需要登录 Cursor","需登录","去登录",QuotaAction.CursorSettings),
+            (Cursor,QuotaStatus.NoData,null,null,CursorSignIn.Expired,ReadState.LoginExpired,"登录已失效","Cursor 登录已失效","登录已失效","去登录",QuotaAction.CursorSettings),
+            (Cursor,QuotaStatus.Unauthorized,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","请先登录 Cursor","需登录","去登录",QuotaAction.Retry),
+            (ClaudeCode,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.LoginExpired,"登录已失效","登录已失效，请重新登录","在 Claude Code 里重新登录",null,QuotaAction.Retry),
+            (KimiCode,QuotaStatus.Unauthorized,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","请先登录 Kimi Code","在 Kimi Code 里登录",null,QuotaAction.Retry),
+            (ZCode,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.LoginExpired,"Key 无效","API Key 无效，请在设置中更换","Key 无效","去设置",QuotaAction.Retry),
+            (Antigravity,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.NeedsLogin,"需登录","请在 Antigravity 中登录","在 Antigravity 里登录",null,QuotaAction.Retry),
+            // OpenCode renews an expired sign-in when it is opened; a rejected one needs a new sign-in.
+            (OpenCodeGo,QuotaStatus.NoData,Failure.CredentialsExpired,null,null,ReadState.LoginExpired,"登录已失效","打开 OpenCode 后自动显示","打开 OpenCode 后自动显示",null,null),
+            (OpenCodeGo,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.LoginExpired,"登录已失效","请在 OpenCode 中重新登录后重试","在 OpenCode 里重新登录",null,QuotaAction.Retry),
+            (OpenCodeGo,QuotaStatus.NoData,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","在 OpenCode 里登录后自动显示","在 OpenCode 里登录",null,null),
+            (Grok,QuotaStatus.NoData,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","运行 grok login 后可实时读取","运行 grok login 登录",null,null),
+            (Grok,QuotaStatus.RetryableError,Failure.EndpointTimedOut,null,null,ReadState.ReadFailed,"读取失败","暂时读不到额度","读取失败","重试",QuotaAction.Retry),
+            (Codex,QuotaStatus.Error,null,null,null,ReadState.ReadFailed,"读取失败","暂时读不到额度","读取失败","重试",QuotaAction.Retry),
+            (ClaudeCode,QuotaStatus.NoData,null,EmptyReason.NonessentialTrafficDisabled,null,ReadState.OrganizationPolicy,"组织策略","组织策略关闭了 Claude Code 非必要流量 · 无法读取","组织策略关闭了 Claude Code 非必要流量 · 无法读取",null,null),
+            (ClaudeCode,QuotaStatus.NoData,null,EmptyReason.SessionWithoutPlanLimits,null,ReadState.NonSubscriptionLogin,"未使用订阅登录","Claude Code 未使用订阅登录","未使用订阅登录","去设置",null),
+            (Codex,QuotaStatus.NoData,null,EmptyReason.NoWindow,null,ReadState.Normal,"无窗口","没有生效的额度窗口","无窗口",null,null)];
         foreach (var e in cases)
         {
             var c = Card(new(e.p, e.status) { EmptyReason = e.empty, LiveFailure = e.failure, SignIn = e.signIn, FetchedAt = Now });
-            Assert.Equal((e.comment, e.state, e.title, e.dot, e.action), (c.Comment, c.ReadState, c.DetailTitle, c.ShowsWhiteDot, c.Action));
-            Assert.Equal(e.comment, c.ButtonStatus);
+            Assert.Equal((e.comment, e.state, e.title, e.message, e.fix, e.action), (c.Comment, c.ReadState, c.DetailTitle, c.EmptyRowMessage, c.RecoveryLabel, c.Action));
+            Assert.Equal(e.state is ReadState.NeedsLogin or ReadState.LoginExpired, c.StrongMessage);
             Assert.Equal(e.failure == Failure.EndpointTimedOut ? "读取超时" : null, c.DetailReason);
-            Assert.Null(c.ButtonRemaining);
-            Assert.Equal(Neutral, c.CommentTone);
+            Assert.Null(c.TightestRemaining);
+            Assert.Empty(c.RowWindows);
+            Assert.Null(c.TileAttention);
+            Assert.Null(c.Attention);
+            Assert.Equal(new QuotaPopoverItem(e.title, c.DetailReason), Assert.Single(c.PopoverAlerts(TimeZoneInfo.Utc)));
         }
+    }
+
+    /// <summary>An expired OpenCode sign-in renews when OpenCode opens: the row, the popover and Narrator say the same; a rejected one asks for a new sign-in.</summary>
+    [Fact]
+    public void openCodeExpiredAndRejectedSignInsSayDifferentThings()
+    {
+        var expired = Card(new(OpenCodeGo, QuotaStatus.NoData) { LiveFailure = Failure.CredentialsExpired, FetchedAt = Now });
+        Assert.Equal("打开 OpenCode 后自动显示", expired.EmptyRowMessage);
+        Assert.Equal("打开 OpenCode 后自动显示", Assert.Single(expired.PopoverAlerts(TimeZoneInfo.Utc)).Title);
+        Assert.Equal("OpenCode Go，打开 OpenCode 后自动显示", expired.AccessibilityLabel(TimeZoneInfo.Utc));
+        var rejected = Card(new(OpenCodeGo, QuotaStatus.Unauthorized) { LiveFailure = Failure.CredentialsRejected, FetchedAt = Now });
+        Assert.Equal("在 OpenCode 里重新登录", rejected.EmptyRowMessage);
+        Assert.Equal("请在 OpenCode 中重新登录后重试", Assert.Single(rejected.PopoverAlerts(TimeZoneInfo.Utc)).Title);
+        Assert.Equal("OpenCode Go，在 OpenCode 里重新登录", rejected.AccessibilityLabel(TimeZoneInfo.Utc));
+        Assert.Null(expired.RecoveryLabel);
+        Assert.Null(rejected.RecoveryLabel);
+    }
+
+    /// <summary>A failure the backend does not retry has no 「重试」: a click would send a vendor request it should not.</summary>
+    [Theory]
+    [InlineData(Provider.ClaudeCode, QuotaStatus.NoData, Failure.ClaudeBinaryNotFound, "未找到 Claude Code")]
+    [InlineData(Provider.Cursor, QuotaStatus.NoData, Failure.CredentialsEncrypted, "登录信息已加密，暂时读不了")]
+    [InlineData(Provider.ClaudeCode, QuotaStatus.NoData, Failure.DesktopRecordStale, "Claude 桌面端记录已过期")]
+    [InlineData(Provider.Antigravity, QuotaStatus.NoData, Failure.ProgramNotFound, "请安装 agy 或 Antigravity")]
+    public void aFailureWithoutARetryActionOffersNoRetry(Provider p, QuotaStatus status, Failure failure, string title)
+    {
+        var c = Card(new(p, status) { LiveFailure = failure, FetchedAt = Now });
+        Assert.Equal((ReadState.ReadFailed, "读取失败", title, (QuotaAction?)null), (c.ReadState, c.EmptyRowMessage, c.DetailTitle, c.Action));
+        Assert.Null(c.Recovery);
+        Assert.Null(c.RecoveryLabel);
+        Assert.Equal($"{p.DisplayName()}，{title}", c.AccessibilityLabel(TimeZoneInfo.Utc));
     }
 
     [Theory]
@@ -341,15 +420,20 @@ public class QuotaPanelDisplayTests
     {
         var s = new QuotaSnapshot(Codex, QuotaStatus.NoData) { LiveFailure = failure, EgressRegion = "CN" };
         var empty = Card(s);
-        Assert.Equal((ReadState.Paused, reason, "已暂停读取", true), (empty.ReadState, empty.DetailTitle, empty.Comment, empty.ShowsWhiteDot));
+        Assert.Equal((ReadState.Paused, reason, "已暂停读取", reason), (empty.ReadState, empty.DetailTitle, empty.Comment, empty.EmptyRowMessage));
         Assert.Null(empty.Action);
-        Assert.Null(empty.ButtonRemaining);
+        Assert.Null(empty.RecoveryLabel);
+        Assert.Null(empty.TightestRemaining);
+        Assert.Null(empty.TileAttention);
         foreach (var left in new[] { 36, 0 })
         {
             var kept = Card(s with { Status = QuotaStatus.Ok, SevenDay = Window(left, 168, 48), Source = QuotaSource.Cache });
             Assert.Equal(left == 0 ? Red : Amber, kept.Tone);
-            Assert.Equal((left, "读取已暂停", "来源：缓存 · " + reason, Neutral), ((int)kept.ButtonRemaining!, kept.ButtonStatus, kept.SourceNote, kept.CommentTone));
+            // The pause is the popover's first line, so the source line does not repeat it.
+            Assert.Equal((left, "来源：缓存", QuotaAttention.Paused, true), ((int)kept.TightestRemaining!, kept.SourceNote, kept.TileAttention, kept.KeepsStateBesideMeters));
+            Assert.Equal(new QuotaPopoverItem(reason, null), Assert.Single(kept.PopoverAlerts(TimeZoneInfo.Utc)));
             Assert.Null(kept.DetailTitle);
+            Assert.Null(kept.RecoveryLabel);
         }
     }
 
@@ -358,14 +442,14 @@ public class QuotaPanelDisplayTests
     [InlineData(QuotaSource.LocalLog, "本地日志")]
     [InlineData(QuotaSource.Cache, "缓存")]
     [InlineData(QuotaSource.DesktopRecord, "Claude 桌面端记录")]
-    public void nonLiveReadNamesOnlyItsKnownSourceAndReason(QuotaSource source, string name)
+    public void keptNumbersNameTheirSourceAndAnyReason(QuotaSource source, string name)
     {
         var s = Fixtures[0] with { Source = source };
-        Assert.Null(Card(s).SourceNote);
+        Assert.Equal(source is QuotaSource.Live or QuotaSource.DesktopRecord ? null : "来源：" + name, Card(s).SourceNote);
         var kept = Card(s with { LiveFailure = Failure.EndpointTimedOut });
         Assert.Equal("来源：" + name + " · 读取超时", kept.SourceNote);
-        Assert.False(kept.ShowsWhiteDot);
-        Assert.Equal(12, kept.ButtonRemaining);
+        Assert.Equal((ReadState.Normal, QuotaAttention.Alert, false), (kept.ReadState, kept.Attention, kept.KeepsStateBesideMeters));
+        Assert.Equal(12, kept.TightestRemaining);
     }
 
     [Fact]
@@ -373,13 +457,15 @@ public class QuotaPanelDisplayTests
     {
         var s = S(ClaudeCode, new(28)) with { Source = QuotaSource.DesktopRecord, LiveFailure = Failure.ClaudeBlockedByPolicy };
         var kept = Card(s);
-        Assert.Equal((72d, "组织策略", false, "来源：Claude 桌面端记录 · 组织策略关闭了 Claude Code 非必要流量"),
-            (kept.ButtonRemaining, kept.Comment, kept.ShowsWhiteDot, kept.SourceNote));
+        Assert.Equal((72d, "组织策略", QuotaAttention.Stale, "来源：Claude 桌面端记录"),
+            (kept.TightestRemaining, kept.Comment, kept.TileAttention, kept.SourceNote));
+        Assert.True(kept.KeepsStateBesideMeters);
+        Assert.Equal("组织策略关闭了 Claude Code 非必要流量", Assert.Single(kept.PopoverAlerts(TimeZoneInfo.Utc)).Title);
         var empty = Card(s with { Status = QuotaStatus.NoData });
-        Assert.True(empty.ShowsWhiteDot);
         Assert.Empty(empty.Rows);
         Assert.Null(empty.Action);
         Assert.Equal("组织策略关闭了 Claude Code 非必要流量", empty.DetailTitle);
+        Assert.Equal("组织策略关闭了 Claude Code 非必要流量 · 无法读取", empty.EmptyRowMessage);
     }
 
     [Fact]
@@ -406,33 +492,42 @@ public class QuotaPanelDisplayTests
         Assert.Equal("7d", c.Tightest!.Label);
         var expired = Card(S(Codex, new(100, Now.AddSeconds(-1))));
         Assert.Equal("已重置", expired.Comment);
-        Assert.Null(expired.ButtonRemaining);
+        Assert.Null(expired.TightestRemaining);
         Assert.Equal(Neutral, expired.Tone);
     }
 
     [Fact]
-    public void aHiddenUnreadableSubscriptionIsNotSummarizedAsHealthy()
+    public void aFoldedRowThatNeedsASignInSaysSoInThePopoverWithItsName()
     {
         var missing = new QuotaSnapshot(OpenCodeGo, QuotaStatus.NoData) { LiveFailure = Failure.CredentialsNotFound };
         var p = new QuotaPanelDisplay([missing, .. Fixtures], [Codex, ClaudeCode, Cursor, Grok, OpenCodeGo], OpenCodeGo, Now);
-        Assert.Equal([Grok, OpenCodeGo], p.Overview.Remainder!.Providers);
-        Assert.Null(p.Overview.Remainder.Summary);
-        Assert.True(p.Detail!.ShowsWhiteDot);
-        Assert.Equal(2, p.Overview.AttentionCount);
+        var fold = p.Overview.Remainder!;
+        Assert.Equal([Grok, OpenCodeGo], fold.Providers);
+        Assert.Null(fold.BadgeAttention);
+        Assert.Equal([new QuotaPopoverItem("OpenCode Go 在 OpenCode 里登录后自动显示", null)], fold.PopoverAlerts(TimeZoneInfo.Utc));
+        Assert.Equal(OpenCodeGo, p.Selected);
     }
 
-    [Theory]
-    [InlineData(false, "2 个快用完")]
-    [InlineData(true, "2 个快用完 · 1 个超额")]
-    public void foldedSummaryCountsRedAndAmberSeparatelyEvenWithAnUnreadableIcon(bool amber, string expected)
+    [Fact]
+    public void theFoldPopoverNamesEachFastAllowanceAndWhatABarlessOneHasUsed()
     {
-        Provider[] reds = [Codex, Cursor, KimiCode, ZCode, OpenCodeGo];
-        var snapshots = reds.Select(p => S(p, new(99))).ToList();
-        snapshots.Insert(0, new(Grok, QuotaStatus.NoData) { LiveFailure = Failure.CredentialsNotFound });
-        if (amber) snapshots.Add(S(ClaudeCode, Window(45, 168, 60)));
-        var p = new QuotaPanelDisplay(snapshots, snapshots.Select(s => s.Provider).ToArray(), null, Now);
-        Assert.Equal((Red, expected), (p.Overview.Remainder!.Tone, p.Overview.Remainder.Summary));
-        Assert.True(p.Buttons[0].ShowsWhiteDot);
+        var claude = Fixtures[1] with { ModelScopedMeters = [Fable(9, 61)] };
+        var p = new QuotaPanelDisplay([claude, .. Fixtures], [Codex, Cursor, Grok, ClaudeCode, KimiCode], null, Now);
+        var alerts = p.Overview.Remainder!.PopoverAlerts(TimeZoneInfo.Utc);
+        Assert.Equal(["Claude 7d 额度用得偏快", "Claude Fable 额度快用完了", "Kimi Code 7d 额度用得偏快"], alerts.Select(a => a.Title));
+        Assert.StartsWith("已用 91%，预计 ", alerts[1].Detail);
+        Assert.EndsWith("天后重置", alerts[1].Detail);
+        var remaining = new QuotaPanelDisplay([claude, .. Fixtures], [Codex, Cursor, Grok, ClaudeCode, KimiCode], null, Now, mode: QuotaDisplayMode.Remaining);
+        Assert.StartsWith("还剩 9%，", remaining.Overview.Remainder!.PopoverAlerts(TimeZoneInfo.Utc)[1].Detail);
+    }
+
+    [Fact]
+    public void theFoldPopoverHasOneColumnWhenEveryHiddenRowHasOneBar()
+    {
+        var cursor = S(Cursor, null, Window(63, 168, 48)) with { PlanLabel = "Pro" };
+        var grok = S(Grok, null, Window(88, 168, 71));
+        var p = new QuotaPanelDisplay([cursor, grok, .. Fixtures], [ClaudeCode, Codex, Antigravity, Cursor, Grok], null, Now);
+        Assert.Equal(1, p.Overview.Remainder!.SlotCount);
     }
 
     [Fact]

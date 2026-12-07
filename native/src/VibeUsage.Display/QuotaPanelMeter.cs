@@ -3,10 +3,8 @@ using System.Globalization;
 namespace VibeUsage.Display;
 
 public enum PaceTone { Neutral, Amber, Red }
-public sealed record Forecast(double? RunsOutInSeconds)
-{
-    public string Text => RunsOutInSeconds is double eta ? $"约 {QuotaFormat.Roughly(eta)}后用完" : "够用到重置";
-}
+/// <summary>Past 15 % of the window: when the allowance runs out at this rate, or null when it lasts to the reset.</summary>
+public sealed record Forecast(double? RunsOutInSeconds);
 
 public sealed class QuotaPanelMeter
 {
@@ -64,9 +62,8 @@ public sealed class QuotaPanelMeter
     }
 
     public double? Percent(QuotaDisplayMode mode) => mode == QuotaDisplayMode.Used ? UsedPercent : Remaining;
+    /// <summary>Where time says the bar should be, in the selected mode (the small triangle).</summary>
     public double? ExpectedPercent(QuotaDisplayMode mode) => mode == QuotaDisplayMode.Used ? 100 - ExpectedRemaining : ExpectedRemaining;
-    public int LitTicks(int count, QuotaDisplayMode mode = QuotaDisplayMode.Used) =>
-        (int)Math.Floor((Percent(mode) ?? 0) / 100 * count + 0.5);
 
     internal static QuotaPanelMeter[] Rows(QuotaSnapshot s, DateTimeOffset now)
     {

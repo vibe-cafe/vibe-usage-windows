@@ -88,9 +88,10 @@ try {
             Add-Result "F$open 两秒内显示卡片，打开期间无浅色帧或空黑框" (
                 $readable -and $readableMs -le 2000 -and -not $bad -and ($rapid -or $probe.Alpha -ge .98)) @(
                 "firstMs=$firstMs readableMs=$readableMs flash=$([bool]$bad) lastAlpha=$($probe.Alpha) lastMean=$($probe.Mean)")
+            # Bands from the panel's top (DIP): the title, the 订阅配额 rows' names, 近期消耗's big number.
             $header = $ink -and $ink.HasInk($ref, 12, 34, $Animated.IsPresent)
             $quota = $ink -and $ink.HasInk($ref, 128, 174, $Animated.IsPresent)
-            $usage = $ink -and $ink.HasInk($ref, 346, 391, $Animated.IsPresent)
+            $usage = $ink -and $ink.HasInk($ref, 300, 345, $Animated.IsPresent)
             $sample = if ($Animated) { '首张至少半透明的采样' } else { '首张可见采样' }
             Add-Result "F$open ${sample}已有面板标题和两张卡片" ($header -and $quota -and $usage) @(
                 "title=$header quota=$quota usage=$usage alpha=$($ink.Alpha)")

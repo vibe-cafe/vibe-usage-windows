@@ -10,7 +10,8 @@
 #           with no proxy, quitting with Node alive and deleting the install
 #           folder at once (native/ci/chain.ps1). No real server, no real
 #           account: outbound traffic of the app and its Node is blocked;
-#   quota — every scene of the 订阅配额 card at 100 % and 150 % and, at 100 %,
+#   quota — every scene of the 订阅配额 card (the Mac's 01–10 and 34–50, and
+#           the Windows states win-*) at 100 % and 150 % and, at 100 %,
 #           the card driven by pointer and keyboard, on the fake backend
 #           (--test-demo=<scene> implies --fake-backend): no network, no
 #           credentials, no user data;

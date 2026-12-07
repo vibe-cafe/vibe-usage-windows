@@ -12,7 +12,21 @@ public static class ProviderNames
         Provider.Antigravity => "Antigravity / AGY",
         _ => p.ToString()
     };
-    public static string OverviewName(this Provider p) => p == Provider.Antigravity ? "Antigravity" : p.DisplayName();
+    /// <summary>The name on a quota row (Mac <c>rowName</c>); the popover title keeps <see cref="DisplayName"/>.</summary>
+    public static string RowName(this Provider p) => p switch
+    {
+        Provider.Antigravity => "Antigravity",
+        Provider.OpenCodeGo => "OpenCode",
+        _ => p.DisplayName()
+    };
+    /// <summary>The app a sign-in for <paramref name="p"/> happens in, when Vibe Usage has none of its own.</summary>
+    public static string SignInApp(this Provider p) => p switch
+    {
+        Provider.ClaudeCode => "Claude Code",
+        Provider.OpenCodeGo => "OpenCode",
+        Provider.Antigravity => "Antigravity",
+        _ => p.DisplayName()
+    };
     public static string UsageSource(this Provider p) => p switch
     {
         Provider.ClaudeCode => "claude-code",

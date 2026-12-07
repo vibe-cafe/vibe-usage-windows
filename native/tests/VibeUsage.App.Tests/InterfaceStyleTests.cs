@@ -154,7 +154,7 @@ public sealed class InterfaceStyleTests : IDisposable
     [Theory]
     [InlineData("classic", true)]
     [InlineData("classic-quotas-hidden", true)]
-    [InlineData("131a", false)]
+    [InlineData("01", false)]
     [InlineData("classical", false)]
     public void ClassicDemoScenesAreTheClassicFixtureAndItsVariants(string id, bool classic) =>
         Assert.Equal(classic, new DemoScenario(id).Classic);

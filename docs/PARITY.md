@@ -133,19 +133,19 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 
 与 Mac 0.9.3（#178）一致，可切换「订阅额度显示」；和 Mac 0.10.0 一样放在「外观」页的「面板」卡里，同一张卡还有「样式」（新版 / 经典）和「显示订阅配额」。新装、Tauri 升级和外测均默认「已用」。两种面板共用原生应用 `settings.json` 中的 `quotaDisplayMode`（`used` / `remaining`），缺失或未知值按「已用」。切换后立即重绘数字、填充、时间标记和标签。最紧窗口、排序、告警和用完预测仍取实际额度。
 
-「显示订阅配额」照 Mac（#177）：关掉后两种面板都不画订阅配额（新版连概览行一起不画，经典连配额区下面的分隔线一起不画，登录说明不再提「上方订阅配额」），已选的订阅随之取消，额度照常读取，不增减任何请求。存在原生 `settings.json` 的 `showQuotaSection`，缺省或不是布尔值时按显示。冻结的 Tauri 版读设置时忽略这一项；回滚后只有在 Tauri 版里改过设置、重写了文件，这一项才会丢，再升级回原生版时恢复为显示（和 `quotaDisplayMode` 一样）。CI 的 `win-quotas-hidden`、`classic-quotas-hidden` 两个场景截两种面板关掉后的样子。
+「显示订阅配额」照 Mac（#177）：关掉后两种面板都不画订阅配额（新版不画订阅配额卡，经典连配额区下面的分隔线一起不画，登录说明不再提「上方订阅配额」），已选的订阅随之取消，额度照常读取，不增减任何请求。存在原生 `settings.json` 的 `showQuotaSection`，缺省或不是布尔值时按显示。冻结的 Tauri 版读设置时忽略这一项；回滚后只有在 Tauri 版里改过设置、重写了文件，这一项才会丢，再升级回原生版时恢复为显示（和 `quotaDisplayMode` 一样）。CI 的 `win-quotas-hidden`、`classic-quotas-hidden` 两个场景截两种面板关掉后的样子。
 
-已用达到 99.5% 且尚未用完时，两种面板都显示「>99%」。新版将不足 1% 的剩余额度写成「<1%」，经典保留一位小数，正值不足 0.05% 时写成「<0.1%」。经典的时间条和额度条同方向，悬停分项始终显示用量，在「剩余」模式下前缀为「已使用」。CI 用同一份 Codex 数据截取新版的 `131b`（已用）和 `131b-remaining`（剩余）。`132c-agy` 与 Mac 同名场景一样使用「已用」。
+已用达到 99.5% 且尚未用完时，两种面板都显示「>99%」。新版将不足 1% 的剩余额度写成「<1%」，经典保留一位小数，正值不足 0.05% 时写成「<0.1%」。经典的时间条和额度条同方向，悬停分项始终显示用量，在「剩余」模式下前缀为「已使用」。CI 用同一份 Codex 数据截取新版的 `09`（已用）和 `win-remaining`（剩余）。`win-agy` 和 Mac 的同名样例一样使用「已用」。
 
 | Mac 新版 | 原生外壳 |
 |---|---|
 | `ModernTheme`（配色、字号、卡片表面） | `Panel/Theme.cs`：数值照抄，点数换成 DIP；颜色集中在 `Panel/Palette.cs`（目前只有深色），`Theme` 按当前配色给出，窗口和对话框请求的系统深浅（`Theme.ElementTheme`）也跟着它；Schibsted Grotesk 和 JetBrains Mono 随包，中文回退到微软雅黑；面板文字不随系统「文本大小」放大 |
-| `ModernPanelView`（顶栏和概览行固定、中间滚动、底栏固定，高度跟内容） | `Panel/PanelWindow.cs`：同样的结构，滚动条浮在卡片上不占宽度；可见边框离任务栏 6 DIP，其他屏幕边缘至少留 8 DIP，高度上限按所在边扣除间距 |
-| `ModernHeaderBar`、`ModernSubscriptionRow`、`ModernFooterBar`、`ModernSyncLabel` | `Panel/PanelContent.cs` 的 `Header`、`SubscriptionRow`、`Footer`，同步文字由 `Panel/SyncLabel.cs` 按 Mac 规则生成 |
+| `ModernPanelView`（顶栏固定、中间滚动、底栏固定，高度跟内容） | `Panel/PanelWindow.cs`：同样的结构，滚动条浮在卡片上不占宽度；可见边框离任务栏 6 DIP，其他屏幕边缘至少留 8 DIP，高度上限按所在边扣除间距 |
+| `ModernHeaderBar`、`ModernFooterBar`、`ModernSyncLabel` | `Panel/PanelContent.cs` 的 `Header`、`Footer`，同步文字由 `Panel/SyncLabel.cs` 按 Mac 规则生成。和 Mac 12-04 定稿一样，顶栏下面没有概览那一排（圆钮、「概览」、齿轮），排序只在设置里调 |
 | `ModernCard` | `CardFrame`：20 DIP 标题行（右边可放一个按钮，标题后面可跟一个小块，即近期消耗的「Codex ×」），正文在下方 16 DIP（12-04 定稿起，两张卡一起），卡片表面照 `ModernCardBackground` |
-| `ModernQuotaCard`（概览、一家、空态）、`ModernQuotaGauges`（概览条、双环、圆钮面、额度提示）、`ModernSubscriptionButtons`（圆钮、拖动排序）、`ModernRefreshQuotasButton` | `Panel/QuotaCard.cs`、`Panel/QuotaGauges.cs`：尺寸、行距、字号和画法照抄；排序、告警、评语、中心取值、各状态文案全部取自展示库 `QuotaPanelDisplay`，界面层不另算。拖动排序写设置的 `quotaProductOrder`。CI 的 `--test-demo=<场景编号>` 用 Mac `PanelSnapshotTests` 的同一批场景和样例数（`State/DemoScenes.cs`），截图可以和 Mac 离屏渲染并排对照 |
+| `ModernQuotaCard`（行、空态）、`ModernQuotaRows`（一家一行、角标、浮层、「其余 N 个」）、`ModernQuotaGauges`（刻度条）、`ModernRefreshQuotasButton` | `Panel/QuotaCard.cs`、`Panel/QuotaGauges.cs`、`Panel/Disclosure.cs`：尺寸、行距、字号和画法照抄。每家一行，严格按设置里的顺序；5 家起露出前 3 家，其余收进「其余 N 个」，点开装进嵌在卡片里的盒子。提醒只用图标右上角的角标（淡黄感叹号；读取暂停是灰色暂停符号，数字较旧是灰色感叹号），收起组的角标有告急先显示告急。指着一行，图标下浮出这家的套餐、重置券、提醒、每个额度的用量和重置时间、拆分和来源；点一行，近期消耗只算这一家，再点取消，只有一家时点了不筛。读不到数字的行在条的位置写原因，右边按读取结果给出路：后端允许重试的才有「重试」，Cursor 登录给「去登录」（直达设置里的 Cursor 登录），ZCode 的 Key 和未用订阅登录给「去设置」。行的排序、角标、浮层内容、讲述人文字和各状态文案全部取自展示库 `QuotaPanelDisplay`，界面层不另算。CI 的 `--test-demo=<场景编号>` 用 Mac `PanelSnapshotTests` 的同一批场景（01–10、34–50）和样例数（`State/DemoScenes.cs`），截图可以和 Mac 离屏渲染并排对照 |
 | `ModernRecentUsage`、`RecentUsageStrip`（近期消耗：费用、Token、缓存、活跃四个数字并排，一位小数，四个同一字号在 30 到 20 之间一起缩；点哪个画哪个，再点切单位；整行宽的曲线，峰值标签跟着峰顶，不画虚线和竖线；悬停、读取中灰块、换周期变淡、「—」、「暂无数据」）、`ModernUsageFilters`（标题行的订阅胶囊和条件胶囊、筛选菜单、自定义日期）、`ModernDetailsCards`（四张分布卡、72 刻度环、「其余 N 个」列表） | `Panel/RecentUsage.cs`、`Panel/UsageMenu.cs`、`Panel/DetailsCards.cs`：尺寸、字号和画法照抄；数字、字号、曲线点、刻度和坐标、峰值标签和悬停块的位置、悬停内容、排名、份额、格式、筛选胶囊和模型家族全部取自展示库（`UsageDisplaySnapshot`、`RecentUsageChart`、`RecentUsageStrip`、`UsageFiguresKeeper` 等）。AI 工时随详情改版（#145 W4）挪进详情盒子。打开面板用 `panel_opened`、切换周期用 `select_period`，均传入当前周期和生效的工具、终端。后端分别缓存完整用量桶和服务端时长，时长以 `activity-updated` 事件交付。`change_filters` 只重读对应时长，切换模型在本地筛选。面板开着跨过午夜时重读所选周期。打开时先核对账号（`get_app_status`，本地），核对完之前卡片画加载块；换账号或服务器时清掉终端筛选。CI 场景 134、135 用 Mac 同编号和同一组样例数（`State/DemoUsage.cs`，时钟固定在今天 15:42） |
-| `AppState.panelWillOpen`、`ModernPanelState.hero`（macOS 0.9.3，#180） | 每次真正打开时 `UsagePanelState.PanelDidOpen()` 回到概览并收起详情，保留近期消耗主指标。点选费用、Token、缓存或活跃时写入原生 `settings.json` 的 `recentUsageMetric`（`cost`、`token`、`cached`、`activeTime`），重启后恢复，缺省为费用；旧版读到 `cached` 退回费用。时间范围、手动筛选和单位仍随会话保留，经典面板使用自己的趋势指标。预热不算打开，也不触发读取 |
+| `AppState.panelWillOpen`、`ModernPanelState.hero`（macOS 0.9.3，#180） | 每次真正打开时 `UsagePanelState.PanelDidOpen()` 取消已选的订阅并收起详情，保留近期消耗主指标；「其余 N 个」也收起。点选费用、Token、缓存或活跃时写入原生 `settings.json` 的 `recentUsageMetric`（`cost`、`token`、`cached`、`activeTime`），重启后恢复，缺省为费用；旧版读到 `cached` 退回费用。时间范围、手动筛选和单位仍随会话保留，经典面板使用自己的趋势指标。预热不算打开，也不触发读取 |
 | `MenuBarController`（菜单栏面板的开合） | `Shell/FlyoutController.cs`、`Shell/TrayIcon.cs`，行为照 Windows，见下 |
 | `SettingsView` + `SettingsTheme.modern`（700 宽、180 侧边栏六页、520 页面列；卡片、36 行、组标题、30×18 开关、24 胶囊按钮、区域胶囊、24 输入框、6 点状态、菜单） | `Settings/SettingsWindow*.cs`：数值照抄；页面规则（状态列短词、告警快照、表格顺序和拖放、同步行和十条记录、Cursor 一行的字和按钮、版本、链接）在 `Settings/SettingsRules.cs`，窗口自己的状态和动作在 `Settings/SettingsModel.cs`，都能在 macOS 上单测。读取跟着页面走：默认打开「通用」，「外观」什么都不读，「数据同步」（同步记录 `get_sync_history`）和「关于」也只读本机状态；进入「订阅配额」时发 `settings_shown`（后端让 CLI 看支不支持 Cursor 登录），进入「数据目录」时用本机 CLI 读隔离目录。目录读取失败会显示原因，下次进页再试。成功后切页或重开窗口都复用结果。增删目录成功后立即重读，重置配置成功后等下次进页再读。收集诊断、检查更新、打开链接都等点击。CI 的 `settings` 作业把每个状态（`State/DemoSettings.cs`，和 Mac `SettingsRenderTests` 同名）和 Mac 离屏渲染并排；`chain` 作业在真后端上断言打开通用设置、同步记录和关于不发请求 |
 
@@ -172,13 +172,14 @@ Windows CI 的托盘冒烟 M3b–M3d 等待实际的「设置」菜单项可点�
 3. Windows 10 和 Windows 11 的托盘面板都由 XAML 绘制 8 DIP 圆角，卡片外沿保留与 Mac 面板一致的细边（`#383A3D`）。
 4. 右键托盘图标是系统原生菜单：打开面板、立即同步、设置、退出。菜单贴着任务栏内侧，关掉后前台还给原来的窗口；用键盘（Win+B 后按菜单键或 Shift+F10）打开菜单再选「打开面板」时，面板拿到键盘，Esc 可收起。
 5. 设置窗口是普通 Windows 窗口（在任务栏和 Alt+Tab 里），关掉只是隐藏。
-6. 配额概览的「刷新额度」读全部已启用的订阅，详情的刷新和「重试」只读当前一家。与 Mac 一样，关闭卡片会撤销该产品尚未发出的读取，其他产品不会因此重读；开启只读新开的一家。已完成的卡片立即显示结果，仍在读取的卡片保留原有数字并转圈。Windows 一次只受理一轮，依次读 Codex、Claude、CLI。刷新中开启的产品在本轮结束后单独补读，排队时又被关闭就跳过。Codex 较慢时，Claude 的实时读取仍需等待。CLI 产品随同一次 CLI 回复一起显示。整轮结束后才能再次刷新或重试。开机等代理期间，已启用的每一家都显示「正在读取」。
-7. 双环内圈和圆钮外圈是渐变弧，XAML 没有锥形渐变，用约 2° 一段、按底下的表面预先混合好的不透明小段拼成，看不出接缝；圆钮选中时弧端的光晕用径向渐变代替模糊。
-8. 额度行可以用键盘聚焦（讲述人读作文本，例如「7d 已用 21%，够用到重置，4天后重置」），聚焦时也挂出提示；Mac 只有悬停。圆钮和齿轮的提示是 Windows 自己的提示框。
+6. 和 Mac 一样，「刷新额度」一律读全部已启用的订阅，选中哪一行都一样；一行的「重试」只读这一家。与 Mac 一样，关闭卡片会撤销该产品尚未发出的读取，其他产品不会因此重读；开启只读新开的一家。已完成的卡片立即显示结果，仍在读取的卡片保留原有数字并转圈。Windows 一次只受理一轮，依次读 Codex、Claude、CLI。刷新中开启的产品在本轮结束后单独补读，排队时又被关闭就跳过。Codex 较慢时，Claude 的实时读取仍需等待。CLI 产品随同一次 CLI 回复一起显示。整轮结束后才能再次刷新或重试。开机等代理期间，已启用的每一家都显示「正在读取」。
+7. 订阅配额的浮层画在面板最上层，指着一行时挂在图标下面；面板底边太近时挂到图标上面，Mac 只往下挂。
+8. 订阅行可以用键盘聚焦，讲述人读出名字、套餐、每根条的用量和重置时间、要不要留意（例如「Codex，Plus，5h 已用 88%，13:20 重置，7d 已用 21%，4 天后重置，需要留意」），聚焦时也挂出浮层，回车等于点击；Mac 只有悬停。只有一家时这一行读作文本。键盘打开面板时焦点落在第一行。
 9. Claude 读的是桌面端记录时，来源说明下多一行「记录时间」（Windows 原有规则）；组织策略关掉 Claude Code 非必要流量时，Windows 照常显示桌面端记录、不写策略原因，因为 Windows 后端只在没有桌面端记录时报这个原因。
-10. Mac 的 Claude「额外」行来自按量付费的花费，Windows 后端没有这个字段；CI 的 132k / 132l 场景用按需额度（`on-demand`）的数据形状画出同一行。
+10. Mac 的 Claude「额外」行来自按量付费的花费，Windows 后端没有这个字段；CI 的 10 场景用按需额度（`on-demand`）的数据形状画出同一行。
 11. 自定义日期两栏是文本框（yyyy-MM-dd，↑ ↓ 逐日调整，不晚于今天），Mac 是系统日期栏。面板平时被点击不拿键盘（免得抢走原窗口的输入法），点日期栏时把面板调到前台，才能输入。
 12. Windows 新版面板在顶栏「设置」右侧提供「×」收起按钮。经典面板从底栏「关闭」退出应用。
+13. 订阅行的出路比 Mac 现在收得紧（Hogan 2026-12-07 定，Mac 将跟进，vibe-usage-app 另开票）。Mac 目前把所有读取失败都给「重试」、所有要登录的都给「去登录」（打开设置里这一行）。Windows 只在后端允许重试时给「重试」，例如本机没有 Claude Code、登录信息已加密这类重读也没用的失败不给，免得一点就多发一次厂商请求。要在厂商自己的应用里登录的产品，行上直接写去哪里登录（「在 Claude Code 里登录」「在 Kimi Code 里重新登录」「运行 grok login 登录」），不放按钮，因为设置里那一行登录不了；Cursor 和 ZCode 在设置里能登录或填 Key，仍给按钮。
 
 设置窗口和 Mac 有意不同的地方：
 

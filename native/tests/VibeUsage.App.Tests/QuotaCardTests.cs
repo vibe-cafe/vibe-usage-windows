@@ -96,7 +96,11 @@ public class DemoSceneTests
             var (backend, display) = await Load(scene.Id);
             using var _ = backend;
             Assert.Equal(scene.Subscriptions.Length, display.Overview.Total);
-            if (scene.Selected is { } selected && scene.Subscriptions.Length > 1) Assert.Equal(selected, display.Detail?.Provider);
+            if (scene.Selected is { } selected && scene.Subscriptions.Length > 1) Assert.Equal(selected, display.Selected);
+            // A hovered row or popover belongs to an enabled subscription.
+            foreach (var p in new[] { scene.HoveredRow, scene.HoveredBadge }.OfType<D.Provider>())
+                Assert.Contains(p, display.Subscriptions.Select(s => s.Provider));
+            if (scene.FoldOpen) Assert.NotNull(display.Overview.Remainder);
         }
     }
 
@@ -109,30 +113,61 @@ public class DemoSceneTests
     [InlineData("win-agy-not-installed", "请安装 agy 或 Antigravity", "读取失败")]
     [InlineData("win-desktop-orgs", "Claude 桌面端记录涉及多个组织，账号不明确", "读取失败")]
     [InlineData("win-period-grok", "账期已结束 · 用一次 Grok 后更新", "周期已结束")]
-    [InlineData("state-cursor-signin-detail", "需要登录 Cursor", "需登录")]
-    [InlineData("132m", "正在读取…", null)]
+    [InlineData("win-cursor-signin", "需要登录 Cursor", "需登录")]
+    [InlineData("46", "正在读取…", null)]
     public async Task WindowsStatesSayWhatTheDocsSay(string id, string title, string? comment)
     {
         var (backend, display) = await Load(id);
         using var _ = backend;
-        Assert.Equal(title, display.Detail!.DetailTitle);
-        Assert.Equal(comment, display.Detail.Comment);
+        var scene = DemoScenes.For(new DemoScenario(id));
+        // The Windows state scenes put up the provider's popover; 46 reads Cursor.
+        var row = display.Subscriptions.Single(s => s.Provider == (scene.HoveredBadge ?? D.Provider.Cursor));
+        Assert.Equal(title, row.DetailTitle);
+        Assert.Equal(comment, row.Comment);
+    }
+
+    /// <summary>No Claude Code and no cache, or an encrypted Cursor sign-in from an older CLI: nothing to retry.</summary>
+    [Theory]
+    [InlineData("win-claude-not-found", "未找到 Claude Code")]
+    [InlineData("win-cursor-encrypted", "登录信息已加密，暂时读不了")]
+    public async Task StatesTheBackendDoesNotRetryOfferNoRetry(string id, string title)
+    {
+        var (backend, display) = await Load(id);
+        using var _ = backend;
+        var row = display.Subscriptions.Single(s => s.Provider == DemoScenes.For(new DemoScenario(id)).HoveredBadge);
+        Assert.Equal((ReadState.ReadFailed, title, (QuotaAction?)null), (row.ReadState, row.DetailTitle, row.Action));
+        Assert.Null(row.RecoveryLabel);
     }
 
     [Fact]
     public async Task TheMacSampleReadsTheSameOnWindows()
     {
-        var (backend, display) = await Load("131b");
+        var (backend, display) = await Load("01");
         using var _ = backend;
-        var codex = display.Detail!;
-        Assert.Equal("Plus", codex.PlanLabel);
-        Assert.Equal("重置券 ×2", codex.CreditsText);
-        Assert.Equal(12, Math.Round(codex.RingCenter!.Remaining!.Value));
-        Assert.Equal("5h", codex.RingCenter.Label);
-        var (b2, claude) = await Load("132k");
+        Assert.Equal([D.Provider.ClaudeCode, D.Provider.Codex, D.Provider.Cursor, D.Provider.Grok], display.Overview.Rows.Select(r => r.Provider));
+        var codex = display.Subscriptions[1];
+        Assert.Equal(("Plus", 2), (codex.PlanLabel, codex.ResetCreditsCount));
+        Assert.Equal(["5h", "7d"], codex.RowWindows.Select(m => m.Label));
+        Assert.Equal([88.0, 21.0], codex.RowWindows.Select(m => Math.Round(m.UsedPercent!.Value)));
+        Assert.Equal(QuotaAttention.Alert, codex.TileAttention);
+        Assert.Equal(["mo"], display.Subscriptions[2].RowWindows.Select(m => m.Label));
+        Assert.Null(display.Subscriptions[2].TileAttention);
+        var (b2, claude) = await Load("10");
         using var __ = b2;
-        Assert.Equal("另有 1 项", claude.Detail!.FoldLabel);
-        Assert.Equal("额外", claude.Detail.Rows[^1].Label);
+        Assert.Equal(["5h", "7d", "Fable", "额外"], claude.Subscriptions[0].Rows.Select(m => m.Label));
+        var (b3, eight) = await Load("04");
+        using var ___ = b3;
+        Assert.Equal([D.Provider.ClaudeCode, D.Provider.Codex, D.Provider.Antigravity], eight.Overview.Rows.Select(r => r.Provider));
+        Assert.Equal([D.Provider.KimiCode, D.Provider.Cursor, D.Provider.Grok, D.Provider.OpenCodeGo, D.Provider.ZCode], eight.Overview.Remainder!.Providers);
+        Assert.Equal(QuotaAttention.Alert, eight.Overview.Remainder.BadgeAttention);
+        var (b4, folded) = await Load("49");
+        using var ____ = b4;
+        Assert.Equal(1, folded.Overview.Remainder!.SlotCount);
+        var (b5, cursor) = await Load("48");
+        using var _____ = b5;
+        var split = cursor.Subscriptions.Single(s => s.Provider == D.Provider.Cursor);
+        Assert.Equal(["自家模型 已用 40%", "第三方模型 已用 20%"], QuotaFormat.BreakdownLines(split.Rows[0]));
+        Assert.Equal("额外", split.Rows[^1].Label);
     }
 
     [Fact]
@@ -143,7 +178,7 @@ public class DemoSceneTests
         Assert.True((await backend.GetCachedRateLimitsAsync()) is { Refreshing: true, Providers.Length: 0 });
         Assert.True(display.IsRefreshing);
         Assert.All(display.Overview.Rows, r => Assert.True(r.ShowsSkeleton));
-        Assert.All(display.Buttons, b => Assert.Equal("正在读取…", b.ButtonStatus));
+        Assert.All(display.Subscriptions, s => Assert.Equal("正在读取…", s.DetailTitle));
     }
 
     private sealed class Inline : SynchronizationContext
@@ -163,19 +198,20 @@ public class DemoSceneTests
         backend.Publish(new BackendEvent.QuotasChanged(new(rows, true, [B.Provider.Codex])));
 
         QuotaPanelDisplay Display() => model.QuotaDisplay(DemoUsage.FixedNow(TimeZoneInfo.Local));
-        model.Select(D.Provider.ClaudeCode);
-        Assert.Equal(77d, Display().Detail!.ButtonRemaining);
-        Assert.False(Display().IsRefreshing);
-        model.Select(D.Provider.Codex);
+        D.QuotaSubscriptionDisplay Row(D.Provider p) => Display().Subscriptions.Single(s => s.Provider == p);
+        Assert.Equal(77d, Row(D.Provider.ClaudeCode).TightestRemaining);
+        Assert.False(Row(D.Provider.ClaudeCode).ShowsSkeleton);
+        Assert.True(Row(D.Provider.Codex).ShowsSkeleton);
         Assert.True(Display().IsRefreshing);
-        Assert.True(Display().Detail!.ShowsSkeleton);
         Assert.True(model.QuotasBusy);
     }
 
+    /// <summary>「刷新额度」 reads every enabled subscription whichever row is picked (Mac #258); a row's 「重试」 reads only it.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task RefreshReadsTheVisibleScopeAndFinishesWithTheSameScope(bool detail)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task RefreshReadsEverySubscriptionAndRetryOnlyItsOwn(bool picked, bool retry)
     {
         ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
         var backend = DemoBackend.Create(DemoScenario.Subscriptions, new Inline());
@@ -186,25 +222,37 @@ public class DemoSceneTests
         {
             if (e is BackendEvent.QuotasChanged { Value.Refreshing: false } q) done.TrySetResult(q.Value);
         });
-        model.Select(detail ? D.Provider.Codex : null);
+        if (picked) model.ToggleSubscription(D.Provider.Grok);
         QuotaPanelDisplay Display() => model.QuotaDisplay(DemoUsage.FixedNow(TimeZoneInfo.Local));
-        model.RefreshQuotas(Display().Detail?.Provider);
+        Assert.Equal(picked ? D.Provider.Grok : null, Display().Selected);
+        model.RefreshQuotas(retry ? D.Provider.Codex : null);
         Assert.True(model.QuotasBusy);
-        foreach (var provider in model.Enabled)
-        {
-            model.Select(provider);
-            Assert.Equal(!detail || provider == D.Provider.Codex, Display().IsRefreshing);
-        }
-        model.Select(null);
         Assert.True(Display().IsRefreshing);
         var active = await backend.GetCachedRateLimitsAsync();
-        Assert.Equal(detail ? B.Provider.Codex : (B.Provider?)null, active.Scope);
-        Assert.Equal(detail ? [B.Provider.Codex] : model.Settings!.SelectedQuotaProductIds, active.Providers);
+        Assert.Equal(retry ? B.Provider.Codex : (B.Provider?)null, active.Scope);
+        Assert.Equal(retry ? [B.Provider.Codex] : model.Settings!.SelectedQuotaProductIds, active.Providers);
         var finished = await done.Task.WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(active.Scope, finished.Scope);
         Assert.Equal(active.Providers, finished.Providers);
         Assert.False(model.QuotasBusy);
         Assert.False(Display().IsRefreshing);
+    }
+
+    [Fact]
+    public async Task ClickingARowPicksItAndAgainShowsEverything()
+    {
+        ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
+        var backend = DemoBackend.Create(DemoScenario.Subscriptions, new Inline());
+        using var model = new AppModel(backend);
+        await model.StartAsync();
+        model.ToggleSubscription(D.Provider.Codex);
+        Assert.Equal(D.Provider.Codex, model.Panel.SelectedSubscription);
+        Assert.Equal("codex", Assert.Single(model.Panel.EffectiveFilters(model.Enabled).Sources));
+        model.ToggleSubscription(D.Provider.Codex);
+        Assert.Null(model.Panel.SelectedSubscription);
+        model.ToggleSubscription(D.Provider.Codex);
+        model.PanelOpening();
+        Assert.Null(model.Panel.SelectedSubscription);
     }
 
     [Fact]
@@ -222,11 +270,11 @@ public class DemoSceneTests
         };
         using var model = new AppModel(backend);
         await model.StartAsync();
-        model.Select(D.Provider.Codex);
-        var card = model.QuotaDisplay(DemoUsage.FixedNow(TimeZoneInfo.Local)).Detail!;
+        var card = model.QuotaDisplay(DemoUsage.FixedNow(TimeZoneInfo.Local)).Subscriptions.Single(s => s.Provider == D.Provider.Codex);
         Assert.Equal("暂时读不到额度", card.DetailTitle);
         Assert.Equal("接口报错 502", card.DetailReason);
         Assert.Equal(QuotaAction.Retry, card.Action);
+        Assert.Equal(("读取失败", "重试"), (card.EmptyRowMessage, card.RecoveryLabel));
         Assert.Empty(reads);
         model.RefreshQuotas(card.Provider);
         Assert.Equal(new[] { "codex" }, reads);

@@ -126,23 +126,23 @@ public class DemoDataTests
         var enabled = settings.SelectedQuotaProductIds.Select(DisplayMapping.Provider).ToArray();
         var display = new QuotaPanelDisplay(snapshots, enabled, null, DemoBackend.Find(backend)!.Now);
         Assert.Equal(4, display.Overview.Total);
-        Assert.Equal((1, 1), (display.Overview.NearlyEmpty, display.Overview.Fast));
-        Assert.Equal(["超额 17%", "超额 8%", "进度正常", "余量 17%"], display.Overview.Rows.Select(r => r.Comment ?? "").ToArray());
-        var codex = display.Overview.Rows[0];
+        Assert.Equal(["超额 8%", "超额 17%", "进度正常", "余量 17%"], display.Overview.Rows.Select(r => r.Comment ?? "").ToArray());
+        Assert.Equal([QuotaAttention.Alert, QuotaAttention.Alert, null, null], display.Overview.Rows.Select(r => r.TileAttention).ToArray());
+        var codex = display.Overview.Rows[1];
         Assert.Equal(["5h", "7d"], codex.Rows.Select(m => m.Label).ToArray());
         Assert.Equal([12.0, 79.0], codex.Rows.Select(m => Math.Round(m.Remaining!.Value)).ToArray());
         Assert.Equal("mo", display.Overview.Rows[2].Rows[0].Label);
     }
 
     [Fact]
-    public async Task OneSubscriptionOpensOnIt()
+    public async Task OneSubscriptionIsOneRowWithNothingToPick()
     {
         var (backend, settings, quotas, _) = await Load(DemoScenario.Single);
         using var _b = backend;
         var display = new QuotaPanelDisplay(quotas.Snapshots.Select(DisplayMapping.Quota).ToArray(),
             settings.SelectedQuotaProductIds.Select(DisplayMapping.Provider).ToArray(), null, DemoBackend.Find(backend)!.Now);
-        Assert.Empty(display.Buttons);
-        Assert.Equal(DisplayProvider.ClaudeCode, display.Detail?.Provider);
+        Assert.False(display.Selectable);
+        Assert.Equal(DisplayProvider.ClaudeCode, Assert.Single(display.Overview.Rows).Provider);
     }
 
     [Fact]

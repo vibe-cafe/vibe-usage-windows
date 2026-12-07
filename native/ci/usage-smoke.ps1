@@ -176,15 +176,15 @@ $l = New-LogLines
 $ui = Elements $proc.Id
 Add-Result 'U17 订阅胶囊：标题旁「Codex ×」，点 × 回到全部' ([bool]$clear -and (Any $l 'click subscription-clear') -and -not (FindButton $ui '^取消只看Codex$')) $l
 
-# --- Inside a subscription the tool is locked -------------------------------------------------
-$proc = Start-Scene '131a'
+# --- A picked subscription locks the tool ----------------------------------------------------
+$proc = Start-Scene '01'
 $ui = Elements $proc.Id
-Tap (Find $ui '^Codex Plus · ')
+Tap (Find $ui '^Codex，Plus，')
 $ui = Elements $proc.Id
 Tap (FindButton $ui '^筛选$')
 $ui = Elements $proc.Id
 $tool = Find $ui '^工具 Codex$'
-Add-Result 'U14 点进 Codex：工具一行锁在 Codex，点不了' ([bool]$tool -and -not $tool.Enabled) @()
+Add-Result 'U14 点 Codex 那一行：工具一行锁在 Codex，点不了' ([bool]$tool -and -not $tool.Enabled) @()
 Shot 'locked-tool'
 
 # The text in all three surfaces keeps the end of a long terminal name.

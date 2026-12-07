@@ -14,7 +14,7 @@ namespace VibeUsage.App.State;
 
 /// <summary>
 /// The in-memory fake backend with made-up data: the quota readings of the
-/// Mac panel renderer's scene (<see cref="DemoScenes"/>; 131a by default:
+/// Mac panel renderer's scene (<see cref="DemoScenes"/>; 01 by default:
 /// Claude, Codex, Cursor, Grok) and today's usage ($41.20 and 65.5M).
 /// 「刷新额度」 pretends to read for a moment; dragging a round button saves
 /// the order in memory. Nothing here touches the network, the disk or

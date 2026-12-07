@@ -49,6 +49,8 @@ internal sealed class Palette
     public required uint Chip { get; init; }
     public required uint Placeholder { get; init; }
     public required uint Rule { get; init; }
+    /// <summary>The line inside a popover (ModernTheme.hairline).</summary>
+    public required uint Hairline { get; init; }
     /// <summary>The label on the one prominent, text-coloured button.</summary>
     public required uint ProminentLabel { get; init; }
 
@@ -67,6 +69,17 @@ internal sealed class Palette
     public required uint RankGray { get; init; }
     /// <summary>The middle of the curve's hover marker.</summary>
     public required uint MarkerFill { get; init; }
+    /// <summary>A quota row's corner badge: the pale yellow of 「needs a look」, its muted grey (paused, kept numbers), the mark on it, and the ring cut out of the icon tile (the card's middle tone).</summary>
+    public required uint Attention { get; init; }
+    public required uint BadgeMuted { get; init; }
+    public required uint BadgeMark { get; init; }
+    public required uint BadgeRing { get; init; }
+    /// <summary>The box sunk into a card (ModernInsetWell): its fill top to bottom, the shade under its top edge, the dark top rim and the light lip along the bottom.</summary>
+    public required uint InsetTop { get; init; }
+    public required uint InsetBottom { get; init; }
+    public required uint InsetShade { get; init; }
+    public required uint InsetEdge { get; init; }
+    public required uint InsetLip { get; init; }
 
     /// <summary><paramref name="rgb"/> at <paramref name="alpha"/>, rounded to a byte the way the panel always has.</summary>
     public static uint WithAlpha(uint rgb, double alpha) =>
@@ -107,6 +120,7 @@ internal sealed class Palette
             Chip = WithAlpha(text, 0.1),
             Placeholder = WithAlpha(text, 0.07),
             Rule = WithAlpha(text, 0.08),
+            Hairline = WithAlpha(text, 0.1),
             ProminentLabel = Opaque(0x16191C),
             Amber = Opaque(0xE7B369),
             Red = Opaque(0xE8796C),
@@ -118,6 +132,15 @@ internal sealed class Palette
             RankMagenta = Opaque(0x9C5B88),
             RankGray = WithAlpha(text, 0.26),
             MarkerFill = Opaque(0x1B1E23),
+            Attention = Opaque(0xD2BC8A),
+            BadgeMuted = Opaque(0x8E9296),
+            BadgeMark = Opaque(0x1D2025),
+            BadgeRing = Opaque(0x1C1F24),
+            InsetTop = WithAlpha(black, 0.26),
+            InsetBottom = WithAlpha(black, 0.15),
+            InsetShade = WithAlpha(black, 0.6),
+            InsetEdge = WithAlpha(black, 0.45),
+            InsetLip = WithAlpha(white, 0.07),
         };
     }
 }

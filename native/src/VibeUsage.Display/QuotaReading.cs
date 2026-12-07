@@ -6,6 +6,9 @@ public enum QuotaAction { Retry, CursorSettings }
 internal sealed record QuotaReading(ReadState State, string? Title = null, string? Short = null,
     QuotaAction? Action = null, string? Reason = null)
 {
+    /// <summary>The new panel's row when an organization policy stops Claude Code's quota read.</summary>
+    internal const string PolicyBlocksReading = "组织策略关闭了 Claude Code 非必要流量 · 无法读取";
+
     internal static QuotaReading Resolve(QuotaSnapshot s, bool refreshing, bool detected, ZCodeRegion region)
     {
         var reason = FailureText(s);
@@ -28,7 +31,7 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
             QuotaStatus.Unauthorized => Credential(s, AuthorizationText(s, region), QuotaAction.Retry),
             _ => s.EmptyReason switch
             {
-                EmptyReason.NonessentialTrafficDisabled => new(ReadState.OrganizationPolicy, "组织策略关闭了 Claude Code 非必要流量 · 无法读取", "组织策略"),
+                EmptyReason.NonessentialTrafficDisabled => new(ReadState.OrganizationPolicy, PolicyBlocksReading, "组织策略"),
                 EmptyReason.SessionWithoutPlanLimits => new(ReadState.NonSubscriptionLogin,
                     s.Provider == Provider.ClaudeCode ? "Claude Code 未使用订阅登录" : "当前登录方式不含订阅额度", "未使用订阅登录"),
                 EmptyReason.NoWindow => new(ReadState.Normal, "没有生效的额度窗口", "无窗口"),
@@ -92,6 +95,32 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
             _ => null
         };
         return label == null ? reason : $"来源：{label} · {reason}";
+    }
+
+    /// <summary>
+    /// The new panel popover's source line (Mac <c>sourceNote(inPopover: true)</c>):
+    /// kept numbers name their source even without a failure (「来源：缓存」);
+    /// a pause is already the popover's first line, so its reason is not
+    /// repeated. Claude Desktop's record without a failure keeps the Windows
+    /// note, which the caller adds.
+    /// </summary>
+    internal static string? PopoverSourceNote(QuotaSnapshot s)
+    {
+        if (s.Status != QuotaStatus.Ok) return null;
+        if (s.LiveFailure == null && s.Source is null or QuotaSource.Live or QuotaSource.DesktopRecord) return null;
+        bool paused = s.LiveFailure is Failure.ClaudeBlockedByPolicy or Failure.ProxyUnsupported or Failure.ProxyNotDetected
+            or Failure.EgressUnconfirmed or Failure.EgressRegionUnsupported;
+        var reason = paused ? null : FailureText(s);
+        var label = s.Source switch
+        {
+            QuotaSource.Live => "上次实时读取",
+            QuotaSource.Cache => "缓存",
+            QuotaSource.DesktopRecord => "Claude 桌面端记录",
+            QuotaSource.LocalLog => "本地日志",
+            _ => null
+        };
+        if (label == null) return reason;
+        return reason == null ? $"来源：{label}" : $"来源：{label} · {reason}";
     }
 
     internal static string? FailureText(QuotaSnapshot s) => s.LiveFailure switch

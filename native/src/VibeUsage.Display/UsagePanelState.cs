@@ -58,6 +58,18 @@ public sealed class UsagePanelState
         Presentation++;
     }
 
+    /// <summary>
+    /// A click on a 订阅配额 row: 近期消耗 counts only that subscription; the
+    /// same row again shows everything. Nothing to choose with one
+    /// subscription (Mac <c>toggleSubscription</c>). True when the selection changed.
+    /// </summary>
+    public bool ToggleSubscription(Provider provider, IReadOnlyList<Provider> enabled)
+    {
+        if (enabled.Count <= 1 || !enabled.Contains(provider)) return false;
+        SelectedSubscription = SelectedSubscription == provider ? null : provider;
+        return true;
+    }
+
     public void ToggleHeroUnit()
     {
         if (Hero == Hero.Cost) UsesCny = !UsesCny;

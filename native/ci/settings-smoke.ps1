@@ -238,19 +238,19 @@ Add-Result 'S18 检查更新：只在点了以后，答复写在版本下面' ((
 # --- entry points from the panel ------------------------------------------------------------------
 Stop-App
 Remove-Item $rectFile, $panelRect -ErrorAction SilentlyContinue
-$proc = Start-App @('--fake-backend', '--test-pin', '--test-demo=state-cursor-signin-detail', "--test-rect-file=$panelRect", "--test-settings-rect-file=$rectFile", "--test-log-dir=$logDir")
+$proc = Start-App @('--fake-backend', '--test-pin', '--test-demo=win-cursor-signin', "--test-rect-file=$panelRect", "--test-settings-rect-file=$rectFile", "--test-log-dir=$logDir")
 $end = [DateTime]::UtcNow.AddSeconds(15)
 while (-not (Test-Path $panelRect) -and [DateTime]::UtcNow -lt $end) { Pump 200 }
 Pump 1500
 New-LogLines | Out-Null
 $panel = Elements $proc.Id 'Vibe Usage'
-Tap (Ctl $panel '^需要登录 Cursor$')
+Tap (Ctl $panel '^Cursor，去登录$')
 Pump 1200
 $l = New-LogLines
 $ui = Elements $proc.Id
 $login = Ctl $ui '^登录 Cursor$'
 $rect = Read-Numbers $rectFile
-Add-Result 'S19 面板的「需要登录 Cursor」：设置停在订阅配额，展开的登录按钮在窗口内' ((Ctl $ui '^收起 Cursor$') -and $login -and $rect -and $login.Y -ge $rect[2] -and ($login.Y + $login.H) -le ($rect[2] + $rect[4])) $l
+Add-Result 'S19 面板 Cursor 那一行的「去登录」：设置停在订阅配额，展开的登录按钮在窗口内' ((Ctl $ui '^收起 Cursor$') -and $login -and $rect -and $login.Y -ge $rect[2] -and ($login.Y + $login.H) -le ($rect[2] + $rect[4])) $l
 Shot 'from-cursor-card'
 if ((Get-Content $log -Encoding utf8 | Where-Object { $_ -match 'unhandled|launch failed' }).Count -gt 0) { Add-Result 'S20 日志里没有未处理的异常' $false }
 $valuePattern = 'settings:?.* (?:on|off)$|settings.*egress.*\b(?:Auto|Pause|Allow)\b|settings.*zcode region.*\b(?:BigModel|ZAi)\b|fixturekey|WDJB-MJHT'
