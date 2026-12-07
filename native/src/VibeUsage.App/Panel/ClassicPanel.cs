@@ -19,23 +19,28 @@ internal sealed partial class PanelWindow
     private bool classicInstallerStarted;
     private static ClassicPalette Classic => ClassicPalette.For(!Theme.Palette.IsDark);
     private static SolidColorBrush ClassicBrush(uint rgb) => Theme.Solid(Theme.Hex(rgb));
+    /// <summary>The frozen panel's text; <paramref name="bold"/> is its font-semibold (CSS 600).</summary>
+    private static TextBlock ClassicText(string value, double size, uint color, bool bold = false) =>
+        ClassicText(value, size, color, (ushort)(bold ? 600 : 400));
+
     /// <summary>
-    /// The frozen panel's text: <paramref name="bold"/> is its CSS 600, which the browser draws in the
-    /// system face's semibold and, for Chinese, YaHei's bold face; so the Chinese of a bold text is asked
-    /// for 700 here, the rest 600 (<see cref="CjkText"/>, #167).
+    /// The frozen panel's text at a CSS <paramref name="weight"/>: 600 (font-semibold) or 700
+    /// (font-bold), which the browser draws in the system face's semibold or bold and, for Chinese,
+    /// in YaHei's bold face (it has no semibold); so the Chinese of a 600 or 700 text is asked for 700
+    /// here and the rest keeps the weight given (<see cref="CjkText"/>, #167).
     /// </summary>
-    private static TextBlock ClassicText(string value, double size, uint color, bool bold = false)
+    private static TextBlock ClassicText(string value, double size, uint color, ushort weight)
     {
         var text = new TextBlock
         {
             FontSize = size, Foreground = ClassicBrush(color),
-            FontWeight = new FontWeight { Weight = (ushort)(bold ? 600 : 400) },
+            FontWeight = new FontWeight { Weight = weight },
             VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis,
         };
-        if (!bold || !CjkText.Has(value)) text.Text = value;
+        if (weight < 600 || !CjkText.Has(value)) text.Text = value;
         else
             foreach (var (part, cjk) in CjkText.Split(value))
-                text.Inlines.Add(new Run { Text = part, FontWeight = new FontWeight { Weight = (ushort)(cjk ? 700 : 600) } });
+                text.Inlines.Add(new Run { Text = part, FontWeight = new FontWeight { Weight = cjk ? (ushort)700 : weight } });
         return text;
     }
 
@@ -287,7 +292,8 @@ internal sealed partial class PanelWindow
 
     private Grid ClassicHeader()
     {
-        var title = Across(6, ClassicText("Vibe Usage", 15, Classic.Text, true));
+        // The frozen panel's title is font-bold (HeaderBar), as is Mac PopoverView's.
+        var title = Across(6, ClassicText("Vibe Usage", 15, Classic.Text, 700));
         if (model.Status?.IsDev == true) title.Children.Add(ClassicMono("DEBUG", 10, Classic.DebugBadge, 700));
         if (model.UpdateOffer != null)
         {

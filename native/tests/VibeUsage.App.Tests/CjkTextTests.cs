@@ -36,9 +36,26 @@ public sealed class CjkTextTests
     }
 
     [Fact]
-    public void AnEmptyTextHasNoParts()
+    public void AnEmptyOrMissingTextHasNoParts()
     {
         Assert.Empty(CjkText.Split(""));
         Assert.False(CjkText.Has(""));
+        Assert.Empty(CjkText.Split(null));
+        Assert.False(CjkText.Has(null));
+    }
+
+    [Fact]
+    public void KoreanIsLeftOut()
+    {
+        Assert.False(CjkText.Has("한국어"));      // syllables
+        Assert.False(CjkText.Has("\u3131"));      // compatibility jamo ㄱ
+        Assert.True(CjkText.Has("\u3105"));       // bopomofo ㄅ
+    }
+
+    [Fact]
+    public void TheClassicStatisticsSplitTheirCurrencyAndUnits()
+    {
+        Assert.Equal(new[] { ("￥", true), ("320.40", false) }, CjkText.Split("￥320.40"));
+        Assert.Equal(new[] { ("1.2", false), ("千万", true) }, CjkText.Split("1.2千万"));
     }
 }

@@ -15,12 +15,17 @@ namespace VibeUsage.App.Panel;
 /// </summary>
 internal static class CjkText
 {
-    /// <summary>Han ideographs, CJK punctuation and symbols, kana, and the full-width forms.</summary>
+    /// <summary>
+    /// Han ideographs, CJK punctuation and symbols, kana, bopomofo and the full-width forms. Hangul
+    /// (compatibility jamo U+3130–318F, syllables from U+AC00) is left out: no Korean reaches a
+    /// semibold text, and YaHei is not what draws it.
+    /// </summary>
     public static bool IsCjk(int codePoint) => codePoint switch
     {
         >= 0x2E80 and <= 0x2FDF => true,   // radicals
         >= 0x3000 and <= 0x30FF => true,   // CJK symbols and punctuation, hiragana, katakana
-        >= 0x3100 and <= 0x31FF => true,   // bopomofo, kanbun, CJK strokes
+        >= 0x3100 and <= 0x312F => true,   // bopomofo
+        >= 0x3190 and <= 0x31FF => true,   // kanbun, bopomofo extended, CJK strokes, katakana extensions
         >= 0x3200 and <= 0x33FF => true,   // enclosed letters, compatibility
         >= 0x3400 and <= 0x4DBF => true,   // extension A
         >= 0x4E00 and <= 0x9FFF => true,   // unified ideographs
@@ -31,9 +36,10 @@ internal static class CjkText
         _ => false,
     };
 
-    /// <summary>Whether <paramref name="text"/> has any Chinese at all.</summary>
-    public static bool Has(string text)
+    /// <summary>Whether <paramref name="text"/> has any Chinese at all (none in null).</summary>
+    public static bool Has(string? text)
     {
+        if (text == null) return false;
         for (int i = 0; i < text.Length; i++)
         {
             if (IsCjk(CodePointAt(text, ref i))) return true;
@@ -45,9 +51,10 @@ internal static class CjkText
     /// <paramref name="text"/> cut into its Chinese and other stretches, in order,
     /// joined back they give the text unchanged.
     /// </summary>
-    public static IReadOnlyList<(string Text, bool Cjk)> Split(string text)
+    public static IReadOnlyList<(string Text, bool Cjk)> Split(string? text)
     {
         var parts = new List<(string, bool)>();
+        if (text == null) return parts;
         var current = new StringBuilder();
         bool? currentCjk = null;
         for (int i = 0; i < text.Length; i++)
