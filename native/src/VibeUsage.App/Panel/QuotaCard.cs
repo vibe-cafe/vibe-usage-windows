@@ -115,8 +115,10 @@ internal sealed partial class PanelWindow
         title.Children.Add(Theme.AtBaseline(Theme.T("还没有要看的订阅", 13, Face.Text, Wt.Medium, Theme.Text), Theme.BaselineIn(18, (13, Face.Text))));
         stack.Children.Add(title);
         var label = Theme.T("去设置", 13, Face.Text, Wt.Regular, Theme.Text);
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Height = Theme.LineHeight(13, Face.Text) };
-        content.Children.Add(Sized(Theme.AtBaseline(label, Theme.Ascent(13, Face.Text)), Theme.LineHeight(13, Face.Text)));
+        // The text's line box, rounded to whole DIPs like the rest of the card.
+        double line = Math.Round(Theme.LineHeight(13, Face.Text));
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Height = line };
+        content.Children.Add(Sized(Theme.AtBaseline(label, Theme.Ascent(13, Face.Text)), line));
         content.Children.Add(QuotaIcons.ChevronRight(Theme.Solid(Theme.TextC(0.7))));
         var go = Bare(content, "empty-settings", "去设置", () => SettingsRequested?.Invoke(new Settings.SettingsDestination.Quotas()));
         go.Margin = new Thickness(0, 12, 0, 0);
@@ -159,7 +161,9 @@ internal sealed partial class PanelWindow
         }
         else
         {
-            stack.Padding = new Thickness(0, 0, 0, 1.5);
+            // Mac pads 1.5 pt; 2 keeps the card a whole number of DIPs, so the panel's
+            // edges and the header's buttons land on whole pixels at 150 %.
+            stack.Padding = new Thickness(0, 0, 0, 2);
         }
         return stack;
     }
