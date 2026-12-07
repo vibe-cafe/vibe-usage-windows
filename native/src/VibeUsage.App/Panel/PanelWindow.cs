@@ -185,6 +185,17 @@ internal sealed partial class PanelWindow : Window
         }
     }
 
+    /// <summary>What <see cref="ArrangedOpeningCard"/> looks at, for the log when an open falls back.</summary>
+    public string OpeningCardState()
+    {
+        int index = model.Classic ? Math.Min(1, cards.Children.Count - 1) : fixedCards;
+        var heights = new List<string>();
+        for (int i = 0; i < cards.Children.Count && i <= index; i++) heights.Add(cards.Children[i].ActualSize.Y.ToString("0"));
+        string header = headerHost.Children.Count > 0 ? headerHost.Children[0].ActualSize.Y.ToString("0") : "none";
+        return $"arranged={ArrangedOpeningCard != null} header={header} index={index} cards={cards.Children.Count} heights=[{string.Join(",", heights)}] " +
+               $"root={root.ActualSize.Y:0} loaded={root.IsLoaded}";
+    }
+
     /// <summary>
     /// Called on every real open, after the model reset the navigation. The
     /// CI switches (--test-expand, --test-scroll-end) apply to the first open only.
