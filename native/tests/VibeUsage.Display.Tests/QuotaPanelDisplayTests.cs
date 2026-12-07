@@ -356,7 +356,10 @@ public class QuotaPanelDisplayTests
             (KimiCode,QuotaStatus.Unauthorized,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","请先登录 Kimi Code","在 Kimi Code 里登录",null,QuotaAction.Retry),
             (ZCode,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.LoginExpired,"Key 无效","API Key 无效，请在设置中更换","Key 无效","去设置",QuotaAction.Retry),
             (Antigravity,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.NeedsLogin,"需登录","请在 Antigravity 中登录","在 Antigravity 里登录",null,QuotaAction.Retry),
-            (OpenCodeGo,QuotaStatus.NoData,Failure.CredentialsExpired,null,null,ReadState.LoginExpired,"登录已失效","打开 OpenCode 后自动显示","在 OpenCode 里重新登录",null,null),
+            // OpenCode renews an expired sign-in when it is opened; a rejected one needs a new sign-in.
+            (OpenCodeGo,QuotaStatus.NoData,Failure.CredentialsExpired,null,null,ReadState.LoginExpired,"登录已失效","打开 OpenCode 后自动显示","打开 OpenCode 后自动显示",null,null),
+            (OpenCodeGo,QuotaStatus.Unauthorized,Failure.CredentialsRejected,null,null,ReadState.LoginExpired,"登录已失效","请在 OpenCode 中重新登录后重试","在 OpenCode 里重新登录",null,QuotaAction.Retry),
+            (OpenCodeGo,QuotaStatus.NoData,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","在 OpenCode 里登录后自动显示","在 OpenCode 里登录",null,null),
             (Grok,QuotaStatus.NoData,Failure.CredentialsNotFound,null,null,ReadState.NeedsLogin,"需登录","运行 grok login 后可实时读取","运行 grok login 登录",null,null),
             (Grok,QuotaStatus.RetryableError,Failure.EndpointTimedOut,null,null,ReadState.ReadFailed,"读取失败","暂时读不到额度","读取失败","重试",QuotaAction.Retry),
             (Codex,QuotaStatus.Error,null,null,null,ReadState.ReadFailed,"读取失败","暂时读不到额度","读取失败","重试",QuotaAction.Retry),
@@ -375,6 +378,22 @@ public class QuotaPanelDisplayTests
             Assert.Null(c.Attention);
             Assert.Equal(new QuotaPopoverItem(e.title, c.DetailReason), Assert.Single(c.PopoverAlerts(TimeZoneInfo.Utc)));
         }
+    }
+
+    /// <summary>An expired OpenCode sign-in renews when OpenCode opens: the row, the popover and Narrator say the same; a rejected one asks for a new sign-in.</summary>
+    [Fact]
+    public void openCodeExpiredAndRejectedSignInsSayDifferentThings()
+    {
+        var expired = Card(new(OpenCodeGo, QuotaStatus.NoData) { LiveFailure = Failure.CredentialsExpired, FetchedAt = Now });
+        Assert.Equal("打开 OpenCode 后自动显示", expired.EmptyRowMessage);
+        Assert.Equal("打开 OpenCode 后自动显示", Assert.Single(expired.PopoverAlerts(TimeZoneInfo.Utc)).Title);
+        Assert.Equal("OpenCode Go，打开 OpenCode 后自动显示", expired.AccessibilityLabel(TimeZoneInfo.Utc));
+        var rejected = Card(new(OpenCodeGo, QuotaStatus.Unauthorized) { LiveFailure = Failure.CredentialsRejected, FetchedAt = Now });
+        Assert.Equal("在 OpenCode 里重新登录", rejected.EmptyRowMessage);
+        Assert.Equal("请在 OpenCode 中重新登录后重试", Assert.Single(rejected.PopoverAlerts(TimeZoneInfo.Utc)).Title);
+        Assert.Equal("OpenCode Go，在 OpenCode 里重新登录", rejected.AccessibilityLabel(TimeZoneInfo.Utc));
+        Assert.Null(expired.RecoveryLabel);
+        Assert.Null(rejected.RecoveryLabel);
     }
 
     /// <summary>A failure the backend does not retry has no 「重试」: a click would send a vendor request it should not.</summary>

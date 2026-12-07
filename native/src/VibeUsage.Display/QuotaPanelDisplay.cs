@@ -76,6 +76,10 @@ public sealed class QuotaSubscriptionDisplay
         get
         {
             if (ReadState is not (ReadState.NeedsLogin or ReadState.LoginExpired)) return null;
+            // OpenCode renews an expired sign-in by itself once it is opened (the
+            // CLI's expired_credentials, unlike a rejected one): the row says what
+            // the popover says (Mac liveFailureText), not 「重新登录」.
+            if (Provider == Provider.OpenCodeGo && liveFailure == Failure.CredentialsExpired) return StateTitle;
             bool again = ReadState == ReadState.LoginExpired;
             return Provider switch
             {
@@ -136,9 +140,12 @@ public sealed class QuotaSubscriptionDisplay
     /// <summary>The badge on the row's icon: a row without numbers already says why in the bar's place.</summary>
     public QuotaAttention? TileAttention => RowWindows.Count == 0 ? null : Attention;
 
+    private readonly Failure? liveFailure;
+
     internal QuotaSubscriptionDisplay(QuotaSnapshot s, DateTimeOffset now, bool refreshing, bool detected, ZCodeRegion region, QuotaDisplayMode mode)
     {
         Provider = s.Provider;
+        liveFailure = s.LiveFailure;
         Mode = mode;
         PlanLabel = s.PlanLabel;
         ResetCreditsCount = s.ResetCreditsCount;
