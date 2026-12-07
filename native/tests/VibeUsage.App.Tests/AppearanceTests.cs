@@ -127,6 +127,20 @@ public sealed class AppearanceTests : IDisposable
     }
 
     [Fact]
+    public void ChoosingToFollowTheSystemReadsItAgain()
+    {
+        var appearance = Launch();
+        appearance.Select(AppearanceMode.Dark);
+        int repaints = 0;
+        appearance.Changed += () => repaints++;
+        systemLight = true;   // changed with no broadcast seen
+        appearance.Select(AppearanceMode.System);
+        Assert.True(appearance.SystemLight);
+        Assert.True(appearance.Light);
+        Assert.Equal(1, repaints);
+    }
+
+    [Fact]
     public void TheFakeBackendIsDarkUnlessToldOtherwise()
     {
         Assert.Equal(AppearanceMode.Dark, AppearancePreference.Parse(null));

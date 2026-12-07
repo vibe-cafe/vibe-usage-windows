@@ -16,8 +16,8 @@ public enum Wt { Light, Regular, Medium, SemiBold }
 /// <summary>
 /// The macOS new panel's theme (vibe-usage-app <c>ModernTheme.swift</c> and
 /// the constants next to each view), values copied as they are: points become
-/// DIPs. Colours come from the current <see cref="Palette"/> (dark only so
-/// far). Text never scales with the system text size here (fixed layout,
+/// DIPs. Colours come from the current <see cref="Palette"/>, dark or light
+/// (Settings → 外观). Text never scales with the system text size here (fixed layout,
 /// #85 「已按设计意图定下」 7).
 /// </summary>
 internal static partial class Theme

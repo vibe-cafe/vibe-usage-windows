@@ -68,6 +68,8 @@ internal sealed class AppearancePreference
         if (next == Mode) return;
         bool light = Light;
         Mode = next;
+        // Following the system starts from what it says now, not from the last broadcast seen.
+        if (next == AppearanceMode.System) SystemLight = systemLight();
         Save();
         // Like every setting, the log names what happened, not the value.
         ShellLog.Write("appearance: changed");

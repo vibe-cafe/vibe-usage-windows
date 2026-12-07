@@ -24,10 +24,11 @@ namespace VibeUsage.App.Settings;
 
 /// <summary>
 /// The settings window: the Mac new-style Settings (<c>SettingsView</c> with
-/// <c>SettingsTheme.modern</c>, drawings 138–143) — a 180 DIP sidebar of six
-/// pages, the chosen page in a 520 DIP column, dark only — in a normal
-/// Windows window: native caption buttons in the window's colour, in the taskbar
-/// and Alt+Tab, closing only hides it. 700 DIP wide, at least 460 tall,
+/// <c>SettingsTheme.modern</c>, drawings 138–143, and <c>modernLight</c>) —
+/// a 180 DIP sidebar of six pages, the chosen page in a 520 DIP column, light
+/// or dark as Settings → 外观 says — in a normal Windows window: native
+/// caption buttons in the window's colour, in the taskbar and Alt+Tab,
+/// closing only hides it. 700 DIP wide, at least 460 tall,
 /// taller by dragging, never wider (Mac: 700 × 460, width fixed).
 ///
 /// Everything is drawn in code from the Mac theme and rebuilt from
@@ -370,7 +371,8 @@ internal sealed partial class SettingsWindow : Window
     private RadioButton SidebarItem(SettingsPage p)
     {
         bool selected = model.Page == p;
-        var brush = selected ? Theme.Text : Theme.Secondary;
+        // The unselected pages step back to the secondary text in dark only; light keeps them all in the text colour (Mac SettingsView.item).
+        var brush = selected || !Theme.Palette.IsDark ? Theme.Text : Theme.Secondary;
         var row = new Grid { Height = 28, Padding = new Thickness(8, 0, 8, 0) };
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center };
         content.Children.Add(PageIcon(p, brush));

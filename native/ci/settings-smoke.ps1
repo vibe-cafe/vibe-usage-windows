@@ -293,6 +293,8 @@ Add-Result 'S19 面板 Cursor 那一行的「去登录」：设置停在订阅�
 Shot 'from-cursor-card'
 
 # The open panel follows Windows' app mode live too (跟随系统): the header's background, light then dark again.
+# Only the app mode moves here, never with the taskbar's: the panel goes light with the taskbar still dark,
+# and stays dark when only the taskbar goes light, so reading the wrong one of the two fails.
 Stop-App
 Remove-Item $panelRect -ErrorAction SilentlyContinue
 $proc = Start-App @('--fake-backend', '--test-pin', '--test-demo=01', '--test-appearance=system', "--test-rect-file=$panelRect", "--test-log-dir=$logDir")
@@ -305,17 +307,24 @@ function PanelShot([string]$Name) {
 }
 New-LogLines | Out-Null
 PanelShot 'panel-system-dark'
-Set-RunnerTheme -Light
+Set-RunnerModes $true $false
 Pump 1500
 PanelShot 'panel-system-light'
 Set-DarkTheme
 Pump 1500
 PanelShot 'panel-system-dark-again'
+Set-RunnerModes $false $true
+Pump 1500
+PanelShot 'panel-taskbar-light'
+Set-DarkTheme
+Pump 500
 $l = New-LogLines
-Add-Result 'S19b 面板开着、跟随系统：Windows 切到浅色再切回深色，面板当场跟着变' (
+Add-Result 'S19b 面板开着、跟随系统：只把 Windows 应用模式切到浅色再切回，面板当场跟着变；只切任务栏时不变' (
     (Test-LightShot 'panel-system-dark' 0.5 0.035) -eq $false -and (Test-LightShot 'panel-system-light' 0.5 0.035) -eq $true -and
-    (Test-LightShot 'panel-system-dark-again' 0.5 0.035) -eq $false -and (Count $l 'appearance: system theme changed') -ge 2) $l
-if ((Get-Content $log -Encoding utf8 | Where-Object { $_ -match 'unhandled|launch failed' }).Count -gt 0) { Add-Result 'S20 日志里没有未处理的异常' $false }
+    (Test-LightShot 'panel-system-dark-again' 0.5 0.035) -eq $false -and (Test-LightShot 'panel-taskbar-light' 0.5 0.035) -eq $false -and
+    (Count $l 'appearance: system theme changed') -eq 2) $l
+# The tray window's procedure catches what a theme broadcast throws and only logs it, so the log is where it shows.
+if ((Get-Content $log -Encoding utf8 | Where-Object { $_ -match 'unhandled|launch failed|tray: callback error' }).Count -gt 0) { Add-Result 'S20 日志里没有未处理的异常' $false }
 $valuePattern = 'settings:?.* (?:on|off)$|settings.*egress.*\b(?:Auto|Pause|Allow)\b|settings.*zcode region.*\b(?:BigModel|ZAi)\b|fixturekey|WDJB-MJHT'
 Add-Result 'S21 外壳日志不含开关值、出口策略、ZCode 区域、样例 Key 或验证码' (-not (Select-String -Path $log -Pattern $valuePattern -Quiet))
 Stop-App
