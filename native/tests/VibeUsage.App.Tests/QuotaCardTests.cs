@@ -281,6 +281,25 @@ public class DemoSceneTests
     }
 
     [Fact]
+    public async Task UpdateDataSyncsAndRefreshesEveryQuotaOnce()
+    {
+        ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
+        var backend = DemoBackend.Create(new DemoScenario("win-usage-today"), new Inline());
+        var answer = backend.Respond!;
+        var calls = new List<string>();
+        backend.Respond = (name, args) =>
+        {
+            if (name is "trigger_sync" or "get_rate_limits" or "refresh_quota") calls.Add(name);
+            return answer(name, args);
+        };
+        using var model = new AppModel(backend);
+        await model.StartAsync();
+        calls.Clear();
+        model.UpdatePanelData();
+        Assert.Equal(new[] { "trigger_sync", "get_rate_limits" }, calls);
+    }
+
+    [Fact]
     public async Task DraggedOrderIsKeptInMemory()
     {
         var backend = DemoBackend.Create(DemoScenario.Subscriptions, new SynchronizationContext());
