@@ -129,13 +129,23 @@ internal sealed partial class SettingsWindow
         {
             panels.Margin = new Thickness(22, 10, 22, 0);
             var shadowHost = new Grid();
-            // The shadow's shape, in the classic panel's own colour (never a black block): rounded
-            // at the top only, as on the Mac, its bottom corners below the picture's edge.
-            var shape = new Rectangle
+            // The shadow's shape, in the classic panel's own colour under each half (never a black
+            // block, no fringe round the pictures' corners): rounded at the top only, as on the Mac,
+            // its bottom corners below the picture's edge.
+            var lightPanelColour = Theme.Hex(ClassicPalette.Light.Panel);
+            var darkPanelColour = Theme.Hex(ClassicPalette.Dark.Panel);
+            Brush fill;
+            if (mode == AppearanceMode.System)
             {
-                RadiusX = 5, RadiusY = 5, Margin = new Thickness(0, 0, 0, -12),
-                Fill = Theme.Solid(Theme.Hex(ClassicPalette.For(mode == AppearanceMode.Light).Panel)),
-            };
+                var halves = new LinearGradientBrush { StartPoint = new Windows.Foundation.Point(0, 0), EndPoint = new Windows.Foundation.Point(1, 0) };
+                halves.GradientStops.Add(new GradientStop { Color = lightPanelColour, Offset = 0 });
+                halves.GradientStops.Add(new GradientStop { Color = lightPanelColour, Offset = 0.5 });
+                halves.GradientStops.Add(new GradientStop { Color = darkPanelColour, Offset = 0.5 });
+                halves.GradientStops.Add(new GradientStop { Color = darkPanelColour, Offset = 1 });
+                fill = halves;
+            }
+            else fill = Theme.Solid(mode == AppearanceMode.Light ? lightPanelColour : darkPanelColour);
+            var shape = new Rectangle { RadiusX = 5, RadiusY = 5, Margin = new Thickness(0, 0, 0, -12), Fill = fill };
             panels.Children.Add(shadowHost);
             panels.Children.Add(shape);
             BlackShadow(shadowHost, shape);
@@ -154,11 +164,13 @@ internal sealed partial class SettingsWindow
         {
             if (dark != null && darkSource == null || lightPanel != null && lightSource == null) return false;
             if (dark != null) dark.Background = ThumbnailBrush(darkSource!);
-            if (lightPanel != null)
+            if (lightPanel != null) lightPanel.Background = ThumbnailBrush(lightSource!);
+            if (mode == AppearanceMode.System)
             {
-                lightPanel.Background = ThumbnailBrush(lightSource!);
-                if (mode == AppearanceMode.System)
-                    lightPanel.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, width / 2, height) };
+                // Each half rounds its own outer corners; the dark one stops 1 DIP under the light one's
+                // edge, so no dark fringe shows round the light top-left corner (the Mac clips both as one).
+                lightPanel!.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, width / 2, height) };
+                dark!.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(width / 2 - 1, 0, width / 2 + 1, height) };
             }
             panels.Opacity = 1;
             return true;
