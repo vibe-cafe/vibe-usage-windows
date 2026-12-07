@@ -41,6 +41,21 @@ public static class RecentUsageStrip
 
     public static double ColumnX(Hero metric) => (int)metric * ColumnStep;
 
+    /// <summary>
+    /// Whether a figure steps back to 30 %: 费用, Token and 缓存 when the period has no usage
+    /// (a model filter included) or none could be read; 活跃 when the server recorded no active
+    /// time. Each figure answers for itself, whatever the curve draws (the Mac ties all three to
+    /// the curve's 「暂无数据」, so they dim or light up as the curve changes).
+    /// </summary>
+    public static bool Muted(Hero metric, bool usageEmpty, bool activeEmpty) =>
+        metric == Hero.ActiveTime ? activeEmpty : usageEmpty;
+
+    /// <summary>No usage in the period (a model filter included), or the read brought none.</summary>
+    public static bool UsageEmpty(UsageDisplaySnapshot? snapshot) => snapshot == null || snapshot.Series.Count == 0;
+
+    /// <summary>Active time was read and none was recorded; still loading or unread is not empty.</summary>
+    public static bool ActiveEmpty(ActivityReport? report) => report != null && (report.Summary?.ActiveSeconds ?? 0) == 0;
+
     public static double CellWidth(Hero metric) => metric == Hero.ActiveTime ? ColumnStep : ColumnWidth;
 
     /// <summary>The currency sign and units: six tenths of the digits, never under 11.</summary>

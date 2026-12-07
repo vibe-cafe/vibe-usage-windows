@@ -70,6 +70,51 @@ public class RecentUsageStripTests
         Assert.Equal("¥2.4", RecentUsageNumber.BigCost(2.44999 / RecentUsageNumber.CnyPerUsd, cny: true));
     }
 
+    /// <summary>
+    /// $1.45 in four buckets: added in binary, one order gives 1.4499999999999997 and another
+    /// 1.45. The card must read $1.5 either way (the total adds up in decimal, the rounding is decimal).
+    /// </summary>
+    [Fact]
+    public void aMidpointTotalRoundsUpInEveryOrder()
+    {
+        double[] costs = [0.50, 0.42, 0.41, 0.12];
+        Assert.NotEqual(costs.Sum(), costs.Reverse().Sum());
+        foreach (var order in new[] { costs, costs.Reverse().ToArray(), [0.42, 0.12, 0.50, 0.41] })
+        {
+            var snapshot = Snap(order.Select((c, i) => B($"2026-11-27T0{i}:00Z", cost: c)), new(Period.RollingDay));
+            var figures = new RecentUsageFigures(snapshot.Total, null, new());
+            Assert.Equal("$1.5", figures.Text(Hero.Cost));
+            Assert.Equal("$1.4500", figures.ExactText(Hero.Cost));
+        }
+        Assert.Equal("$1.5", RecentUsageNumber.BigCost(0.50 + 0.42 + 0.41 + 0.12));
+        Assert.Equal("$1.5", RecentUsageNumber.BigCost(0.12 + 0.41 + 0.42 + 0.50));
+    }
+
+    [Fact]
+    public void eachFigureDimsForItsOwnEmptinessWhateverTheCurve()
+    {
+        var used = Snap([B("2026-11-27T02:00Z", input: 5000, cost: 3)], new(Period.SevenDays));
+        var start = used.ActivityGrid.Slots[0].Start;
+        var idle = new ActivityReport(new(0, 0, null), [], D("2026-01-01T00:00Z"), start, false, Zone);
+        var busy = new ActivityReport(new(5400, 7560, 1.4), [new(D("2026-11-26T16:00Z"), 5400, 7560)], D("2026-01-01T00:00Z"), start, false, Zone);
+        bool[] Dimmed(UsageDisplaySnapshot? snapshot, ActivityReport? report) =>
+            Enum.GetValues<Hero>().Select(m => RecentUsageStrip.Muted(m, RecentUsageStrip.UsageEmpty(snapshot), RecentUsageStrip.ActiveEmpty(report))).ToArray();
+
+        // Usage but no active time: only 0.0h dims, also with 活跃 as the curve (whose plot says 暂无数据).
+        Assert.True(new RecentUsageChart(used, Hero.ActiveTime, new(), idle).IsEmpty);
+        Assert.Equal([false, false, false, true], Dimmed(used, idle));
+        // A period without usage or active time: all four dim.
+        var none = Snap([], new(Period.SevenDays));
+        Assert.Equal([true, true, true, true], Dimmed(none, idle));
+        // A model filter leaves no usage but active time (not narrowed by model): the same three dim on every curve.
+        var filtered = new UsageDisplaySnapshot([B("2026-11-27T02:00Z", cost: 3)], new(Period.SevenDays), Now, Zone, new(models: ["Other"]));
+        Assert.True(new RecentUsageChart(filtered, Hero.Cost, new(), busy).IsEmpty);
+        Assert.False(new RecentUsageChart(filtered, Hero.ActiveTime, new(), busy).IsEmpty);
+        Assert.Equal([true, true, true, false], Dimmed(filtered, busy));
+        // A read that brought nothing; active time still loading is not empty.
+        Assert.Equal([true, true, true, false], Dimmed(null, null));
+    }
+
     [Fact]
     public void bigNumberPartsKeepTheDecimalAndTheLessThanSign()
     {

@@ -88,11 +88,11 @@ internal sealed partial class PanelWindow
         {
             case FiguresState.Loading:
                 plot = LoadingPlot(showsLabel: true);
-                strip = Strip(null, hero, activity, isEmpty: false, faded: false);
+                strip = Strip(null, hero, activity, heroEmpty: false, usageEmpty: false, faded: false);
                 break;
             case FiguresState.Unavailable:
                 plot = LoadingPlot(showsLabel: false);
-                strip = Strip(new RecentUsageFigures(null, activity.Report?.Summary, units), hero, activity, isEmpty: true, faded: false);
+                strip = Strip(new RecentUsageFigures(null, activity.Report?.Summary, units), hero, activity, heroEmpty: true, usageEmpty: true, faded: false);
                 break;
             default:
             {
@@ -100,21 +100,22 @@ internal sealed partial class PanelWindow
                 bool faded = figures.State == FiguresState.Faded;
                 var chart = new RecentUsageChart(snapshot, hero, units, activity.Report);
                 var shown = new RecentUsageFigures(snapshot.Total, activity.Report?.Summary, units);
+                bool usageEmpty = RecentUsageStrip.UsageEmpty(snapshot);
                 if (chart.IsEmpty && faded)
                 {
                     usageRoll.Reset();
                     plot = LoadingPlot(showsLabel: true);
-                    strip = Strip(null, hero, activity, isEmpty: false, faded: false);
+                    strip = Strip(null, hero, activity, heroEmpty: false, usageEmpty: false, faded: false);
                 }
                 else if (chart.IsEmpty)
                 {
                     plot = EmptyMessage();
-                    strip = Strip(shown, hero, activity, isEmpty: true, faded: false);
+                    strip = Strip(shown, hero, activity, heroEmpty: true, usageEmpty: usageEmpty, faded: false);
                 }
                 else
                 {
                     plot = hero == Hero.ActiveTime && activity.Report == null && activity.Loading ? LoadingPlot(showsLabel: true) : Plot(chart, faded);
-                    strip = Strip(shown, hero, activity, isEmpty: false, faded: faded);
+                    strip = Strip(shown, hero, activity, heroEmpty: false, usageEmpty: usageEmpty, faded: faded);
                 }
                 break;
             }
@@ -146,10 +147,12 @@ internal sealed partial class PanelWindow
     /// on top, the number under it at one shared size, a hairline under the row
     /// and a bright stretch of it under the figure the curve draws. A click picks
     /// the curve; on the curve's own figure it switches the unit. <paramref name="figures"/>
-    /// null draws loading blocks.
+    /// null draws loading blocks. <paramref name="heroEmpty"/>: the curve has nothing (「暂无数据」,
+    /// no exact value to hover); each figure's own emptiness dims it (<see cref="RecentUsageStrip.Muted"/>).
     /// </summary>
-    private Grid Strip(RecentUsageFigures? figures, Hero hero, ActivityState activity, bool isEmpty, bool faded)
+    private Grid Strip(RecentUsageFigures? figures, Hero hero, ActivityState activity, bool heroEmpty, bool usageEmpty, bool faded)
     {
+        bool activeEmpty = RecentUsageStrip.ActiveEmpty(activity.Report);
         var strip = new Grid
         {
             Width = RecentUsageStrip.Width, Height = RecentUsageStrip.Height,
@@ -164,7 +167,8 @@ internal sealed partial class PanelWindow
         if (faded) hoveredFigure = null;
         foreach (var metric in metrics)
         {
-            var cell = FigureCell(strip, metric, values[metric], size, figures, hero, activity, isEmpty, faded);
+            var cell = FigureCell(strip, metric, values[metric], size, figures, hero, activity, heroEmpty,
+                RecentUsageStrip.Muted(metric, usageEmpty, activeEmpty), faded);
             strip.Children.Add(Theme.At(cell, RecentUsageStrip.ColumnX(metric), 0));
         }
         strip.Opacity = faded ? 0.38 : 1;
@@ -177,17 +181,16 @@ internal sealed partial class PanelWindow
             {
                 if (shown) return;
                 shown = true;
-                ShowFigureHover(strip, pointed, hero, figures, activity, isEmpty);
+                ShowFigureHover(strip, pointed, hero, figures, activity, heroEmpty);
             };
         }
         return strip;
     }
 
     private FrameworkElement FigureCell(Grid strip, Hero metric, string? value, double size, RecentUsageFigures? figures,
-        Hero hero, ActivityState activity, bool isEmpty, bool faded)
+        Hero hero, ActivityState activity, bool heroEmpty, bool muted, bool faded)
     {
         bool isCurve = metric == hero;
-        bool muted = isEmpty && metric != Hero.ActiveTime;
         double width = RecentUsageStrip.CellWidth(metric);
         var cell = new Grid { Width = width, Height = RecentUsageStrip.Height, Background = Theme.Transparent };
         var name = Theme.T(RecentUsageFigures.Label(metric), 11, Face.Text, Wt.Regular, NameBrush(isCurve || hoveredFigure == metric));
@@ -218,7 +221,7 @@ internal sealed partial class PanelWindow
             name.Foreground = NameBrush(isCurve || on);
             if (on == (hoveredFigure == metric)) return;
             hoveredFigure = on ? metric : null;
-            if (on && figures != null) ShowFigureHover(strip, metric, hero, figures, activity, isEmpty);
+            if (on && figures != null) ShowFigureHover(strip, metric, hero, figures, activity, heroEmpty);
             else HideUsageFloat();
         });
         button.IsEnabled = !faded;
@@ -232,7 +235,7 @@ internal sealed partial class PanelWindow
     /// AIs ran in parallel; over the curve's own figure (费用, Token, 缓存) its exact
     /// value and what a click does. It covers the peak's label whole or steps under it.
     /// </summary>
-    private void ShowFigureHover(FrameworkElement strip, Hero metric, Hero hero, RecentUsageFigures figures, ActivityState activity, bool isEmpty)
+    private void ShowFigureHover(FrameworkElement strip, Hero metric, Hero hero, RecentUsageFigures figures, ActivityState activity, bool heroEmpty)
     {
         string? primary, secondary;
         if (metric == Hero.ActiveTime)
@@ -240,7 +243,7 @@ internal sealed partial class PanelWindow
             primary = ActivityValue(figures, activity) == null ? null : figures.ExactActive;
             secondary = activity.Report?.PanelHelp is { Length: > 0 } help ? help : null;
         }
-        else if (metric == hero && !isEmpty)
+        else if (metric == hero && !heroEmpty)
         {
             primary = figures.ExactText(metric);
             secondary = primary == null ? null : figures.UnitHint(metric);

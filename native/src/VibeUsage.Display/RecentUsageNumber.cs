@@ -93,17 +93,18 @@ public static class RecentUsageNumber
     // rounded half up, whole numbers with .0. Only these four: the peak label,
     // the hovers, 详情's AI 工时 and the rings keep the formats above.
 
-    /// <summary>「$44.5」「$1027.0」「¥288.4」; nothing spent 「$0.0」, under 0.05 「&lt;$0.1」.</summary>
+    /// <summary>
+    /// 「$44.5」「$1027.0」「¥288.4」; nothing spent 「$0.0」, under 0.05 「&lt;$0.1」. Rounded in
+    /// decimal (the double read to 15 significant digits, the yuan rate applied after), so binary
+    /// noise from adding or converting (1.4499999999999997, 0.35 × 7) still rounds a midpoint up.
+    /// The Mac nudges by one binary step instead, which misses sums a few steps short.
+    /// </summary>
     public static string BigCost(double usd, bool cny = false)
     {
         var sign = cny ? "¥" : "$";
-        var value = cny ? usd * CnyPerUsd : usd;
-        if (!(value > 0)) return sign + "0.0";
-        var scaled = value * 10;
-        // Conversion or addition can leave a decimal midpoint one ULP below the half.
-        // Only nudge while a step is smaller than half a tenth, so whole tenths stay whole.
-        var next = Math.BitIncrement(scaled);
-        var tenths = (long)Math.Round(next - scaled < 0.5 ? next : scaled, MidpointRounding.AwayFromZero);
+        if (!(usd > 0)) return sign + "0.0";
+        var value = (decimal)usd * (cny ? (decimal)CnyPerUsd : 1);
+        var tenths = (long)Math.Round(value * 10, MidpointRounding.AwayFromZero);
         return tenths == 0 ? "<" + sign + "0.1" : sign + TenthsText(tenths);
     }
 
