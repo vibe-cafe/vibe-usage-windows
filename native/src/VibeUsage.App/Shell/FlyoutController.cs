@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
@@ -63,7 +64,12 @@ internal sealed partial class FlyoutController : IDisposable
     private PanelLayout layout;
     private Box card;
     private readonly record struct PanelLayout(Box Host, Box Card, TaskbarEdge Edge, uint Dpi, bool FarCorner);
-    private sealed record DetailResize(Box From, bool Expand, double FromOpacity, long Started);
+    /// <summary>
+    /// 「› 其余 N 个」 or 「› 详情」 opening or closing: the card's far edge moves from
+    /// <paramref name="From"/> to the layout's card on <see cref="DisclosureSpring"/>, starting
+    /// with <paramref name="Velocity"/> (distances per second) when it was already moving.
+    /// </summary>
+    private sealed record DetailResize(Box From, bool Expand, double FromOpacity, long Started, double Velocity);
     private DetailResize? detailResize;
     private double detailOpacity;
 
@@ -305,7 +311,7 @@ internal sealed partial class FlyoutController : IDisposable
         {
             panel.AppWindow.Hide();
             EndResize();
-            panel.FinishDetails();
+            panel.FinishDisclosure();
             Hidden?.Invoke();
         });
     }
@@ -478,10 +484,26 @@ internal sealed partial class FlyoutController : IDisposable
 
     private void OnDetailsToggled(bool expand)
     {
-        if (!visible) return;
+        if (!visible)
+        {
+            panel.FinishDisclosure();
+            return;
+        }
         double fromOpacity = detailResize == null ? (expand ? 0 : 1) : detailOpacity;
-        detailResize = new(card, expand, fromOpacity, Now);
+        // Moving already (a second click before it settled): carry the height's speed on screen into the new
+        // distance (Mac PanelHeightAnimator). Held at the host's edge (UpdateDetails), the card was not moving.
+        double speed = 0;
+        if (detailResize is { } moving && card.Y > layout.Host.Y && card.Bottom < layout.Host.Bottom)
+        {
+            double elapsed = Stopwatch.GetElapsedTime(moving.Started).TotalSeconds / options.PanelMotionTimeScale;
+            speed = (layout.Card.H - moving.From.H) * DisclosureSpring.Velocity(elapsed, moving.Velocity);
+        }
+        // Set before the new layout, so placing it keeps the card where it is on screen.
+        var from = card;
+        detailResize = new(from, expand, fromOpacity, Stopwatch.GetTimestamp(), 0);
         Place(ComputeLayout(anchor));
+        double distance = layout.Card.H - from.H;
+        if (Math.Abs(distance) >= 0.5) detailResize = detailResize with { Velocity = speed / distance };
         if (!ticking)
         {
             ticking = true;
@@ -495,18 +517,21 @@ internal sealed partial class FlyoutController : IDisposable
     private void UpdateDetails()
     {
         if (detailResize is not { } resize || panel.DetailFramePending) return;
-        double t = PanelMotion.DetailProgress((Now - resize.Started) / options.PanelMotionTimeScale, Win32.AnimationsEnabled);
+        double elapsed = Stopwatch.GetElapsedTime(resize.Started).TotalSeconds / options.PanelMotionTimeScale;
+        bool animations = Win32.AnimationsEnabled;
+        double t = DisclosureSpring.Progress(elapsed, resize.Velocity, animations);
         var end = layout.Card;
         // Interpolate edges in physical pixels so rounding preserves the anchored edge.
-        double y = Math.Round(PanelMotion.Lerp(resize.From.Y, end.Y, t));
-        double bottom = Math.Round(PanelMotion.Lerp(resize.From.Bottom, end.Bottom, t));
+        // The spring passes its end a little; the card stays inside the host (a panel at the work area's full height).
+        double y = Math.Max(layout.Host.Y, Math.Round(PanelMotion.Lerp(resize.From.Y, end.Y, t)));
+        double bottom = Math.Min(layout.Host.Bottom, Math.Round(PanelMotion.Lerp(resize.From.Bottom, end.Bottom, t)));
         SetCard(new(end.X, y, end.W, bottom - y));
-        detailOpacity = PanelMotion.Lerp(resize.FromOpacity, resize.Expand ? 1 : 0, t);
-        panel.PaintDetails(detailOpacity, t);
-        if (t >= 1 && !panel.DetailFramePending)
+        detailOpacity = PanelMotion.Lerp(resize.FromOpacity, resize.Expand ? 1 : 0, Math.Clamp(t, 0, 1));
+        panel.PaintDisclosure(detailOpacity, t);
+        if (DisclosureSpring.Settled(elapsed, animations) && !panel.DetailFramePending)
         {
             EndResize();
-            panel.FinishDetails();
+            panel.FinishDisclosure();
             WriteRectFile();
         }
     }

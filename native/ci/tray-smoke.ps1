@@ -726,13 +726,14 @@ if ($ic) {
 }
 
 Stop-App
-try {
-    Set-RunnerTheme -Light
+# Starts the motion fixture on the 6x clock, opens and closes it once and
+# returns the settled reference: the panel handle and the card's rect.
+function Start-MotionFixture([string[]]$Extra) {
     Remove-Item $rectFile, $iconFile -ErrorAction SilentlyContinue
-    $proc = Start-App ($base + @('--autostart', '--test-slow-panel-motion'))
-    $ic = Wait-IconCenter
-    if (-not $ic) { throw 'Missing tray icon for the motion capture' }
-    Click $ic[0] $ic[1]
+    $script:proc = Start-App ($base + @('--autostart', '--test-slow-panel-motion') + $Extra)
+    $script:ic = Wait-IconCenter
+    if (-not $script:ic) { throw 'Missing tray icon for the motion capture' }
+    Click $script:ic[0] $script:ic[1]
     $deadline = [DateTime]::UtcNow.AddSeconds(8)
     do { Pump 100; $n = Read-Numbers $rectFile } until ($n -or [DateTime]::UtcNow -gt $deadline)
     if (-not $n) { throw 'The motion fixture did not open' }
@@ -741,11 +742,21 @@ try {
     Pump 1600
     $n = Read-Numbers $rectFile
     $panelHandle = [IntPtr]$n[0]
-    Click $ic[0] $ic[1]
+    Click $script:ic[0] $script:ic[1]
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     while ([VuNative]::IsWindowVisible($panelHandle) -and [DateTime]::UtcNow -lt $deadline) { Pump 50 }
     if ([VuNative]::IsWindowVisible($panelHandle)) { throw 'The motion fixture did not close' }
-    . "$PSScriptRoot/panel-motion.ps1" -Rect $n[1..4] -PanelHandle $panelHandle -Scale $s -IconX $ic[0] -IconY $ic[1] -Prefix (Join-Path $OutDir "$Tag-motion")
+    return $n
+}
+try {
+    Set-RunnerTheme -Light
+    $n = Start-MotionFixture @()
+    . "$PSScriptRoot/panel-motion.ps1" -Rect $n[1..4] -PanelHandle ([IntPtr]$n[0]) -Scale $s -IconX $ic[0] -IconY $ic[1] -Prefix (Join-Path $OutDir "$Tag-motion")
+    # 「› 其余 5 个」 needs five or more subscriptions: scene 04 has eight.
+    Stop-App
+    $n = Start-MotionFixture @('--test-demo=04')
+    . "$PSScriptRoot/panel-motion.ps1" -Rect $n[1..4] -PanelHandle ([IntPtr]$n[0]) -Scale $s -IconX $ic[0] -IconY $ic[1] -Prefix (Join-Path $OutDir "$Tag-fold-motion") `
+        -Steps @('show', 'fold-expand', 'fold-collapse', 'snap-fold-expand', 'snap-fold-collapse') -SkipGutter
 } finally {
     Stop-App
     Set-DarkTheme

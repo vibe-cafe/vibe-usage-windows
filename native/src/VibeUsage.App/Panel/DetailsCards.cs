@@ -43,6 +43,9 @@ internal sealed partial class PanelWindow
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var chevron = Disclosure.Chevron(expanded, Theme.Secondary);
+        // Mid-way through opening or closing (a redraw), the chevron keeps the turn on screen.
+        if (disclosure == DisclosureKind.Details) Disclosure.Turn(chevron, detailHost.Opacity);
+        detailsChevron = chevron;
         var title = Theme.T("详情", 13, Face.Text, Wt.Medium, Theme.Secondary);
         var lead = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         lead.Children.Add(chevron);

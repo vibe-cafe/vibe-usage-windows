@@ -158,6 +158,8 @@ internal sealed partial class PanelWindow : Window
         // The box folding away still sits in 近期消耗 until the animation ends (its margin included).
         if (retainDetails && !model.Panel.DetailsExpanded && detailParent != null)
             height -= detailHost.DesiredSize.Height;
+        // 「其余 N 个」 opening or closing: the box's height at the end, not the one on screen.
+        height += FoldPendingHeight;
         return Math.Ceiling(height);
     }
 
@@ -192,7 +194,7 @@ internal sealed partial class PanelWindow : Window
         hoveredQuotaRow = null;
         quotaFloat = null;
         quotaHoverByKeyboard = false;
-        quotaFoldOpen = false;
+        ResetFold();
         hoveredFigure = null;
         hoveredSlot = null;
         bool scrollEnd = false;

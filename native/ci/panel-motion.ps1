@@ -1,6 +1,10 @@
 # Animated counterpart to panel-opening.ps1. Coordinates below come from
 # desktop pixels; the rect file only supplies the settled reference and click.
-param([int[]]$Rect, [IntPtr]$PanelHandle, [double]$Scale, [int]$IconX, [int]$IconY, [string]$Prefix)
+# The default steps run on the 4-subscription scene (「› 详情」); the fold
+# steps run on scene 04 (8 subscriptions, 「› 其余 5 个」) with -SkipGutter.
+param([int[]]$Rect, [IntPtr]$PanelHandle, [double]$Scale, [int]$IconX, [int]$IconY, [string]$Prefix,
+    [string[]]$Steps = @('open', 'expand', 'collapse', 'reverse', 'close', 'snap-open', 'snap-expand', 'snap-collapse', 'snap-close'),
+    [switch]$SkipGutter)
 
 $workArea = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $reference = [System.Drawing.Rectangle]::new($Rect[0], $Rect[1], $Rect[2], $Rect[3])
@@ -30,15 +34,26 @@ try {
     finally { $graphics.Dispose() }
     $hidden.Save("$Prefix-desktop.png", [System.Drawing.Imaging.ImageFormat]::Png)
     $expandedTop = 0
-    foreach ($step in 'open', 'expand', 'collapse', 'reverse', 'close', 'snap-open', 'snap-close') {
-        if ($step -eq 'snap-open') { Set-ClientAnimations 0 }
+    $foldTop = 0
+    # 「› 其余 5 个」 open: the box with its 4 DIP margin, 6 DIP padding above and below, five 28 DIP rows 7 DIP apart.
+    $foldGrowth = [Math]::Round((4 + 6 + 6 + 5 * 28 + 4 * 7) * $Scale)
+    foreach ($step in $Steps) {
+        if ($step -like 'snap-*' -and (Get-ClientAnimations) -ne 0) { Set-ClientAnimations 0 }
         New-LogLines | Out-Null
+        $disclosure = $step -replace '^snap-', ''
         # 「› 详情」 closes 近期消耗, its centre 64 DIP above the bottom (16 DIP card padding, the 38 DIP
         # footer). Open, the box grows under it: the row keeps its place from the panel's top.
-        if ($step -eq 'expand') {
+        # 「› 其余 N 个」 is the fourth row of 订阅配额, its centre 211 DIP below the panel's top (40 DIP
+        # header, 4 DIP gap, the card's border, 15 DIP padding, 20 DIP title, 16 DIP spacing, three
+        # 28 DIP rows and three 7 DIP gaps, half its 20 DIP height); the box opens under it.
+        if ($disclosure -eq 'expand') {
             Move-Cursor ($reference.X + [int](48 * $Scale)) ($reference.Bottom - [int](64 * $Scale))
-        } elseif ($step -eq 'collapse') {
+        } elseif ($disclosure -eq 'collapse') {
             Move-Cursor ($reference.X + [int](48 * $Scale)) ($expandedTop + $reference.Height - [int](64 * $Scale))
+        } elseif ($disclosure -eq 'fold-expand') {
+            Move-Cursor ($reference.X + [int](68 * $Scale)) ($reference.Top + [int](211 * $Scale))
+        } elseif ($disclosure -eq 'fold-collapse') {
+            Move-Cursor ($reference.X + [int](68 * $Scale)) ($foldTop + [int](211 * $Scale))
         } else { Move-Cursor $IconX $IconY }
         $capture = [PanelFrameSampler]::new($area, $reference, $Scale, $hostRect, $hidden)
         try {
@@ -49,7 +64,7 @@ try {
             Add-Result "动画 $step 采样期间无大面积白色、浅底或空黑框" (
                 -not $capture.Flashed) @(
                 "$($capture.Bounds.Count) samples, peak mean luma=$($capture.PeakLuma), last=$last")
-            if ($step -in 'open', 'collapse', 'reverse') {
+            if ($step -in 'open', 'show', 'collapse', 'reverse', 'fold-collapse') {
                 $atReference = [Math]::Abs($last.Left - $reference.Left) -le 2 -and
                     [Math]::Abs($last.Top - $reference.Top) -le 2 -and
                     [Math]::Abs($last.Right - $reference.Right) -le 2 -and
@@ -87,17 +102,51 @@ try {
                 $expandedTop = $last.Top
                 Add-Result '展开终态向上长高' (-not $last.IsEmpty -and $expandedTop -lt $reference.Top - 3)
             }
-            if ($step -in 'expand', 'collapse') {
-                $intermediate = @($capture.Bounds | Where-Object { $_.Top -gt $expandedTop + 1 -and $_.Top -lt $reference.Top - 1 } |
+            if ($step -eq 'fold-expand') {
+                $foldTop = $last.Top
+                # Taller than the work area allows, the panel stops 8 DIP below its top and scrolls.
+                $expectedTop = [Math]::Max($reference.Top - $foldGrowth, $workArea.Top + [Math]::Round(8 * $Scale))
+                Add-Result '其余展开终态向上长出整个框' (-not $last.IsEmpty -and [Math]::Abs($foldTop - $expectedTop) -le 2) @(
+                    "top=$foldTop expected=$expectedTop reference=$($reference.Top) growth=$foldGrowth")
+            }
+            if ($step -in 'expand', 'collapse', 'fold-expand', 'fold-collapse') {
+                $name = if ($step -like 'fold-*') { '其余' } else { '详情' }
+                $grownTop = if ($step -like 'fold-*') { $foldTop } else { $expandedTop }
+                $logged = if ($step -like 'fold-*') { "quota fold $(if ($step -eq 'fold-expand') { 'opened' } else { 'closed' })" } else { "details $(if ($step -eq 'expand') { 'expanded' } else { 'collapsed' })" }
+                $clicked = Any (New-LogLines) $logged
+                $intermediate = @($capture.Bounds | Where-Object { $_.Top -gt $grownTop + 1 -and $_.Top -lt $reference.Top - 1 } |
                     ForEach-Object { $_.Top } | Sort-Object -Unique)
                 $drift = @($capture.Bounds | Where-Object { $_.IsEmpty -or [Math]::Abs($_.Bottom - $reference.Bottom) -gt 2 })
-                Add-Result "详情 $step 经过多个中间高度，每帧底边固定" ($intermediate.Count -ge 2 -and $drift.Count -eq 0) @(
-                    "intermediate top=$($intermediate -join ',') drift frames=$($drift.Count) reference bottom=$($reference.Bottom)")
-                Add-Result "详情 $step 每帧顶边保留柔和阴影" ($capture.HardTopY -eq -1) @("first hard edge y=$($capture.HardTopY)")
-                $detailY = [int](($expandedTop + $reference.Top) / 2)
+                Add-Result "$name $step 经过多个中间高度，每帧底边固定" ($intermediate.Count -ge 2 -and $drift.Count -eq 0) @(
+                    "clicked=$clicked intermediate top=$($intermediate -join ',') drift frames=$($drift.Count) reference bottom=$($reference.Bottom)")
+                Add-Result "$name $step 每帧顶边保留柔和阴影" ($capture.HardTopY -eq -1) @("first hard edge y=$($capture.HardTopY)")
+                $detailY = [int](($grownTop + $reference.Top) / 2)
                 $target = [VuNative]::RootAt(($reference.X + [int]($reference.Width / 2)), $detailY)
-                $expected = if ($step -eq 'expand') { $PanelHandle } else { $back.Handle }
-                Add-Result "详情 $step 原上方空白的命中窗口随卡片变化" ($target -eq $expected) @("y=$detailY root=$target expected=$expected")
+                $expected = if ($step -like '*expand') { $PanelHandle } else { $back.Handle }
+                Add-Result "$name $step 原上方空白的命中窗口随卡片变化" ($target -eq $expected) @("y=$detailY root=$target expected=$expected")
+            }
+            if ($step -in 'snap-expand', 'snap-collapse', 'snap-fold-expand', 'snap-fold-collapse') {
+                # Animations off (Mac: 减少动态效果), the panel takes its other height in one step.
+                $grownTop = if ($step -like '*fold*') { $foldTop } else { $expandedTop }
+                $grown = [System.Drawing.Rectangle]::FromLTRB($reference.Left, $grownTop, $reference.Right, $reference.Bottom)
+                $opening = $step -like '*expand'
+                $from = if ($opening) { $reference } else { $grown }
+                $to = if ($opening) { $grown } else { $reference }
+                $near = { param($a, $b) -not $a.IsEmpty -and [Math]::Abs($a.Left - $b.Left) -le 1 -and [Math]::Abs($a.Top - $b.Top) -le 1 -and
+                    [Math]::Abs($a.Right - $b.Right) -le 1 -and [Math]::Abs($a.Bottom - $b.Bottom) -le 1 }
+                $changes = 0
+                $odd = 0
+                $previous = $capture.Bounds[0]
+                for ($i = 0; $i -lt $capture.Bounds.Count; $i++) {
+                    $b = $capture.Bounds[$i]
+                    if ([Math]::Abs($b.Top - $previous.Top) -gt 1) { $changes++; $previous = $b }
+                    if ((-not (& $near $b $from) -and -not (& $near $b $to)) -or $capture.Alphas[$i] -lt .98) { $odd++ }
+                }
+                $logged = if ($step -like '*fold*') { "quota fold $(if ($opening) { 'opened' } else { 'closed' })" } else { "details $(if ($opening) { 'expanded' } else { 'collapsed' })" }
+                $name = if ($step -like '*fold*') { '其余' } else { '详情' }
+                Add-Result "系统关闭动画时 $name $step 直接到终态" (
+                    (& $near $capture.Bounds[0] $from) -and (& $near $last $to) -and $changes -eq 1 -and $odd -eq 0 -and (Any (New-LogLines) $logged)
+                ) @("first=$($capture.Bounds[0]) last=$last expected=$from -> $to top changes=$changes other frames=$odd")
             }
             if ($step -eq 'reverse') {
                 $faded = @($capture.Alphas | Where-Object { $_ -lt .97 })
@@ -129,11 +178,11 @@ try {
     # Probe the clear strip inside the HWND beyond the 6 DIP shadow, plus the
     # space reserved for details. A dismissal alone cannot prove delivery.
     Set-ClientAnimations 1
-    $points = @(
+    $points = if ($SkipGutter) { @() } else { @(
         [System.Drawing.Point]::new(($reference.Left - [int](8 * $Scale)), ($reference.Bottom - [int](60 * $Scale)))
         [System.Drawing.Point]::new(($reference.Left + [int](40 * $Scale)), ($reference.Top - [int](8 * $Scale)))
         [System.Drawing.Point]::new($reference.X + [int]($reference.Width / 2), [int](($hostRect.Top + $reference.Top) / 2))
-    )
+    ) }
     foreach ($point in $points) {
         $under = [VuNative]::RootAt($point.X, $point.Y)
         $back.Tag = $null

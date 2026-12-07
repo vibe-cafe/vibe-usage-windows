@@ -80,9 +80,60 @@ public class PanelMotionTests
         Assert.True(hidden);
         Assert.Equal([PanelMotion.Open], snapped);
         Assert.False(motion.Closing);
-        Assert.Equal(1, PanelMotion.DetailProgress(0, false));
-        Assert.Equal(0, PanelMotion.DetailProgress(0, true));
-        Assert.InRange(PanelMotion.DetailProgress(110, true), .96, .97);
-        Assert.Equal(1, PanelMotion.DetailProgress(220, true));
+    }
+
+    /// <summary>Mac ModernPanelMotion.disclosure is Spring.snappy(duration: 0.2): SwiftUI Spring(duration: 0.2, bounce: 0.15).</summary>
+    [Fact]
+    public void DisclosureFollowsTheMacSnappySpring()
+    {
+        Assert.Equal(0, DisclosureSpring.Value(0));
+        Assert.InRange(DisclosureSpring.Value(0.05), .50, .52);
+        Assert.InRange(DisclosureSpring.Value(0.1), .89, .90);
+        // A small bounce: past the end by under 1 %, then back.
+        double peak = 0;
+        for (double t = 0; t < DisclosureSpring.SettlingSeconds; t += 0.001) peak = Math.Max(peak, DisclosureSpring.Value(t));
+        Assert.InRange(peak, 1.005, 1.008);
+        Assert.InRange(DisclosureSpring.SettlingSeconds, 0.28, 0.29);
+        Assert.Equal(1, DisclosureSpring.Value(DisclosureSpring.SettlingSeconds));
+        Assert.Equal(0, DisclosureSpring.Velocity(DisclosureSpring.SettlingSeconds));
+    }
+
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(4.0)]
+    [InlineData(-3.0)]
+    public void DisclosureSpeedIsTheSlopeOfItsWay(double start)
+    {
+        Assert.Equal(start, DisclosureSpring.Velocity(1e-9, start), 4);
+        foreach (double t in new[] { 0.02, 0.07, 0.15, 0.25 })
+        {
+            double slope = (DisclosureSpring.Value(t + 1e-6, start) - DisclosureSpring.Value(t - 1e-6, start)) / 2e-6;
+            Assert.Equal(slope, DisclosureSpring.Velocity(t, start), 3);
+        }
+    }
+
+    /// <summary>A second click before the box settled turns back from the height on screen, at the speed it had.</summary>
+    [Fact]
+    public void ATurnBackKeepsTheHeightAndSpeedOnScreen()
+    {
+        double from = 400, to = 700, back = 400, at = 0.06;
+        double height = from + (to - from) * DisclosureSpring.Value(at);
+        double speed = (to - from) * DisclosureSpring.Velocity(at);
+        double velocity = speed / (back - height);
+        Assert.True(speed > 0);
+        Assert.Equal(height, height + (back - height) * DisclosureSpring.Value(0, velocity), 6);
+        Assert.Equal(speed, (back - height) * DisclosureSpring.Velocity(0, velocity), 6);
+        // It keeps going up for a moment before it turns down.
+        Assert.True(height + (back - height) * DisclosureSpring.Value(0.005, velocity) > height);
+        Assert.Equal(back, height + (back - height) * DisclosureSpring.Value(DisclosureSpring.SettlingSeconds, velocity), 6);
+    }
+
+    [Fact]
+    public void WithAnimationsOffADisclosureIsAtItsEndAtOnce()
+    {
+        Assert.Equal(1, DisclosureSpring.Progress(0, 0, animations: false));
+        Assert.True(DisclosureSpring.Settled(0, animations: false));
+        Assert.Equal(0, DisclosureSpring.Progress(0, 0, animations: true));
+        Assert.False(DisclosureSpring.Settled(0.1, animations: true));
     }
 }
