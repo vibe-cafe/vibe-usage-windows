@@ -201,6 +201,7 @@ public class PanelMotionTests
         var (start, speed, opacity) = DisclosureSpring.Begin(DisclosureKind.Fold, expand: false, settledWanted: wanted, cardHeight: card,
             new DisclosureMotion(DisclosureKind.Fold, from, wanted, 0, painted, 0.51));
         Assert.Equal(0.51, opacity);
+        Assert.Equal(0, DisclosureSpring.CardShare(card, from, start, from, cap, 0), 9);
         Assert.Equal(card, Card(card, from, start, from, cap, 0), 9);
         Assert.Equal(box * 1.5, start - from, 9);
         double velocity = DisclosureSpring.Normalized(speed, start, from);
@@ -223,6 +224,7 @@ public class PanelMotionTests
             new DisclosureMotion(DisclosureKind.Fold, from, wanted, 0, painted, 1));
         Assert.True(start > cap && speed > 0);
         double velocity = DisclosureSpring.Normalized(speed, start, from);
+        Assert.Equal(0, DisclosureSpring.CardShare(card, from, start, from, cap, 0), 9);
         Assert.Equal(cap, Card(card, from, start, from, cap, 0), 9);
         for (double s = 0.002; s < 0.02; s += 0.002)
         {
@@ -241,6 +243,7 @@ public class PanelMotionTests
         var (start, speed, _) = DisclosureSpring.Begin(DisclosureKind.Details, expand: false, end, card,
             new DisclosureMotion(DisclosureKind.Details, from, end, 0, painted, 0.4));
         Assert.Equal(card, start, 9);
+        Assert.Equal(0, DisclosureSpring.CardShare(card, from, start, from, end, 0), 9);
         Assert.Equal(card, Card(card, from, start, from, end, 0), 9);
         Assert.Equal(78 * DisclosureSpring.Velocity(painted), speed, 9);
     }

@@ -65,6 +65,16 @@ internal sealed class PanelMotion(Action<Pop, Action> animate, Action<Pop> snap)
         3 * (1 - u) * u * ((1 - u) * p1 + u * p2) + u * u * u;
 }
 
+/// <summary>Which disclosure is opening or closing: 「› 详情」 or 「› 其余 N 个」.</summary>
+internal enum DisclosureKind { None, Details, Fold }
+
+/// <summary>
+/// A disclosure still on its way: which one, the height it moves the card toward from and
+/// to (physical px), its starting velocity (distances per second), and as of the last
+/// frame painted, the spring's seconds and its box's opacity.
+/// </summary>
+internal readonly record struct DisclosureMotion(DisclosureKind Kind, double WantedFrom, double WantedTo, double Velocity, double Seconds, double Opacity);
+
 /// <summary>
 /// How 「› 其余 N 个」 and 「› 详情」 open and close (Mac <c>ModernPanelMotion.disclosure</c>,
 /// <c>Spring.snappy(duration: 0.2)</c>): SwiftUI's <c>Spring(duration: 0.2, bounce: 0.15)</c>,
@@ -73,16 +83,6 @@ internal sealed class PanelMotion(Action<Pop, Action> animate, Action<Pop> snap)
 /// and <c>PanelHeightAnimator</c> do. A new target while moving starts from the
 /// height on screen with its speed (normalized to the new distance).
 /// </summary>
-/// <summary>Which disclosure is opening or closing: 「› 详情」 or 「› 其余 N 个」.</summary>
-internal enum DisclosureKind { None, Details, Fold }
-
-/// <summary>
-/// A disclosure still on its way: which one, the content height it moves from and to
-/// (physical px), its starting velocity (distances per second), the seconds since it
-/// started and its box's opacity now.
-/// </summary>
-internal readonly record struct DisclosureMotion(DisclosureKind Kind, double WantedFrom, double WantedTo, double Velocity, double Seconds, double Opacity);
-
 internal static class DisclosureSpring
 {
     public const double Duration = 0.2, Bounce = 0.15;

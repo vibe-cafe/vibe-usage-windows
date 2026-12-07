@@ -35,6 +35,13 @@ internal sealed partial class PanelWindow
     private Provider? hoveredQuotaRow;
     /// <summary>Whose popover is up: a row, or the first folded row for the 「其余 N 个」 popover.</summary>
     private Provider? quotaFloat;
+    /// <summary>
+    /// Which popover that is: 「其余 N 个」's summary (true) or the row's own (false). Said
+    /// outright by whoever hangs it, since while the box opens or closes the first folded
+    /// row is laid out in the card and its owner alone no longer tells; null (a CI scene's
+    /// preset) decides by whether the owner is a row of the card.
+    /// </summary>
+    private bool? quotaSummary;
     private bool quotaFoldOpen;
     private QuotaPanelDisplay? shownQuota;
     private readonly Canvas overlay = new() { IsHitTestVisible = false };
@@ -290,6 +297,7 @@ internal sealed partial class PanelWindow
             quotaHoverByKeyboard = keyboard;
             hoveredQuotaRow = provider;
             quotaFloat = provider;
+            quotaSummary = false;
             Note("hover row-" + provider, "");
             HideBand(ref hoverBand);
             // The selected row keeps its own, brighter band.
@@ -319,7 +327,7 @@ internal sealed partial class PanelWindow
     {
         if (quotaHoverByKeyboard) return;
         FrameworkElement? area = hoveredQuotaRow is { } lit && quotaRows.TryGetValue(lit, out var entry) ? entry.Row
-            : quotaFloat is { } owner && !InCard(owner) ? quotaFoldRow : null;
+            : quotaFloat is { } owner && IsSummary(owner) ? quotaFoldRow : null;
         if (area == null || area.XamlRoot == null || area.ActualWidth <= 0) return;
         Rect r;
         try
@@ -536,7 +544,7 @@ internal sealed partial class PanelWindow
         quotaFoldRow = g;
         var first = fold.Providers[0];
         bool Live() => ReferenceEquals(quotaFoldRow, g);
-        bool Showing() => quotaFloat == first && !InCard(first);
+        bool Showing() => quotaFloat == first && IsSummary(first);
         void Show(bool keyboard)
         {
             if (!Live() || quotaFoldOpen) return;
@@ -544,6 +552,7 @@ internal sealed partial class PanelWindow
             hoveredQuotaRow = null;
             HideBand(ref hoverBand);
             quotaFloat = first;
+            quotaSummary = true;
             Note("hover fold", "");
             PlaceTooltip();
         }
@@ -649,17 +658,18 @@ internal sealed partial class PanelWindow
         foreach (var part in foldClosedParts) part.Opacity = 1;
         (foldBox?.Parent as Microsoft.UI.Xaml.Controls.Panel)?.Children.Remove(foldBox);
         foldBox = null;
-        foreach (var p in foldProviders)
+        // The light under a row that left with the box goes with it; one of the rows above keeps its own.
+        if (hoveredQuotaRow is { } lit && foldProviders.Contains(lit))
         {
-            quotaRows.Remove(p);
-            if (hoveredQuotaRow == p) hoveredQuotaRow = null;
+            hoveredQuotaRow = null;
+            HideBand(ref hoverBand);
         }
-        HideBand(ref hoverBand);
+        foreach (var p in foldProviders) quotaRows.Remove(p);
         // The summary (the first folded subscription's) stays, hung under 「其余」 again; a popover
         // of another row that left with the box goes with it.
         if (quotaFloat is { } owner && foldProviders.Contains(owner))
         {
-            if (owner == foldProviders[0]) PlaceTooltip();
+            if (IsSummary(owner)) PlaceTooltip();
             else HideTooltip();
         }
     }
@@ -671,6 +681,9 @@ internal sealed partial class PanelWindow
     /// </summary>
     private bool InCard(Provider provider) =>
         quotaRows.ContainsKey(provider) && !(foldMoving && !quotaFoldOpen && foldProviders.Contains(provider));
+
+    /// <summary>The popover owned by <paramref name="owner"/> is 「其余 N 个」's summary (<see cref="quotaSummary"/>).</summary>
+    private bool IsSummary(Provider owner) => quotaSummary ?? !InCard(owner);
 
     /// <summary>
     /// What the box will still add (or take away) by the end of its motion, for the panel's
@@ -728,6 +741,7 @@ internal sealed partial class PanelWindow
     private void HideTooltip()
     {
         quotaFloat = null;
+        quotaSummary = null;
         RemoveTooltipBlock();
     }
 
@@ -752,13 +766,14 @@ internal sealed partial class PanelWindow
         FrameworkElement block;
         string kind;
         var row = quota.Subscriptions.FirstOrDefault(s => s.Provider == owner);
-        if (row != null && InCard(owner) && quotaRows.TryGetValue(owner, out var entry))
+        bool summary = IsSummary(owner);
+        if (!summary && row != null && InCard(owner) && quotaRows.TryGetValue(owner, out var entry))
         {
             anchor = entry.Tile;
             block = RowPopover(row);
             kind = "popover row-" + owner;
         }
-        else if (quota.Overview.Remainder is { } fold && owner == fold.Providers[0] && quotaFoldAnchor != null && !quotaFoldOpen)
+        else if (summary && quota.Overview.Remainder is { } fold && owner == fold.Providers[0] && quotaFoldAnchor != null && !quotaFoldOpen)
         {
             anchor = quotaFoldAnchor;
             block = FoldPopover(fold);

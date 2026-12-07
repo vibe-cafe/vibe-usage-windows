@@ -212,6 +212,62 @@ if ($agy) {
     Add-Result 'Q12b 键盘停在「其余 5 个」、挂着摘要时回车展开（找不到 Antigravity 那一行）' $false
 }
 
+# Scene 07 opens with 「其余 5 个」 open. A click closes it: the panel's top comes down, so 「其余」
+# passes under the still pointer; Kimi Code's row, shrinking away, hangs no popover, and once the
+# pointer goes the summary goes too. A fresh open, so each popover's first placement is logged.
+Move-Cursor 0 0
+$proc = Start-Scene '07'
+$open = FindButton (Elements $proc.Id) '^其余 5 个订阅'
+if ($open -and $open.Status -eq '已展开') {
+    $o = Center $open
+    Move-Cursor $o[0] $o[1]
+    Pump 300
+    New-LogLines | Out-Null
+    Click $o[0] $o[1]
+    Pump 1000
+    $l = New-LogLines
+    $ui = Elements $proc.Id
+    $closed = FindButton $ui '^其余 5 个订阅'
+    Move-Cursor 0 0
+    Pump 600
+    $gone = -not (Elements $proc.Id | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'OpenCode Go' })
+    Add-Result 'Q12d 鼠标点「其余 5 个」收起：退场的 Kimi 那一行不挂浮层，指针离开后摘要也收起' (
+        (Any $l 'quota fold closed') -and -not (Any $l 'panel popover row-KimiCode') -and [bool]$closed -and $closed.Status -eq '已收起' -and
+        -not (FindButton $ui '^Kimi Code，') -and $gone) @(@($l) + "fold=$($closed.Status) summary gone=$gone")
+} else {
+    Add-Result 'Q12d 鼠标点「其余 5 个」收起（场景 07 没有展开的「其余 5 个」）' $false
+}
+
+# Scene 07 again, the keyboard on 「其余 5 个」: Enter closes it (the summary comes up under 「其余」),
+# and Enter again before it settles opens it back. The summary goes, and Kimi Code's row, back in
+# the card, does not hang its popover.
+Move-Cursor 0 0
+$proc = Start-Scene '07'
+$agy = FindButton (Elements $proc.Id) '^Antigravity / AGY，'
+if ($agy) {
+    ClickOn $agy
+    Pump 600
+    Move-Cursor 0 0
+    Pump 300
+    Key 0x09
+    Pump 600
+    New-LogLines | Out-Null
+    Key 0x0D
+    Pump 80
+    Key 0x0D
+    Pump 1000
+    $l = New-LogLines
+    $ui = Elements $proc.Id
+    $open = FindButton $ui '^其余 5 个订阅'
+    $summaryUp = [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'OpenCode Go' })
+    Add-Result 'Q12e 键盘收起「其余 5 个」还没停稳又回车展开：摘要收起，不换成 Kimi 那一行的浮层' (
+        (Any $l 'quota fold closed') -and (Any $l 'quota fold opened') -and -not (Any $l 'panel popover row-KimiCode') -and
+        [bool]$open -and $open.Status -eq '已展开' -and [bool](FindButton $ui '^Kimi Code，') -and -not $summaryUp) @(
+        @($l) + "fold=$($open.Status) summary=$summaryUp")
+} else {
+    Add-Result 'Q12e 键盘收起「其余 5 个」还没停稳又回车展开（找不到 Antigravity 那一行）' $false
+}
+
 # --- 05: no numbers → the reason in the bar's place and a way out -----------------------------
 Move-Cursor 0 0
 $proc = Start-Scene '05'

@@ -193,6 +193,7 @@ internal sealed partial class PanelWindow : Window
         focusKey = null;
         hoveredQuotaRow = null;
         quotaFloat = null;
+        quotaSummary = null;
         quotaHoverByKeyboard = false;
         ResetFold();
         hoveredFigure = null;
