@@ -465,17 +465,17 @@ function Waited($Ui) {
 Move-Cursor 0 0
 $proc = Start-Scene '07'
 $onRefresh = $null
-$seen = @()
+$focusTrail = @()
 for ($try = 1; $try -le 2 -and -not $onRefresh; $try++) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $proc.Id -WindowName 'Vibe Usage' -Name 'Claude，' -Focus | ForEach-Object { Write-Host "uia focus: $_" }
     Pump 500
     $f = FocusedOn $proc.Id
-    $seen += "try $try after the focus: '$($f.Name)'"
+    $focusTrail += "try $try after the focus: '$($f.Name)'"
     if ($f.Name -notmatch '^Claude，') { continue }
     Key 0x09 @(0x10)
     Pump 500
     $f = FocusedOn $proc.Id
-    $seen += "try $try after Shift+Tab: '$($f.Name)'"
+    $focusTrail += "try $try after Shift+Tab: '$($f.Name)'"
     if ($f.Name -eq '刷新额度') { $onRefresh = $f }
 }
 if ($onRefresh) {
@@ -489,9 +489,9 @@ if ($onRefresh) {
     $back = $after | Where-Object { $_.Focused } | Select-Object -First 1
     Add-Result 'Q12j 键盘在刷新额度上按回车：读取中键盘暂交给下一个控件，Claude 那一行不亮、不挂浮层，读完键盘回到刷新额度' (
         (Any $l 'quota refresh requested scope=all') -and (Any $l 'quotas: refreshing=False') -and $back -and $back.Id -eq $onRefresh.Id -and
-        -not (Any $pre 'panel (hover|popover) row-ClaudeCode') -and -not (Any $l 'panel (hover|popover) row-ClaudeCode')) @(@($pre) + @($l) + $seen + "while reading: '$($busy.Name)'" + "after: '$($back.Name)' ($($back.Id)), before $($onRefresh.Id)")
+        -not (Any $pre 'panel (hover|popover) row-ClaudeCode') -and -not (Any $l 'panel (hover|popover) row-ClaudeCode')) @(@($pre) + @($l) + $focusTrail + "while reading: '$($busy.Name)'" + "after: '$($back.Name)' ($($back.Id)), before $($onRefresh.Id)")
 } else {
-    Add-Result 'Q12j 键盘在刷新额度上按回车：读取中键盘暂交给下一个控件，Claude 那一行不亮、不挂浮层，读完键盘回到刷新额度' $false (@('the keyboard never got onto 刷新额度, no key pressed') + $seen)
+    Add-Result 'Q12j 键盘在刷新额度上按回车：读取中键盘暂交给下一个控件，Claude 那一行不亮、不挂浮层，读完键盘回到刷新额度' $false (@('the keyboard never got onto 刷新额度, no key pressed') + $focusTrail)
 }
 
 # Mouse: a click puts the keyboard on 「刷新额度」 as well; it is back there once quotas are read.
