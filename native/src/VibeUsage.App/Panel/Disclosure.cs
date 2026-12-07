@@ -1,3 +1,4 @@
+using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
@@ -14,15 +15,22 @@ internal static class Disclosure
     /// <summary>The disclosure row's height.</summary>
     public const double RowHeight = 20;
 
-    /// <summary>SF "chevron.right" at 10 pt semibold in a 10 DIP column, turned down when open.</summary>
+    /// <summary>SF "chevron.right" at 10 pt semibold in a 10 DIP column, turned down when open (Mac: rotated 90°).</summary>
     public static Canvas Chevron(bool expanded, Brush brush)
     {
-        var c = new Canvas { Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
-        var figure = expanded
-            ? Geo.Poly(false, 0.6, 3.1, 5, 7.5, 9.4, 3.1)
-            : Geo.Poly(false, 2.8, 0.6, 7.2, 5, 2.8, 9.4);
-        c.Children.Add(Geo.Stroke(Geo.Geometry(figure), brush, 1.5));
+        var c = new Canvas
+        {
+            Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
+            RenderTransform = new RotateTransform { CenterX = 5, CenterY = 5, Angle = expanded ? 90 : 0 },
+        };
+        c.Children.Add(Geo.Stroke(Geo.Geometry(Geo.Poly(false, 2.8, 0.6, 7.2, 5, 2.8, 9.4)), brush, 1.5));
         return c;
+    }
+
+    /// <summary>Turns a chevron part of the way between closed (0) and open (1), with the box's motion.</summary>
+    public static void Turn(Canvas? chevron, double open)
+    {
+        if (chevron?.RenderTransform is RotateTransform turn) turn.Angle = 90 * Math.Clamp(open, 0, 1);
     }
 
     /// <summary>
@@ -52,7 +60,7 @@ internal static class Disclosure
         // The lip fades up from the bottom over one radius, so its gradient follows the box's height.
         well.SizeChanged += (_, e) =>
             lip.BorderBrush = Theme.AbsoluteVerticalGradient(Theme.Clear(Theme.InsetLip), Theme.InsetLip,
-                System.Math.Max(0, e.NewSize.Height - radius), e.NewSize.Height);
+                Math.Max(0, e.NewSize.Height - radius), e.NewSize.Height);
         return well;
     }
 }

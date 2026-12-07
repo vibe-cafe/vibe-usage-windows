@@ -156,6 +156,14 @@ public class LaunchOptionsTests
     }
 
     [Fact]
+    public void OnlyTheCiFixtureMovesTheScreensTop()
+    {
+        Assert.Equal(0, LaunchOptions.Parse([]).ScreenTopDip);
+        Assert.Equal(356, LaunchOptions.Parse(["--test-screen-top=356"]).ScreenTopDip);
+        Assert.Equal(0, LaunchOptions.Parse(["--test-screen-top=-8"]).ScreenTopDip);
+    }
+
+    [Fact]
     public void TheRealBackendUnlessAskedForTheFakeOne()
     {
         Assert.False(LaunchOptions.Parse([]).FakeBackend);

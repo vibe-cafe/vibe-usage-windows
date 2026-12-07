@@ -45,7 +45,7 @@ internal sealed partial class PanelWindow : Window
     public bool AllowClose { get; set; }
 
     public event Action? ContentHeightChanged;
-    public event Action<bool>? DetailsToggled;
+    public event Action<DisclosureKind, bool>? DetailsToggled;
     public event Action<Settings.SettingsDestination>? SettingsRequested;
 
     public PanelWindow(AppModel model, LaunchOptions options)
@@ -121,6 +121,7 @@ internal sealed partial class PanelWindow : Window
             if (!e.IsIntermediate && scroller.VerticalOffset > 0) Note("scroll", $"offset={scroller.VerticalOffset:0}");
         };
         root.SizeChanged += (_, _) => { if (tooltip != null) PlaceTooltip(); };
+        root.LayoutUpdated += (_, _) => FollowUsageFloat();
 
         Hwnd = WindowNative.GetWindowHandle(this);
         var presenter = OverlappedPresenter.Create();
@@ -158,6 +159,8 @@ internal sealed partial class PanelWindow : Window
         // The box folding away still sits in 近期消耗 until the animation ends (its margin included).
         if (retainDetails && !model.Panel.DetailsExpanded && detailParent != null)
             height -= detailHost.DesiredSize.Height;
+        // 「其余 N 个」 opening or closing: the box's height at the end, not the one on screen.
+        height += FoldPendingHeight;
         return Math.Ceiling(height);
     }
 
@@ -191,8 +194,9 @@ internal sealed partial class PanelWindow : Window
         focusKey = null;
         hoveredQuotaRow = null;
         quotaFloat = null;
+        quotaSummary = null;
         quotaHoverByKeyboard = false;
-        quotaFoldOpen = false;
+        ResetFold();
         hoveredFigure = null;
         hoveredSlot = null;
         bool scrollEnd = false;

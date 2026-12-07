@@ -84,6 +84,9 @@ public sealed class LaunchOptions
     // Stretch only the panel's animation clock for desktop frame sampling on the CI VM.
     public int PanelMotionTimeScale { get; private set; } = 1;
 
+    /// <summary>Pretend the screen (and its work area) starts this many DIP lower, so the panel has little room left to grow (CI).</summary>
+    public int ScreenTopDip { get; private set; }
+
     public static LaunchOptions Parse(IEnumerable<string> args)
     {
         var o = new LaunchOptions();
@@ -115,6 +118,9 @@ public sealed class LaunchOptions
             }
             else if (Value(a, "--test-settings-rect-file=") is string settingsRect) o.SettingsRectFile = settingsRect;
             else if (Value(a, "--test-icon-file=") is string icon) o.IconFile = icon;
+            else if (Value(a, "--test-screen-top=") is string top
+                     && int.TryParse(top, NumberStyles.None, CultureInfo.InvariantCulture, out var cut))
+                o.ScreenTopDip = cut;
             else if (Value(a, "--test-tray-add-failures=") is string n
                      && int.TryParse(n, NumberStyles.None, CultureInfo.InvariantCulture, out var failures))
                 o.TrayAddFailures = failures;

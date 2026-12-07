@@ -22,6 +22,12 @@ public sealed class PanelFrameSampler : IDisposable
     public readonly List<Rectangle> Bounds = new List<Rectangle>();
     public readonly List<double> Alphas = new List<double>();
     public long FirstVisibleMs = -1;
+    // A band of desktop pixels (what sits under a growing box) and, per sample, how
+    // many of its pixels differ from the first sample after the best shift of up to
+    // 2 px either way (the card's edge and the box round to pixels separately).
+    Rectangle band;
+    int[] bandFirst;
+    public readonly List<int> BandMoved = new List<int>();
     public long MouseUpMs;
     public double PeakLuma;
     public bool Flashed => flash != null;
@@ -61,10 +67,49 @@ public sealed class PanelFrameSampler : IDisposable
         return new PanelFrameProbe(pixel, frame.Size, local, dpi);
     }
 
+    /// <summary>Watch a band of the screen from the next sample on (screen coordinates).</summary>
+    public void Watch(Rectangle screenBand)
+    {
+        screenBand.Offset(-area.X, -area.Y);
+        screenBand.Intersect(new Rectangle(0, 2, area.Width, area.Height - 4));
+        band = screenBand;
+        bandFirst = null;
+        BandMoved.Clear();
+    }
+
+    int Moved()
+    {
+        int w = area.Width, best = int.MaxValue;
+        for (int dy = -2; dy <= 2; dy++)
+        {
+            int count = 0;
+            for (int y = band.Top; y < band.Bottom; y++)
+                for (int x = band.Left; x < band.Right; x++)
+                {
+                    int a = pixels[(y + dy) * w + x], b = bandFirst[(y - band.Top) * band.Width + x - band.Left];
+                    int d = Math.Max(Math.Abs(((a >> 16) & 255) - ((b >> 16) & 255)),
+                        Math.Max(Math.Abs(((a >> 8) & 255) - ((b >> 8) & 255)), Math.Abs((a & 255) - (b & 255))));
+                    if (d > 24) count++;
+                }
+            best = Math.Min(best, count);
+        }
+        return best;
+    }
+
     void Sample(long ms)
     {
         graphics.CopyFromScreen(area.Location, Point.Empty, area.Size);
         ReadPixels(frame, pixels);
+        if (!band.IsEmpty)
+        {
+            if (bandFirst == null)
+            {
+                bandFirst = new int[band.Width * band.Height];
+                for (int y = band.Top; y < band.Bottom; y++)
+                    Array.Copy(pixels, y * area.Width + band.Left, bandFirst, (y - band.Top) * band.Width, band.Width);
+            }
+            BandMoved.Add(Moved());
+        }
         if (edgeFailure == null)
         {
             EdgeLine = PanelHostEdges.FindLine(pixels, desktop, area.Width, host);
