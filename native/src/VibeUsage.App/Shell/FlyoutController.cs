@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -51,6 +52,9 @@ internal sealed partial class FlyoutController : IDisposable
     /// <summary>The open's last resort: still cloaked this long after the open, the panel is revealed as it stands.</summary>
     private DispatcherQueueTimer? revealFallback;
     private const int RevealFallbackMs = 1000;
+    /// <summary>A delayed look again of <see cref="openingFrame"/> (one at a time) and what it runs.</summary>
+    private DispatcherQueueTimer? lookTimer;
+    private Func<Task>? lookAction;
     private IntPtr foregroundHook, captureHook, focusHook, appCaptureHook;
     private bool visible;
     private bool warmingUp;
@@ -103,9 +107,8 @@ internal sealed partial class FlyoutController : IDisposable
         this.tray = tray;
         this.options = options;
         motion = new(panel.AnimatePop, panel.SnapPop);
-        // A look again after layout: a card replaced during the wait may never raise another Rendered event.
-        openingFrame = new(() => panel.ArrangedOpeningCard, panel.PresentAsync, RevealPanel,
-            look => panel.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, async () => await look()));
+        // A look again on the dispatcher: a card replaced during the wait may never raise another Rendered event.
+        openingFrame = new(() => panel.ArrangedOpeningCard, panel.PresentAsync, RevealPanel, LookLater);
         foregroundProc = OnForegroundEvent;
         shellProc = OnShellEvent;
         appProc = OnForegroundAppEvent;
@@ -258,24 +261,60 @@ internal sealed partial class FlyoutController : IDisposable
     /// The first frame waits on XAML's Rendered events (<see cref="OpeningFrame"/>). Should none
     /// bring a presented card (a still panel raises none), the panel must not stay invisible
     /// while it counts as open: after <see cref="RevealFallbackMs"/> it is revealed as it stands.
+    /// A wait that began less than its 300 ms ago keeps them (a slow machine's card on its way).
     /// </summary>
     private void StartRevealFallback()
     {
         if (revealFallback == null)
         {
             revealFallback = panel.DispatcherQueue.CreateTimer();
-            revealFallback.Interval = TimeSpan.FromMilliseconds(RevealFallbackMs);
             revealFallback.IsRepeating = false;
             revealFallback.Tick += (_, _) =>
             {
                 revealFallback?.Stop();
                 if (pendingReveal == null) return;
+                double waited = openingFrame.ElapsedMs;
+                if (openingFrame.Attempts > 0 && waited < 300)
+                {
+                    revealFallback!.Interval = TimeSpan.FromMilliseconds(300 - waited + 20);
+                    revealFallback.Start();
+                    return;
+                }
                 ShellLog.Write($"reveal fallback: no presented card {RevealFallbackMs} ms after the open (attempts={openingFrame.Attempts})");
-                RevealPanel(openingFrame.ElapsedMs, openingFrame.Attempts, true);
+                RevealPanel(waited, openingFrame.Attempts, true, RevealCause.Fallback);
             };
         }
         revealFallback.Stop();
+        revealFallback.Interval = TimeSpan.FromMilliseconds(RevealFallbackMs);
         revealFallback.Start();
+    }
+
+    /// <summary><see cref="OpeningFrame"/>'s look again: the dispatcher's next low-priority turn, or a one-shot timer.</summary>
+    private void LookLater(Func<Task> look, TimeSpan delay)
+    {
+        if (delay <= TimeSpan.Zero)
+        {
+            panel.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, async () => await look());
+            return;
+        }
+        if (lookTimer == null)
+        {
+            lookTimer = panel.DispatcherQueue.CreateTimer();
+            lookTimer.IsRepeating = false;
+            lookTimer.Tick += async (_, _) =>
+            {
+                lookTimer?.Stop();
+                if (lookAction is { } run)
+                {
+                    lookAction = null;
+                    await run();
+                }
+            };
+        }
+        lookAction = look;
+        lookTimer.Interval = delay;
+        lookTimer.Stop();
+        lookTimer.Start();
     }
 
     private void BeginVisible()
@@ -289,7 +328,7 @@ internal sealed partial class FlyoutController : IDisposable
 
     private async void OnRendered(object? sender, RenderedEventArgs args) => await openingFrame.RenderedAsync();
 
-    private void RevealPanel(double presentWaitMs, int presentAttempts, bool timedOut)
+    private void RevealPanel(double presentWaitMs, int presentAttempts, bool timedOut, RevealCause cause)
     {
         if (pendingReveal is not { } pending) return;
         CancelPendingReveal();
@@ -307,7 +346,8 @@ internal sealed partial class FlyoutController : IDisposable
         ShellLog.Write($"show source={source} anchor={(anchor?.ToString() ?? "none")} overflow={openedFromOverflow} " +
                        $"edge={edge} dpi={dpi} contentDip={panel.MeasureDesiredHeightDip()} rect={actual} " +
                        $"activate={(activate ? granted.ToString() : "no")} isForeground={fg == panel.Hwnd} fg={Win32.ClassName(fg)} " +
-                       $"presentWaitMs={presentWaitMs:F1} presentAttempts={presentAttempts} animations={animations}" + (timedOut ? " reveal=timeout" : ""));
+                       $"presentWaitMs={presentWaitMs:F1} presentAttempts={presentAttempts} animations={animations} revealBy={cause.ToString().ToLowerInvariant()}" +
+                       (timedOut ? " reveal=timeout" : ""));
         WriteRectFile();
 
         // A mixed-DPI move can deliver WM_DPICHANGED after Show; check once more.
@@ -321,6 +361,8 @@ internal sealed partial class FlyoutController : IDisposable
     private void CancelPendingReveal()
     {
         revealFallback?.Stop();
+        lookTimer?.Stop();
+        lookAction = null;
         if (pendingReveal == null) return;
         CompositionTarget.Rendered -= OnRendered;
         openingFrame.Cancel();

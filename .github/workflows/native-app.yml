@@ -195,6 +195,10 @@ jobs:
               Get-Item "C:\vu\out\$scale-$scene.png" -ErrorAction Stop | Out-Null
             }
           }
+      - name: How the opens were revealed (warns on the fallback)
+        if: always()
+        shell: pwsh
+        run: ./native/ci/reveal-fallbacks.ps1 -OutDir C:\vu\out
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -215,6 +219,10 @@ jobs:
       - name: Start → count usage and activity reads at the local fake service → panel → quit
         shell: pwsh
         run: ./native/ci/chain.ps1 -Package C:\vu\package -OutDir C:\vu\chain
+      - name: How the opens were revealed (warns on the fallback)
+        if: always()
+        shell: pwsh
+        run: ./native/ci/reveal-fallbacks.ps1 -OutDir C:\vu\chain
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -262,6 +270,10 @@ jobs:
         if: always() && matrix.percent == 100
         shell: pwsh
         run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag 100 -Files 'DemoScenes.Quota.cs' -Name quota-light -Light
+      - name: How the opens were revealed (warns on the fallback)
+        if: always()
+        shell: pwsh
+        run: ./native/ci/reveal-fallbacks.ps1 -OutDir C:\vu\out
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -305,6 +317,10 @@ jobs:
         if: always() && matrix.percent == 100
         shell: pwsh
         run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag 100 -Files 'DemoScenes.Usage.cs,DemoScenes.Details.cs' -Name usage-light -Light
+      - name: How the opens were revealed (warns on the fallback)
+        if: always()
+        shell: pwsh
+        run: ./native/ci/reveal-fallbacks.ps1 -OutDir C:\vu\out
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -446,6 +462,10 @@ jobs:
         if: always() && matrix.percent == 100
         shell: pwsh
         run: ./native/ci/settings-smoke.ps1 -AppDir C:\vu\app -OutDir C:\vu\out
+      - name: How the opens were revealed (warns on the fallback)
+        if: always()
+        shell: pwsh
+        run: ./native/ci/reveal-fallbacks.ps1 -OutDir C:\vu\out
       - uses: actions/upload-artifact@v7
         if: always()
         with:
