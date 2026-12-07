@@ -14,7 +14,7 @@ internal sealed partial class PanelWindow
 {
     private bool drawingClassic;
     private bool classicInstallerStarted;
-    private static ClassicPalette Classic => ClassicPalette.Current;
+    private static ClassicPalette Classic => ClassicPalette.For(!Theme.Palette.IsDark);
     private static SolidColorBrush ClassicBrush(uint rgb) => Theme.Solid(Theme.Hex(rgb));
     private static TextBlock ClassicText(string value, double size, uint color, bool bold = false) => new()
     {
@@ -188,7 +188,7 @@ internal sealed partial class PanelWindow
         }
         if (model.IsConfigured && (model.ClassicLoading || model.ClassicHasData == null && model.ClassicError == null))
         {
-            var pill = ClassicBox(Across(8, Icons.Spinner(14, Palette.Dark), ClassicText("加载中", 12, Classic.LoadingLabel)), new Thickness(12, 8, 12, 8),
+            var pill = ClassicBox(Across(8, Icons.Spinner(14, Classic.Spinner), ClassicText("加载中", 12, Classic.LoadingLabel)), new Thickness(12, 8, 12, 8),
                 Classic.LoadingFill, 16, Classic.LoadingBorder);
             pill.HorizontalAlignment = HorizontalAlignment.Center;
             pill.VerticalAlignment = VerticalAlignment.Top;
