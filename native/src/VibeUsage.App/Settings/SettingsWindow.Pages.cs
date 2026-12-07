@@ -156,7 +156,7 @@ internal sealed partial class SettingsWindow
         ContentDialogResult answer;
         try
         {
-            answer = await dialog.ShowAsync();
+            answer = await ShowDialogAsync(dialog);
         }
         catch (Exception ex)
         {
@@ -445,7 +445,7 @@ internal sealed partial class SettingsWindow
     private FrameworkElement LinkRow(bool first, string title, string? url, FrameworkElement mark)
     {
         var slot = new Grid { MinHeight = 37 };
-        if (!first) slot.Children.Add(Theme.RuleLine());
+        if (!first) slot.Children.Add(Theme.RuleLine(Theme.SettingsLine));
         var wash = new Border { CornerRadius = new CornerRadius(6), Background = Theme.Transparent, Margin = new Thickness(-8, 1, -8, 0) };
         var line = new Grid { Margin = new Thickness(0, 1, 0, 0), Background = Theme.Transparent };
         var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -463,7 +463,7 @@ internal sealed partial class SettingsWindow
         inside.Children.Add(wash);
         inside.Children.Add(line);
         var b = Bare(inside, "link-" + title, title, () => { if (url != null) model.OpenLink(url, title); },
-            on => wash.Background = on && url != null ? Theme.Solid(Theme.Hex(0xFFFFFF, 0.05)) : Theme.Transparent, url);
+            on => wash.Background = on && url != null ? Theme.HoverWash : Theme.Transparent, url);
         b.HorizontalAlignment = HorizontalAlignment.Stretch;
         b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         b.IsEnabled = url != null;

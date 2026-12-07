@@ -40,11 +40,29 @@ internal sealed class StylePreference
 #if EXTERNAL_TEST
         Save(Choice.Modern);
 #else
-        bool upgrade = File.Exists(Path.Combine(roaming, "settings.json"))
-            || File.Exists(Path.Combine(roaming, "sync-history.json"))
-            || File.Exists(Path.Combine(roaming, "window-size.json"))
-            || Directory.Exists(Path.Combine(local, "EBWebView"));
-        Save(upgrade ? Choice.Invite : Choice.Modern);
+        Save(LegacyInstall(roaming, local) ? Choice.Invite : Choice.Modern);
+#endif
+    }
+
+    /// <summary>What the Tauri app left behind: its settings, sync records, panel size or WebView data.</summary>
+    private static bool LegacyInstall(string roaming, string local) =>
+        File.Exists(Path.Combine(roaming, "settings.json"))
+        || File.Exists(Path.Combine(roaming, "sync-history.json"))
+        || File.Exists(Path.Combine(roaming, "window-size.json"))
+        || Directory.Exists(Path.Combine(local, "EBWebView"));
+
+    /// <summary>
+    /// An earlier install of the release app: a saved style (any native build
+    /// so far) or the Tauri app's files (Mac <c>appearanceUpgrade</c>: legacy
+    /// keys or a saved interface style). Read before the first choice is
+    /// written. The external test build is never an upgrade.
+    /// </summary>
+    public static bool EarlierInstall(string roaming, string local)
+    {
+#if EXTERNAL_TEST
+        return false;
+#else
+        return File.Exists(Path.Combine(roaming, "interface-style.txt")) || LegacyInstall(roaming, local);
 #endif
     }
 

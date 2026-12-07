@@ -2,7 +2,9 @@
 # in src/VibeUsage.App/State/DemoSettings.cs: the whole window with its title
 # bar, and the client area beside the Mac new-style render of the same state
 # (vibe-usage-app SettingsRenderTests, 「modern-<id>.png」, when -MacDir has
-# it) for the side-by-side comparison. One app start per state, on the
+# it) for the side-by-side comparison. With -Light: the runner and the app in
+# light, the states the Mac renders in light (renderLightSettings, named in
+# Chinese, see $lightNames), beside those. One app start per state, on the
 # in-memory fake backend: no network, no credentials, no user data.
 # Runner only (see common.ps1).
 param(
@@ -10,19 +12,29 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [string]$Tag = '100',
     [string]$MacDir = '',
-    [string]$Only = ''
+    [string]$Only = '',
+    [switch]$Light
 )
 
 . "$PSScriptRoot/common.ps1"
 $script:Exe = Join-Path $AppDir 'vibe-usage-app.exe'
-$shots = Join-Path $OutDir "settings-$Tag"
+$set = if ($Light) { 'settings-light' } else { 'settings' }
+$shots = Join-Path $OutDir "$set-$Tag"
 $client = Join-Path $shots 'client'
-$compare = Join-Path $OutDir "settings-compare-$Tag"
-$logDir = Join-Path $OutDir "logs-settings-$Tag"
+$compare = Join-Path $OutDir "$set-compare-$Tag"
+$logDir = Join-Path $OutDir "logs-$set-$Tag"
+# The Mac's light renders (SettingsRenderTests.renderLightSettings), by the Windows state they show.
+$lightNames = @{
+    'general' = '通用'; 'appearance-picker' = '外观-皮肤关闭'; 'quotas' = '订阅配额'; 'quotas-status' = '订阅配额-各种状态'
+    'quotas-cursor' = '订阅配额-展开Cursor'; 'quotas-menu' = '订阅配额-下拉菜单'; 'sync' = '数据同步'; 'sync-error' = '数据同步-出错'
+    'directories-roots' = '数据目录'; 'about' = '关于'
+}
 New-Item -ItemType Directory -Force -Path $shots, $client, $compare, $logDir | Out-Null
 
 Set-Resolution @('1920x1200', '1920x1080')
-Set-DarkTheme
+if ($Light) { Set-RunnerTheme -Light } else { Set-DarkTheme }
+# Dark follows the (dark) runner, so 跟随系统 is the chosen picture, as in the Mac renders; light is chosen outright, as there.
+$appearance = if ($Light) { 'light' } else { 'system' }
 Write-Host "os: $([Environment]::OSVersion.VersionString)"
 
 $source = Join-Path $PSScriptRoot '../src/VibeUsage.App/State/DemoSettings.cs'
@@ -30,6 +42,7 @@ $scenes = @(Select-String -Path $source -Encoding utf8 -Pattern '^\s*new\("([^"]
     [pscustomobject]@{ Id = $_.Matches[0].Groups[1].Value; Title = $_.Matches[0].Groups[2].Value; Page = $_.Matches[0].Groups[3].Value }
 })
 if ($Only) { $wanted = $Only.Split(','); $scenes = @($scenes | Where-Object { $wanted -contains $_.Id }) }
+if ($Light) { $scenes = @($scenes | Where-Object { $lightNames.ContainsKey($_.Id) }) }
 Write-Host "$($scenes.Count) settings states"
 
 # Left: the Mac render scaled to the Windows client width (the Mac draws 700 pt; the client is 700 DIP). Right: Windows.
@@ -48,7 +61,7 @@ function Compose([string]$MacFile, [string]$WinFile, [string]$OutFile, [string]$
         $g.TextRenderingHint = [System.Drawing.Text.TextRenderingHint]::AntiAliasGridFit
         $font = New-Object System.Drawing.Font('Microsoft YaHei UI', [float](11 * $scale), [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)
         $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 160, 166, 172))
-        $g.DrawString("Mac 新版 · $Title", $font, $brush, [float](4 * $scale), [float](8 * $scale))
+        $g.DrawString("Mac 新版$(if ($Light) { '浅色' }) · $Title", $font, $brush, [float](4 * $scale), [float](8 * $scale))
         $g.DrawString("Windows 原生 · $Tag%", $font, $brush, [float]($mw + $gap + 4 * $scale), [float](8 * $scale))
         $g.DrawImage($mac, 0, $head, $mw, $mh)
         $g.DrawImage($win, $mw + $gap, $head, $win.Width, $win.Height)
@@ -91,7 +104,7 @@ foreach ($s in $scenes) {
     Stop-App
     $rect = Join-Path $shots "$($s.Id).rect.txt"
     Remove-Item $rect -ErrorAction SilentlyContinue
-    $proc = Start-App @("--test-settings=$($s.Id)", "--test-settings-rect-file=$rect", "--test-log-dir=$logDir")
+    $proc = Start-App @("--test-settings=$($s.Id)", "--test-settings-rect-file=$rect", "--test-log-dir=$logDir", "--test-appearance=$appearance")
     $end = [DateTime]::UtcNow.AddSeconds(15)
     while (-not (Test-Path $rect) -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 200 }
     # Layout, the icon decode, the CLI-free reads of the fake backend, the menu's entrance.
@@ -108,11 +121,11 @@ foreach ($s in $scenes) {
     $ok = Save-Window $n[0] $full (Join-Path $shots $file)
     $ok = (Save-Window $n[0] $inside (Join-Path $client $file)) -and $ok
     if (-not $ok) { $failed++; continue }
-    if ($s.Id -eq 'general' -and -not (Test-CaptionAlignment (Join-Path $shots $file) ($inside[2] / 700.0))) {
+    if ($s.Id -eq 'general' -and -not $Light -and -not (Test-CaptionAlignment (Join-Path $shots $file) ($inside[2] / 700.0))) {
         Write-Host "::error::the settings caption needs a visible plate and title with centers within one physical pixel"
         $failed++
     }
-    $mac = if ($MacDir) { Join-Path $MacDir "modern-$($s.Id).png" } else { '' }
+    $mac = if (-not $MacDir) { '' } elseif ($Light) { Join-Path $MacDir "$($lightNames[$s.Id]).png" } else { Join-Path $MacDir "modern-$($s.Id).png" }
     $compared = $false
     if ($mac -and (Test-Path $mac)) {
         Compose $mac (Join-Path $client $file) (Join-Path $compare $file) $s.Title
@@ -124,6 +137,7 @@ foreach ($s in $scenes) {
     Remove-Item $rect -ErrorAction SilentlyContinue
 }
 Stop-App
+if ($Light) { Set-DarkTheme }
 $manifest | ConvertTo-Json | Set-Content (Join-Path $shots 'scenes.json') -Encoding utf8
 Write-Host "saved $($manifest.Count) of $($scenes.Count); compared $(@($manifest | Where-Object { $_.compared }).Count)"
 $logs = @('shell.old.log', 'shell.log') | ForEach-Object { Join-Path $logDir $_ } | Where-Object { Test-Path $_ }

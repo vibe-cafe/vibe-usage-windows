@@ -53,6 +53,8 @@ internal sealed partial class TrayIcon : IDisposable
     public event Action<bool>? OpenRequested;           // activate
     public event Action? QuitRequested;
     public event Action? SessionEnding;
+    /// <summary>Windows broadcast 「ImmersiveColorSet」: the app or taskbar mode may have changed.</summary>
+    public event Action? ThemeChanged;
 
     /// <param name="simulatedFailures">CI only: report this many adds as failed without calling Shell_NotifyIcon.</param>
     public TrayIcon(int simulatedFailures = 0)
@@ -345,8 +347,12 @@ internal sealed partial class TrayIcon : IDisposable
                     RefreshIcon(msg == Win32.WM_DPICHANGED ? "dpi" : "display");
                     break;
                 case Win32.WM_SETTINGCHANGE:
-                    RefreshIcon(lParam != IntPtr.Zero && Marshal.PtrToStringUni(lParam) == "ImmersiveColorSet" ? "theme" : "settings");
+                {
+                    bool theme = lParam != IntPtr.Zero && Marshal.PtrToStringUni(lParam) == "ImmersiveColorSet";
+                    RefreshIcon(theme ? "theme" : "settings");
+                    if (theme) ThemeChanged?.Invoke();
                     break;
+                }
                 case Win32.WM_QUERYENDSESSION:
                     return 1;
                 case Win32.WM_ENDSESSION when wParam != IntPtr.Zero:

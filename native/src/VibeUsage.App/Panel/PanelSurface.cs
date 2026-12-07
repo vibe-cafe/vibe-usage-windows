@@ -42,20 +42,47 @@ internal sealed partial class PanelWindow
     {
         var stage = new Canvas();
         stage.Children.Add(surface);
-        var shadowHost = new Grid { IsHitTestVisible = false };
-        ElementCompositionPreview.GetElementVisual(shadowHost).IsHitTestVisible = false;
-        var mask = new Rectangle { RadiusX = PanelRegion.CornerRadius, RadiusY = PanelRegion.CornerRadius, Fill = Theme.Solid(Theme.Panel) };
-        surface.Children.Add(shadowHost);
-        surface.Children.Add(mask);
+        ElementCompositionPreview.GetElementVisual(surfaceShadow).IsHitTestVisible = false;
+        surface.Children.Add(surfaceShadow);
+        surface.Children.Add(surfaceMask);
         surface.Children.Add(root);
-        surface.Children.Add(new Border
-        {
-            IsHitTestVisible = false, CornerRadius = new CornerRadius(PanelRegion.CornerRadius),
-            BorderThickness = new Thickness(1), BorderBrush = Theme.Solid(Theme.PanelEdge),
-        });
-        Gauges.DropShadow(shadowHost, mask, PanelRegion.ShadowBlur, PanelRegion.ShadowOffsetY, .45f);
+        surface.Children.Add(surfaceEdge);
+        ApplyChrome();
         surfaceVisual = ElementCompositionPreview.GetElementVisual(surface);
         return stage;
+    }
+
+    private readonly Grid surfaceShadow = new() { IsHitTestVisible = false };
+    private readonly Rectangle surfaceMask = new() { RadiusX = PanelRegion.CornerRadius, RadiusY = PanelRegion.CornerRadius };
+    private readonly Border surfaceEdge = new()
+    {
+        IsHitTestVisible = false, CornerRadius = new CornerRadius(PanelRegion.CornerRadius), BorderThickness = new Thickness(1),
+    };
+    private Palette? chromePalette;
+
+    /// <summary>
+    /// The window's own chrome in the appearance the panel shows: the XAML
+    /// theme of what the system draws in it (tool tips, scroll bars, text
+    /// boxes), the backdrop under the rounded corners, the outline and the
+    /// drop shadow. The classic panel is dark only.
+    /// </summary>
+    private void ApplyChrome()
+    {
+        var p = model.Classic ? Palette.Dark : Theme.Palette;
+        if (p == chromePalette) return;
+        chromePalette = p;
+        root.RequestedTheme = Theme.ElementThemeOf(p);
+        if (!model.Classic) root.Background = Theme.Solid(Theme.FromArgb(p.Panel));
+        surfaceMask.Fill = Theme.Solid(Theme.FromArgb(p.Panel));
+        surfaceEdge.BorderBrush = Theme.Solid(Theme.FromArgb(p.PanelEdge));
+        Gauges.DropShadow(surfaceShadow, surfaceMask, PanelRegion.ShadowBlur, PanelRegion.ShadowOffsetY, .45f, p);
+    }
+
+    /// <summary>The appearance changed (Settings → 外观, or the system's while following it): repaint now.</summary>
+    public void ThemeChanged()
+    {
+        ApplyChrome();
+        Render();
     }
 
     public void PlaceCard(Box card, Box host, double scale, TaskbarEdge edge, bool farCorner, bool detailFrame)

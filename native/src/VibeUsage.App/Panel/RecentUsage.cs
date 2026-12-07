@@ -314,7 +314,7 @@ internal sealed partial class PanelWindow
         var tb = Theme.Block();
         bool dash = !parts.Any(p => p.Text.Any(char.IsAsciiDigit));
         tb.Foreground = dash ? Theme.Tertiary : muted ? Theme.MutedFigure : Theme.Text;
-        var digits = Theme.Palette.IsDark ? Wt.Light : Wt.Regular;
+        var digits = Theme.Figure;
         var unitWeight = Theme.Palette.IsDark ? Wt.Regular : Wt.Medium;
         double unit = RecentUsageStrip.UnitSize(size), k = size / 44, tracking = RecentUsageStrip.FigureTracking * size;
         // Tracking stops at a run's last digit; before the point that digit gives up its 0.1 em instead.
@@ -524,7 +524,7 @@ internal sealed partial class PanelWindow
         fill.Segments.Add(new LineSegment { Point = new Point(points[0].X, CurveHeight) });
         fill.IsClosed = true;
         fill.IsFilled = true;
-        c.Children.Add(new Path { Data = Geo.Geometry(fill), Fill = Theme.AbsoluteVerticalGradient(Theme.InkC(0.28), Theme.InkC(0.02), top, CurveHeight) });
+        c.Children.Add(new Path { Data = Geo.Geometry(fill), Fill = Theme.AbsoluteVerticalGradient(Theme.CurveFillTop, Theme.CurveFillBottom, top, CurveHeight) });
         var line = Monotone(points);
         line.IsFilled = false;
         c.Children.Add(Geo.Stroke(Geo.Geometry(line), Theme.Solid(Theme.InkC(0.92)), 1.5));

@@ -78,11 +78,11 @@ internal static partial class Theme
         return e;
     }
 
-    /// <summary>The 8 % line between rows (Mac <c>ModernRule</c>), 1 DIP at the top of its cell.</summary>
-    public static Microsoft.UI.Xaml.Shapes.Rectangle RuleLine() => new()
+    /// <summary>The 8 % line between rows (Mac <c>ModernRule</c>), 1 DIP at the top of its cell; the settings window passes its own line colour.</summary>
+    public static Microsoft.UI.Xaml.Shapes.Rectangle RuleLine(Brush? fill = null) => new()
     {
         Height = 1,
-        Fill = Rule,
+        Fill = fill ?? Rule,
         VerticalAlignment = VerticalAlignment.Top,
         HorizontalAlignment = HorizontalAlignment.Stretch,
         IsHitTestVisible = false,

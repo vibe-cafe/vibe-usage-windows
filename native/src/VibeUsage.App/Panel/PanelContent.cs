@@ -41,6 +41,7 @@ internal sealed partial class PanelWindow
 
     private void Render(bool usageOnly = false)
     {
+        ApplyChrome();
         var now = model.Now;
         // Removing the focused control can move focus to the new header.
         // Restore the user's target from before the tree was replaced.
