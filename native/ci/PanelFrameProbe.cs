@@ -41,7 +41,9 @@ public sealed class PanelFrameProbe
         {
             var c = pixel(interior.Left + interior.Width * col / 8, interior.Top + interior.Height * row / 6);
             if (c.R == 65 && c.G == 105 && c.B == 225) blue++;
-            if (Math.Min(c.R, Math.Min(c.G, c.B)) > 205) white++;
+            // Above the dark panel's brightest ink: text #E7EBEE and curves #EDE9E1 stay
+            // under 240, so a sample that lands on a glyph or the curve is not a flash.
+            if (Math.Min(c.R, Math.Min(c.G, c.B)) > 240) white++;
             if (Math.Max(c.R, Math.Max(c.G, c.B)) < 5) black++;
             low = Math.Min(low, c.R);
             high = Math.Max(high, c.R);
