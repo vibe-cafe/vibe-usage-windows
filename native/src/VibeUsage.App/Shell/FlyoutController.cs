@@ -280,7 +280,7 @@ internal sealed partial class FlyoutController : IDisposable
                     revealFallback.Start();
                     return;
                 }
-                ShellLog.Write($"reveal fallback: no presented card {RevealFallbackMs} ms after the open (attempts={openingFrame.Attempts})");
+                ShellLog.Write($"reveal fallback: no presented card {RevealFallbackMs} ms after the open (attempts={openingFrame.Attempts}) {panel.OpeningCardState()}");
                 RevealPanel(waited, openingFrame.Attempts, true, RevealCause.Fallback);
             };
         }
