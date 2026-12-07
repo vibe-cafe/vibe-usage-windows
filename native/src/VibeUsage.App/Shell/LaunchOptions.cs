@@ -81,6 +81,12 @@ public sealed class LaunchOptions
     /// <summary>The fake backend's appearance: light, dark (the default, as before the choice existed) or system (follow the runner's app mode).</summary>
     public string? Appearance { get; private set; }
 
+    /// <summary>
+    /// The fake backend's scene in the classic panel (<c>--test-style=classic</c>) rather than the
+    /// style the scene id implies: the appearance thumbnails draw the classic panel on scene 01 (CI).
+    /// </summary>
+    public bool ClassicStyle { get; private set; }
+
     /// <summary>Pretend the first N tray icon adds failed, to exercise the retry.</summary>
     public int TrayAddFailures { get; private set; }
 
@@ -128,6 +134,7 @@ public sealed class LaunchOptions
             else if (Value(a, "--test-settings-rect-file=") is string settingsRect) o.SettingsRectFile = settingsRect;
             else if (Value(a, "--test-icon-file=") is string icon) o.IconFile = icon;
             else if (Value(a, "--test-appearance=") is string appearance) o.Appearance = appearance;
+            else if (a == "--test-style=classic") o.ClassicStyle = true;
             else if (Value(a, "--test-clock-rate=") is string rate
                      && int.TryParse(rate, NumberStyles.None, CultureInfo.InvariantCulture, out var times))
                 o.ClockRate = times;

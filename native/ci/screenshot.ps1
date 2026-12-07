@@ -154,6 +154,51 @@ if (!$ClassicOnly) {
     }
 }
 
+# The panel pictures Settings → 外观 shows (Mac AppearancePanelThumbnails renders its panel off screen on
+# its sample readings; Windows ships pictures of its own panel on the same sample, scene 01): the new and
+# the classic panel, dark and light, at 100 % (520 DIP wide, 1x). They are saved under
+# appearance-thumbnails/ and must still look like the shipped ones in
+# native/src/VibeUsage.App/Assets/AppearanceThumbnails. Antialiasing and glyph jitter between runs stays far
+# under the limit; a changed layout, text or colour block does not.
+if (!$ClassicOnly -and $Tag -eq '100') {
+    $thumbs = Join-Path $OutDir 'appearance-thumbnails'
+    New-Item -ItemType Directory -Force -Path $thumbs | Out-Null
+    $shipped = Join-Path $PSScriptRoot '../src/VibeUsage.App/Assets/AppearanceThumbnails'
+    $cases = @(
+        @('thumb-modern', 'modern-dark', @('--test-demo=01')),
+        @('thumb-modern-light', 'modern-light', @('--test-demo=01', '--test-appearance=light')),
+        @('classic-thumb', 'classic-dark', @('--test-demo=01', '--test-style=classic')),
+        @('classic-light-thumb', 'classic-light', @('--test-demo=01', '--test-style=classic', '--test-appearance=light'))
+    )
+    foreach ($case in $cases) {
+        Invoke-Case $case[0] $case[2]
+        $shot = Join-Path $OutDir "$Tag-$($case[0]).png"
+        $file = "$($case[1]).png"
+        if (-not (Test-Path $shot)) { Write-Host "::error::no screenshot for the $($case[1]) thumbnail"; $script:failed++; continue }
+        Copy-Item $shot (Join-Path $thumbs $file) -Force
+        $fix = "Take appearance-thumbnails/$file from this run's native-ui-results artifact and put it at native/src/VibeUsage.App/Assets/AppearanceThumbnails/$file."
+        $old = Join-Path $shipped $file
+        if (-not (Test-Path $old)) { Write-Host "::error::appearance thumbnail $file is missing. $fix"; $script:failed++; continue }
+        $a = [Drawing.Bitmap]::new($shot); $b = [Drawing.Bitmap]::new($old)
+        try {
+            if ($a.Width -ne $b.Width -or $a.Height -ne $b.Height) {
+                Write-Host "::error::appearance thumbnail $file is out of date: $($a.Width)x$($a.Height) now, $($b.Width)x$($b.Height) shipped. $fix"; $script:failed++; continue
+            }
+            # Every other pixel both ways; a sample counts when a channel moved by more than 32 of 255.
+            $samples = 0; $moved = 0
+            for ($y = 0; $y -lt $a.Height; $y += 2) {
+                for ($x = 0; $x -lt $a.Width; $x += 2) {
+                    $p = $a.GetPixel($x, $y); $q = $b.GetPixel($x, $y); $samples++
+                    if ([Math]::Abs($p.R - $q.R) -gt 32 -or [Math]::Abs($p.G - $q.G) -gt 32 -or [Math]::Abs($p.B - $q.B) -gt 32) { $moved++ }
+                }
+            }
+            $limit = [int]($samples * 0.005)
+            Write-Host "appearance thumbnail ${file}: $moved of $samples samples moved by more than 32 (limit $limit)"
+            if ($moved -gt $limit) { Write-Host "::error::appearance thumbnail $file is out of date ($moved samples moved, limit $limit). $fix"; $script:failed++ }
+        } finally { $a.Dispose(); $b.Dispose() }
+    }
+}
+
 $log = Join-Path $logDir 'shell.log'
 if (Test-Path $log) {
     Write-Host '----- shell.log -----'
