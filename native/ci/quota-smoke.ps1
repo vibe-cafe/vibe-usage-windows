@@ -25,10 +25,17 @@ Set-DarkTheme
 
 function Elements([int]$ProcessId) {
     $file = Join-Path $shots 'uia.txt'
-    # Never read the previous read back: a failed one leaves no file and counts as an empty tree.
-    Remove-Item $file -ErrorAction SilentlyContinue
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $ProcessId -OutFile $file 2>&1 | ForEach-Object { Write-Host "uia: $_" }
-    if ($LASTEXITCODE -ne 0) { Write-Host "uia: read exited with $LASTEXITCODE"; return @() }
+    for ($read = 1; $read -le 2; $read++) {
+        # Never read the previous read back: a failed one leaves no file and counts as an empty tree.
+        Remove-Item $file -ErrorAction SilentlyContinue
+        $said = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $ProcessId -OutFile $file 2>&1 | ForEach-Object { "$_" })
+        $said | ForEach-Object { Write-Host "uia: $_" }
+        if ($LASTEXITCODE -ne 0) { Write-Host "uia: read exited with $LASTEXITCODE"; return @() }
+        # Elements replaced mid-read: a redraw (the panel's 30 s clock rebuilds every card and the
+        # footer) ran during it, so the read holds part of the old tree and none of the new. Read again.
+        if ($read -eq 1 -and ($said -match 'replaced during the read')) { Write-Host 'uia: reading again after a redraw'; Pump 300; continue }
+        break
+    }
     if (-not (Test-Path $file)) { return @() }
     return @(Get-Content $file -Encoding utf8 | ForEach-Object {
         $f = $_.Split("`t")
