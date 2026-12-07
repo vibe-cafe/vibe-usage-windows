@@ -521,7 +521,7 @@ internal sealed partial class SettingsWindow
             };
             try
             {
-                if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+                if (await ShowDialogAsync(dialog) != ContentDialogResult.Primary) return;
             }
             catch (Exception ex)
             {

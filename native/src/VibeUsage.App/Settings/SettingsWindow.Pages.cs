@@ -156,7 +156,7 @@ internal sealed partial class SettingsWindow
         ContentDialogResult answer;
         try
         {
-            answer = await dialog.ShowAsync();
+            answer = await ShowDialogAsync(dialog);
         }
         catch (Exception ex)
         {

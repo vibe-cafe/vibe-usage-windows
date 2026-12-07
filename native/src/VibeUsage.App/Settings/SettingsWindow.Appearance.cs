@@ -98,8 +98,9 @@ internal sealed partial class SettingsWindow
         }
         field.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         field.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var left = new Border { Background = light };
-        var right = new Border { Background = dark };
+        // A grid's corner radius does not clip its children: each half rounds its own outer corners.
+        var left = new Border { Background = light, CornerRadius = new CornerRadius(7, 0, 0, 7) };
+        var right = new Border { Background = dark, CornerRadius = new CornerRadius(0, 7, 7, 0) };
         Grid.SetColumn(right, 1);
         field.Children.Add(left);
         field.Children.Add(right);

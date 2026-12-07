@@ -194,6 +194,7 @@ internal sealed partial class SettingsWindow : Window
             frame.Background = background;
         }
         sidebarLine.Fill = Theme.SettingsLine;
+        if (openDialog != null) openDialog.RequestedTheme = Theme.ElementTheme;
         Win32.SetDwmInt(Hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, Theme.Palette.IsDark ? 1 : 0);
         if (caption == null) return;
         caption.Foreground = Theme.Text;
@@ -206,6 +207,23 @@ internal sealed partial class SettingsWindow : Window
         bar.ButtonHoverForegroundColor = Theme.TextC();
         bar.ButtonPressedBackgroundColor = Theme.CaptionPressed;
         bar.ButtonPressedForegroundColor = Theme.TextC();
+    }
+
+    /// <summary>The confirmation on screen, if any (重置配置, 退出 Cursor 登录).</summary>
+    private ContentDialog? openDialog;
+
+    /// <summary>Shows a confirmation and keeps it in the appearance: a change while it waits repaints it in place, its answer still pending.</summary>
+    private async System.Threading.Tasks.Task<ContentDialogResult> ShowDialogAsync(ContentDialog dialog)
+    {
+        openDialog = dialog;
+        try
+        {
+            return await dialog.ShowAsync();
+        }
+        finally
+        {
+            if (openDialog == dialog) openDialog = null;
+        }
     }
 
     /// <summary>The appearance changed (Settings → 外观, or the system's while following it): repaint now.</summary>
