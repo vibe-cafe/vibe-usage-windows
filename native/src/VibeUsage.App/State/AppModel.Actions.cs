@@ -118,14 +118,14 @@ internal sealed partial class AppModel
             var info = await backend.CheckForUpdateAsync();
             // The watch owns the offer. A late command reply must not undo a withdrawal.
             if (revision == updateChannelRevision)
-                Set(() => UpdateCheckMessage = info == null ? "已是最新版本" : null, PanelArea.Header);
+                Set(() => UpdateCheckMessage = info == null ? "已是最新版本" : null, PanelArea.None);
         }
         catch (Exception ex)
         {
             if (revision == updateChannelRevision)
             {
                 var error = ActionError(ex);
-                Set(() => UpdateCheckMessage = error == "预览更新清单暂不可用，请稍后重试" ? error : "检查失败：" + error, PanelArea.Header);
+                Set(() => UpdateCheckMessage = error == "预览更新清单暂不可用，请稍后重试" ? error : "检查失败：" + error, PanelArea.None);
             }
         }
         finally { if (revision == updateChannelRevision) Set(() => CheckingUpdate = false, PanelArea.Header); }

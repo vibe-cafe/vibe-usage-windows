@@ -313,7 +313,7 @@ $fold = FindButton $after '^其余 5 个订阅'
 Add-Result 'Q12f 面板时钟到点只改文字：同步时间换了字，各行、展开里的行、其余和更新数据都没换，键盘还在 Codex 那一行，其余还展开着' (
     $kept.Count -eq $watch.Count -and $syncAfter -and $syncAfter.Name -ne $syncBefore.Name -and
     $focusBefore -and $focusBefore.Name -match '^Codex，' -and $focusAfter -and $focusAfter.Id -eq $focusBefore.Id -and
-    $fold.Status -eq '已展开' -and -not (Any $l 'panel clock: .* drawing again') -and -not (Any $l 'sync label')) @(
+    $fold.Status -eq '已展开' -and -not (Any $l 'panel clock: 订阅配额 changed shape') -and -not (Any $l 'quota card: new frame') -and -not (Any $l 'sync label')) @(
     @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))" +
     "focus: '$($focusBefore.Name)' ($($focusBefore.Id)) -> '$($focusAfter.Name)' ($($focusAfter.Id))" + "fold=$($fold.Status)")
 

@@ -139,10 +139,11 @@ internal sealed partial class PanelWindow
     }
 
     /// <summary>
-    /// The panel's clock found 订阅配额 in a new shape (a window passed its reset,
-    /// a pace alert came or went): that card alone is drawn again, as a new
-    /// reading draws it; the header, 近期消耗 and the footer stay, so 近期消耗
-    /// stays off the clock. The keyboard and a popover come back as after any rebuild.
+    /// 订阅配额 drawn again alone, when a reading or the panel's clock found it in a
+    /// new frame (subscriptions enabled or reordered, a pick, 「其余 N 个」's badge or
+    /// contents; <see cref="RefreshQuotaCard"/>): the header, 近期消耗 and the
+    /// footer stay, so 近期消耗 stays off the clock. The keyboard and a popover
+    /// come back as after any rebuild.
     /// </summary>
     private void RenderQuotaCard()
     {

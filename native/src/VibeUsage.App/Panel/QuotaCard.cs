@@ -706,6 +706,13 @@ internal sealed partial class PanelWindow
             HideBand(ref hoverBand);
         }
         foreach (var p in foldProviders) quotaRows.Remove(p);
+        // The card as drawn now holds the folded rows no more: the next reading or tick compares with that.
+        quotaClockRows.RemoveAll(r => foldProviders.Contains(r.Provider));
+        if (shownQuota is { } shown)
+        {
+            shownQuotaStructure = QuotaClock.Structure(shown, foldOpen: false);
+            shownQuotaShape = QuotaClock.Shape(shown, model.QuotasBusy, foldOpen: false);
+        }
         // The summary (the first folded subscription's) stays, hung under 「其余」 again; a popover
         // of another row that left with the box goes with it.
         if (quotaFloat is { } owner && foldProviders.Contains(owner))
@@ -803,10 +810,19 @@ internal sealed partial class PanelWindow
     /// </summary>
     private void PlaceTooltip()
     {
-        RemoveTooltipBlock();
-        if (Popover() is not { } popover) return;
+        if (Popover() is not { } popover)
+        {
+            RemoveTooltipBlock();
+            return;
+        }
         var (anchor, block, kind) = popover;
-        if (anchor.XamlRoot == null || anchor.ActualWidth <= 0) return;
+        if (anchor.ActualWidth <= 0)
+        {
+            PlaceTooltipWhenSized(anchor);
+            return;
+        }
+        RemoveTooltipBlock();
+        if (anchor.XamlRoot == null) return;
         Rect r;
         try
         {
@@ -828,6 +844,27 @@ internal sealed partial class PanelWindow
         tooltipBlock = block;
         Note(kind, "");
     }
+
+    /// <summary>
+    /// A new icon (a row's inside drawn again, a row given the keyboard as its
+    /// way out went) has no size until layout places it: the popover hangs once
+    /// it has, unless it was put away meanwhile; one already up stays until then.
+    /// </summary>
+    private void PlaceTooltipWhenSized(FrameworkElement anchor)
+    {
+        if (ReferenceEquals(sizingAnchor, anchor)) return;
+        sizingAnchor = anchor;
+        void Sized(object sender, SizeChangedEventArgs args)
+        {
+            anchor.SizeChanged -= Sized;
+            if (ReferenceEquals(sizingAnchor, anchor)) sizingAnchor = null;
+            if (tooltip != null) PlaceTooltip();
+        }
+        anchor.SizeChanged += Sized;
+    }
+
+    /// <summary>The icon a popover waits on to be laid out (<see cref="PlaceTooltipWhenSized"/>).</summary>
+    private FrameworkElement? sizingAnchor;
 
     /// <summary>The popover <see cref="quotaFloat"/> owns as the card stands, its anchor and its kind for the log; null for none.</summary>
     private (FrameworkElement Anchor, FrameworkElement Block, string Kind)? Popover()
@@ -908,25 +945,12 @@ internal sealed partial class PanelWindow
 
     /// <summary>
     /// The popover takes the new lines only when they changed: an unchanged one
-    /// stays as it is. Under a row drawn again the icon is new and has no size
-    /// until layout places it: the old popover stays until then, and the new one
-    /// hangs under the new icon (unless the popover was put away meanwhile).
+    /// stays as it is. Under a row drawn again it hangs once the new icon is laid
+    /// out (<see cref="PlaceTooltipWhenSized"/>).
     /// </summary>
     private void RefreshPopover()
     {
-        if (tooltipBlock == null || Popover() is not { } popover || Texts(popover.Block) == Texts(tooltipBlock)) return;
-        var anchor = popover.Anchor;
-        if (anchor.ActualWidth > 0)
-        {
-            PlaceTooltip();
-            return;
-        }
-        void Sized(object sender, SizeChangedEventArgs args)
-        {
-            anchor.SizeChanged -= Sized;
-            if (tooltipBlock != null) PlaceTooltip();
-        }
-        anchor.SizeChanged += Sized;
+        if (tooltipBlock != null && Popover() is { } popover && Texts(popover.Block) != Texts(tooltipBlock)) PlaceTooltip();
     }
 
     /// <summary>

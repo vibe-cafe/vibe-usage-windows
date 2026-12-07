@@ -271,11 +271,12 @@ internal sealed partial class PanelWindow : Window
     /// A tick of the panel's clock. The modern panel changes words and the bars'
     /// triangles in place and replaces no control, so the keyboard, Narrator, a
     /// pointer on a row, its popover and a moving disclosure carry on (#161);
-    /// 近期消耗 is not on the clock, as on the Mac. Only when 订阅配额's shape
-    /// changed (a window passed its reset, a pace alert came or went) is that
-    /// card drawn again, as for a new reading (<see cref="RenderQuotaCard"/>), and
-    /// not under an open filter menu, whose date fields keep what is being typed
-    /// (the next tick tries again).
+    /// 近期消耗 is not on the clock, as on the Mac. When 订阅配额's shape changed
+    /// (a window passed its reset, a pace alert came or went) the card takes the
+    /// change as for a new reading (<see cref="RefreshQuotaCard"/>: rows change
+    /// in place, only a new frame draws the card again), but not under an open
+    /// filter menu, whose date fields keep what is being typed (the next tick
+    /// tries again).
     /// The classic panel changes its words and bars in place the same way
     /// (<see cref="ClassicClockTick"/>) and is drawn again only when its usage
     /// part moved on to a new hour or day.

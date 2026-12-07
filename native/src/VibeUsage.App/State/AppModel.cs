@@ -10,14 +10,6 @@ using DisplayProvider = VibeUsage.Display.Provider;
 
 namespace VibeUsage.App.State;
 
-/// <summary>
-/// The shell's one application state (Mac <c>AppState</c>), shared by the
-/// panel and later the settings window. Backend events arrive on the UI
-/// thread; every subscription reads the current value after subscribing and
-/// drops it when a newer event already arrived (<see cref="BackendWatches"/>).
-/// The panel's navigation lives in <see cref="Panel"/>, not in the view, so
-/// hiding the window keeps it and a real open resets it.
-/// </summary>
 /// <summary>The parts of the panel a change can reach, each redrawn on its own (#163).</summary>
 [Flags]
 public enum PanelArea
@@ -34,6 +26,14 @@ public enum PanelArea
     All = Header | Quotas | Usage | Footer,
 }
 
+/// <summary>
+/// The shell's one application state (Mac <c>AppState</c>), shared by the
+/// panel and later the settings window. Backend events arrive on the UI
+/// thread; every subscription reads the current value after subscribing and
+/// drops it when a newer event already arrived (<see cref="BackendWatches"/>).
+/// The panel's navigation lives in <see cref="Panel"/>, not in the view, so
+/// hiding the window keeps it and a real open resets it.
+/// </summary>
 internal sealed partial class AppModel : IDisposable
 {
     private readonly IBackend backend;
