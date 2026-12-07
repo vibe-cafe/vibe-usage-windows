@@ -77,6 +77,65 @@ public class OpeningFrameTests
         Assert.Equal(2, Assert.Single(reveals));
     }
 
+    /// <summary>
+    /// #166's CI (scene 47): a reply replaced the card while the first wait ran, and the
+    /// replacement's frame went by while it was not arranged yet (or before the wait ended):
+    /// no Rendered event comes after the wait, and the panel must still be revealed.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ACardReplacedDuringTheWaitIsRevealedWithoutAnotherFrame(bool replacementFrameUnarranged)
+    {
+        object? card = new object();
+        var first = new TaskCompletionSource();
+        var second = new TaskCompletionSource();
+        var waits = new Queue<TaskCompletionSource>([first, second]);
+        var later = new Queue<Func<Task>>();
+        var reveals = new List<(object? Card, int Attempts)>();
+        var opening = new OpeningFrame(() => card, () => waits.Dequeue().Task, (_, attempts, _) => reveals.Add((card, attempts)), later.Enqueue);
+
+        var oldWait = opening.RenderedAsync();
+        var replacement = new object();
+        if (replacementFrameUnarranged)
+        {
+            // The replacement's frame: XAML has not arranged it yet.
+            card = null;
+            await opening.RenderedAsync();
+        }
+        card = replacement;
+        first.SetResult();
+        await oldWait;
+        Assert.Empty(reveals);
+
+        // No Rendered event from here on: only the dispatcher's turn after layout.
+        Assert.NotEmpty(later);
+        var look = later.Dequeue()();
+        second.SetResult();
+        await look;
+        Assert.Empty(later);
+        var reveal = Assert.Single(reveals);
+        Assert.Same(replacement, reveal.Card);
+        Assert.Equal(2, reveal.Attempts);
+    }
+
+    [Fact]
+    public async Task ALookQueuedForAnEarlierOpenRevealsNothing()
+    {
+        object? card = new object();
+        var present = new TaskCompletionSource();
+        var later = new Queue<Func<Task>>();
+        var reveals = new List<int>();
+        var opening = new OpeningFrame(() => card, () => present.Task, (_, attempts, _) => reveals.Add(attempts), later.Enqueue);
+        var wait = opening.RenderedAsync();
+        card = new object();
+        present.SetResult();
+        await wait;
+        opening.Cancel(); // hidden before the dispatcher's turn
+        await later.Dequeue()();
+        Assert.Empty(reveals);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

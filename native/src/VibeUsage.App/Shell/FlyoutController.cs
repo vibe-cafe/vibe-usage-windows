@@ -48,6 +48,9 @@ internal sealed partial class FlyoutController : IDisposable
     private readonly Win32.WinEventProc appProc;
     private readonly uint pid = (uint)Environment.ProcessId;
     private DispatcherQueueTimer? warmUpTimer;
+    /// <summary>The open's last resort: still cloaked this long after the open, the panel is revealed as it stands.</summary>
+    private DispatcherQueueTimer? revealFallback;
+    private const int RevealFallbackMs = 1000;
     private IntPtr foregroundHook, captureHook, focusHook, appCaptureHook;
     private bool visible;
     private bool warmingUp;
@@ -100,7 +103,9 @@ internal sealed partial class FlyoutController : IDisposable
         this.tray = tray;
         this.options = options;
         motion = new(panel.AnimatePop, panel.SnapPop);
-        openingFrame = new(() => panel.ArrangedOpeningCard, panel.PresentAsync, RevealPanel);
+        // A look again after layout: a card replaced during the wait may never raise another Rendered event.
+        openingFrame = new(() => panel.ArrangedOpeningCard, panel.PresentAsync, RevealPanel,
+            look => panel.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, async () => await look()));
         foregroundProc = OnForegroundEvent;
         shellProc = OnShellEvent;
         appProc = OnForegroundAppEvent;
@@ -245,7 +250,32 @@ internal sealed partial class FlyoutController : IDisposable
         BeginVisible();
         pendingReveal = (source, target.Edge, target.Dpi);
         CompositionTarget.Rendered += OnRendered;
+        StartRevealFallback();
         if (!alreadyShown) panel.AppWindow.Show(activate);
+    }
+
+    /// <summary>
+    /// The first frame waits on XAML's Rendered events (<see cref="OpeningFrame"/>). Should none
+    /// bring a presented card (a still panel raises none), the panel must not stay invisible
+    /// while it counts as open: after <see cref="RevealFallbackMs"/> it is revealed as it stands.
+    /// </summary>
+    private void StartRevealFallback()
+    {
+        if (revealFallback == null)
+        {
+            revealFallback = panel.DispatcherQueue.CreateTimer();
+            revealFallback.Interval = TimeSpan.FromMilliseconds(RevealFallbackMs);
+            revealFallback.IsRepeating = false;
+            revealFallback.Tick += (_, _) =>
+            {
+                revealFallback?.Stop();
+                if (pendingReveal == null) return;
+                ShellLog.Write($"reveal fallback: no presented card {RevealFallbackMs} ms after the open (attempts={openingFrame.Attempts})");
+                RevealPanel(openingFrame.ElapsedMs, openingFrame.Attempts, true);
+            };
+        }
+        revealFallback.Stop();
+        revealFallback.Start();
     }
 
     private void BeginVisible()
@@ -290,6 +320,7 @@ internal sealed partial class FlyoutController : IDisposable
 
     private void CancelPendingReveal()
     {
+        revealFallback?.Stop();
         if (pendingReveal == null) return;
         CompositionTarget.Rendered -= OnRendered;
         openingFrame.Cancel();
