@@ -32,6 +32,25 @@ function Elements([int]$ProcessId) {
         [pscustomobject]@{ Type = $f[0]; Name = $f[1]; X = [int]$f[2]; Y = [int]$f[3]; W = [int]$f[4]; H = [int]$f[5]; Enabled = $f[6] -eq 'True'; Focusable = $f[7] -eq 'True' }
     })
 }
+# Reads the tree again until the named texts and buttons are all in it, or the
+# time is up. Each short read is written out (how many elements and buttons it
+# had, what was missing), so a failure shows whether the whole tree came back
+# short or only the new part. Returns the last read.
+function Wait-Elements([int]$ProcessId, [string[]]$Texts = @(), [string[]]$Buttons = @(), [int]$TimeoutMs = 5000) {
+    $end = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    $script:UiReads = 0
+    while ($true) {
+        $list = @(Elements $ProcessId)
+        $script:UiReads++
+        $missing = @($Texts | Where-Object { $t = $_; -not ($list | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq $t }) }) +
+            @($Buttons | Where-Object { $b = $_; -not ($list | Where-Object { $_.Type -eq 'Button' -and $_.Name -eq $b }) })
+        if ($missing.Count -eq 0 -or [DateTime]::UtcNow -ge $end) { break }
+        Write-Host ("uia read {0}: {1} elements, {2} buttons, missing {3}" -f $script:UiReads, $list.Count,
+            @($list | Where-Object { $_.Type -eq 'Button' }).Count, ($missing -join ', '))
+        Pump 250
+    }
+    return ,$list
+}
 function Find($List, [string]$Pattern) { return $List | Where-Object { $_.Name -match $Pattern } | Select-Object -First 1 }
 function FindButton($List, [string]$Pattern) { return $List | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $Pattern } | Select-Object -First 1 }
 function Center($E) { return @([int]($E.X + $E.W / 2), [int]($E.Y + $E.H / 2)) }
@@ -143,12 +162,13 @@ Shot 'custom-applied'
 # 「› 详情」: AI 工时 and the four distributions in the box, then the one Token / 费用 switch.
 $ui = Elements $proc.Id
 Tap (FindButton $ui '^详情$')
-Pump 600
-$ui = Elements $proc.Id
+$boxParts = @('AI 工时', '模型分布', 'Token 构成', '终端分布', '工具分布')
+$ui = Wait-Elements $proc.Id -Texts $boxParts -Buttons @('费用')
 $texts2 = @($ui | Where-Object { $_.Type -eq 'Text' } | ForEach-Object { $_.Name })
-$parts = @('AI 工时', '模型分布', 'Token 构成', '终端分布', '工具分布') | Where-Object { $texts2 -contains $_ }
+$parts = $boxParts | Where-Object { $texts2 -contains $_ }
 $l = New-LogLines
-Add-Result "U10 点「› 详情」：盒子里有 AI 工时和四块分布（找到 $($parts.Count) 个）" ((Any $l 'details expanded') -and $parts.Count -eq 5) $parts
+Add-Result "U10 点「› 详情」：盒子里有 AI 工时和四块分布（找到 $($parts.Count) 个）" ((Any $l 'details expanded') -and $parts.Count -eq 5) @(
+    @($parts) + "UI Automation reads=$script:UiReads, elements=$($ui.Count)")
 $cost = @($ui | Where-Object { $_.Type -eq 'Button' -and $_.Name -eq '费用' }) | Select-Object -First 1
 Tap $cost
 $l = New-LogLines
