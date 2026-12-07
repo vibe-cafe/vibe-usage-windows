@@ -121,6 +121,7 @@ internal sealed partial class PanelWindow : Window
             if (!e.IsIntermediate && scroller.VerticalOffset > 0) Note("scroll", $"offset={scroller.VerticalOffset:0}");
         };
         root.SizeChanged += (_, _) => { if (tooltip != null) PlaceTooltip(); };
+        root.LayoutUpdated += (_, _) => FollowUsageFloat();
 
         Hwnd = WindowNative.GetWindowHandle(this);
         var presenter = OverlappedPresenter.Create();

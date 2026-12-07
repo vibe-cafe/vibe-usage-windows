@@ -230,7 +230,9 @@ if ($open -and $open.Status -eq '已展开') {
     $closed = FindButton $ui '^其余 5 个订阅'
     Move-Cursor 0 0
     Pump 600
-    $gone = -not (Elements $proc.Id | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'OpenCode Go' })
+    # One read for the summary's absence and 「其余」's presence, so an empty read does not pass.
+    $after = Elements $proc.Id
+    $gone = [bool](FindButton $after '^其余 5 个订阅') -and -not ($after | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'OpenCode Go' })
     Add-Result 'Q12d 鼠标点「其余 5 个」收起：退场的 Kimi 那一行不挂浮层，指针离开后摘要也收起' (
         (Any $l 'quota fold closed') -and -not (Any $l 'panel popover row-KimiCode') -and [bool]$closed -and $closed.Status -eq '已收起' -and
         -not (FindButton $ui '^Kimi Code，') -and $gone) @(@($l) + "fold=$($closed.Status) summary gone=$gone")

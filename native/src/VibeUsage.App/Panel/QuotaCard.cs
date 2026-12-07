@@ -755,8 +755,10 @@ internal sealed partial class PanelWindow
     /// Hangs the popover 6 DIP under the row's icon (or under 「其余 N 个」),
     /// its left edge 10 DIP left of the icon but no further than 8 DIP past
     /// the card's text edge (Mac <c>ModernQuotaPopover</c>); above the icon
-    /// when the panel's bottom is too close. A row on screen shows its own
-    /// popover; a folded one shows the fold's.
+    /// when the panel's bottom is too close. Which one is <see cref="quotaSummary"/>'s:
+    /// a row's own, only while it is a row of the card that stays (not folded, not
+    /// leaving with a closing box); 「其余 N 个」's summary, only while the box is
+    /// closed or closing. Otherwise nothing hangs.
     /// </summary>
     private void PlaceTooltip()
     {
