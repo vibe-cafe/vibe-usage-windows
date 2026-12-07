@@ -10,6 +10,22 @@ using DisplayProvider = VibeUsage.Display.Provider;
 
 namespace VibeUsage.App.State;
 
+/// <summary>The parts of the panel a change can reach, each redrawn on its own (#163).</summary>
+[Flags]
+public enum PanelArea
+{
+    None = 0,
+    /// <summary>The header: the title and its update button, the links.</summary>
+    Header = 1,
+    /// <summary>订阅配额 (the classic quotas): readings, refresh, the enabled subscriptions and how they read.</summary>
+    Quotas = 2,
+    /// <summary>近期消耗 (the classic usage part).</summary>
+    Usage = 4,
+    /// <summary>The footer: the sync line and 「更新数据」.</summary>
+    Footer = 8,
+    All = Header | Quotas | Usage | Footer,
+}
+
 /// <summary>
 /// The shell's one application state (Mac <c>AppState</c>), shared by the
 /// panel and later the settings window. Backend events arrive on the UI
@@ -33,13 +49,16 @@ internal sealed partial class AppModel : IDisposable
     public UsagePanelState Panel { get; } = new();
     public long UsageAccountGeneration => accountGeneration;
 
-    /// <summary>Something the panel draws changed.</summary>
+    /// <summary>Something the panel, the tray tip or Settings draws changed.</summary>
     public event Action? Changed;
-    public event Action<bool>? PanelChanged;
+    /// <summary>Which parts of the panel a change reaches (Mac: only the views that read what changed, #163).</summary>
+    public event Action<PanelArea>? PanelChanged;
 
-    private void NotifyChanged(bool usageOnly = false)
+    private void NotifyChanged(bool usageOnly = false) => NotifyChanged(usageOnly ? PanelArea.Usage : PanelArea.All);
+
+    private void NotifyChanged(PanelArea area)
     {
-        PanelChanged?.Invoke(usageOnly);
+        if (area != PanelArea.None) PanelChanged?.Invoke(area);
         Changed?.Invoke();
     }
 
@@ -88,18 +107,23 @@ internal sealed partial class AppModel : IDisposable
                 Set(() => { waitingForStartupUsage = false; Fail(failedRead, failed.Error); }, usageOnly: true);
             }
         }));
-        watches.Add(await backend.WatchQuotasAsync(q => Set(() => { Quotas = q; LogQuotas(q); })));
+        // A reading reaches the quota card alone (Mac ModernQuotaCard); the sync state the footer alone (Mac ModernSyncStatus).
+        watches.Add(await backend.WatchQuotasAsync(q => Set(() => { Quotas = q; LogQuotas(q); }, PanelArea.Quotas)));
         watches.Add(await backend.WatchAsync(backend.GetSyncStateAsync,
             e => e is BackendEvent.SyncChanged s ? (true, s.Value) : (false, Sync), s => Set(() =>
             {
                 Sync = s;
                 if (s.Status is "success" or "error") waitingForStartupUsage = false;
                 LogSync(s);
-            })));
+            }, PanelArea.Footer)));
         watches.Add(await backend.WatchAsync<AppSettings?>(async () => await backend.GetSettingsAsync(),
             e => e is BackendEvent.SettingsChanged s ? (true, s.Value) : (false, null),
-            s => Set(() =>
+            s =>
             {
+                if (disposed) return;
+                bool first = Settings == null;
+                var before = SettingsDrawn();
+                string header = HeaderDrawn();
                 if (Settings == null && s != null)
                     Panel.Hero = DisplayMapping.Hero(s.RecentUsageMetric);
                 if (Settings != null && s != null && Settings.UpdateChannel != s.UpdateChannel)
@@ -119,14 +143,16 @@ internal sealed partial class AppModel : IDisposable
                     requestedActivity = pendingActivity = null;
                 }
                 UpdateActivityFilters();
-            })));
+                NotifyChanged(SettingsAreas(first, before, SettingsDrawn()) | (HeaderDrawn() != header ? PanelArea.Header : PanelArea.None));
+            }));
         watches.Add(await backend.WatchAsync(backend.CachedUsageAsync,
             e => e is BackendEvent.UsageChanged u ? (true, u.Value) : (false, null), u => Set(() => { ReceiveUsage(u); LogUsage(u); }, usageOnly: true)));
         ApplyStatus(await backend.GetAppStatusAsync());
         ShellLog.Write($"status: linked={Status!.Configured}");
         NotifyChanged();
         ReadDetected();
-        watches.Add(await backend.WatchUpdatesAsync(u => Set(() => ReceiveOffer(u))));
+        // An update offer reaches the header alone (Mac availableUpdate).
+        watches.Add(await backend.WatchUpdatesAsync(u => Set(() => ReceiveOffer(u), PanelArea.Header)));
     }
 
     /// <summary>The local product catalogue (no network): which products are installed.</summary>
@@ -170,12 +196,38 @@ internal sealed partial class AppModel : IDisposable
         if (snapshot != null) ShellLog.Write($"usage: {snapshot.Data.Buckets.Length} buckets ({snapshot.Query.GetType().Name})");
     }
 
-    private void Set(Action change, bool usageOnly = false)
+    private void Set(Action change, bool usageOnly = false) => Set(change, usageOnly ? PanelArea.Usage : PanelArea.All);
+
+    private void Set(Action change, PanelArea area)
     {
         if (disposed) return;
         change();
-        NotifyChanged(usageOnly);
+        NotifyChanged(area);
     }
+
+    /// <summary>
+    /// The settings the panels draw from, as they stand: which part a settings
+    /// change reaches (Mac: the quota card and the recent usage read the enabled
+    /// subscriptions, the panel whether the quota card shows).
+    /// </summary>
+    private (bool Show, DisplayProvider? Selected, string Enabled, string Quotas, Display.Hero Hero) SettingsDrawn() =>
+        (ShowQuotaSection, Panel.SelectedSubscription, string.Join(",", Enabled),
+            Settings is { } s ? $"{string.Join(",", s.SelectedQuotaProductIds)}|{string.Join(",", s.QuotaProductOrder)}|{s.QuotaSelectedTabId}|{s.QuotaDisplayMode}|{s.ZCodeQuotaRegion}" : "",
+            Panel.Hero);
+
+    internal static PanelArea SettingsAreas(bool first, (bool Show, DisplayProvider? Selected, string Enabled, string Quotas, Display.Hero Hero) before,
+        (bool Show, DisplayProvider? Selected, string Enabled, string Quotas, Display.Hero Hero) after)
+    {
+        if (first || before.Show != after.Show || before.Selected != after.Selected) return PanelArea.All;
+        var area = PanelArea.None;
+        if (before.Enabled != after.Enabled) area |= PanelArea.Quotas | PanelArea.Usage;
+        if (before.Quotas != after.Quotas) area |= PanelArea.Quotas;
+        if (before.Hero != after.Hero) area |= PanelArea.Usage;
+        return area;
+    }
+
+    /// <summary>What the header's update button draws from (a new update channel resets the check under way).</summary>
+    private string HeaderDrawn() => $"{Status?.UpdatesAvailable}|{UpdateOffer?.Version}|{UpdatePhase}|{InstallError}|{CheckingUpdate}";
 
     // -- what the panel draws ---------------------------------------------------------------
 
@@ -303,7 +355,7 @@ internal sealed partial class AppModel : IDisposable
         {
             Products = products.ToArray();
             Detected = Products.Where(p => p.IsDetected).Select(p => DisplayMapping.Provider(p.Provider)).ToHashSet();
-        });
+        }, PanelArea.Quotas);
 
     /// <summary>Settings → 外观 → 深浅: saved at once; the windows repaint when what they show changes.</summary>
     public void ChangeAppearance(AppearanceMode mode)
@@ -358,12 +410,12 @@ internal sealed partial class AppModel : IDisposable
         try
         {
             await backend.UpdateSettingAsync(change);
-            if (ClassicQuotaError != null) Set(() => ClassicQuotaError = null);
+            if (ClassicQuotaError != null) Set(() => ClassicQuotaError = null, PanelArea.Quotas);
         }
         catch (Exception ex)
         {
             var error = ActionError(ex);
-            if (ClassicQuotaError != error) Set(() => ClassicQuotaError = error);
+            if (ClassicQuotaError != error) Set(() => ClassicQuotaError = error, PanelArea.Quotas);
         }
     }
 

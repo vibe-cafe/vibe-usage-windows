@@ -62,7 +62,10 @@ internal sealed partial class PanelWindow
     {
         shownQuota = quota;
         shownQuotaShape = QuotaClock.Shape(quota, model.QuotasBusy, quotaFoldOpen || foldMoving);
+        shownQuotaStructure = QuotaClock.Structure(quota, quotaFoldOpen || foldMoving);
         quotaClockRows.Clear();
+        quotaRefreshButton = null;
+        quotaFoldButton = null;
         quotaRows.Clear();
         quotaFoldAnchor = quotaFoldRow = null;
         hoverBand = selectBand = null;
@@ -96,23 +99,37 @@ internal sealed partial class PanelWindow
     private Button RefreshButton(QuotaPanelDisplay quota)
     {
         var box = new Grid { Width = 14, Height = 14, Background = Theme.Transparent };
-        Canvas? icon = null;
-        if (quota.IsRefreshing)
-        {
-            box.Children.Add(Icons.Spinner(13));
-        }
-        else
-        {
-            icon = QuotaIcons.Refresh(Theme.Secondary);
-            box.Children.Add(icon);
-        }
+        // The icon lights under the pointer; the spinner does not.
         var b = Bare(box, "refresh", "刷新额度", () => model.RefreshQuotas(null),
-            icon == null ? null : Lights(Theme.Secondary, brush => QuotaIcons.Paint(icon, brush)), "刷新额度");
+            Lights(Theme.Secondary, brush => { if (quotaRefreshIcon != null) QuotaIcons.Paint(quotaRefreshIcon, brush); }), "刷新额度");
         b.HorizontalAlignment = HorizontalAlignment.Right;
-        if (quota.IsRefreshing) AutomationProperties.SetItemStatus(b, "正在读取");
-        b.IsEnabled = !model.QuotasBusy;
-        if (!b.IsEnabled) b.Opacity = 0.5;
+        quotaRefreshButton = b;
+        quotaRefreshBox = box;
+        quotaRefreshSpinning = null;
+        ShapeRefreshButton(quota);
         return b;
+    }
+
+    /// <summary>「刷新额度」 as drawn, which a reading starting or ending turns in place (#163).</summary>
+    private Button? quotaRefreshButton;
+    private Grid? quotaRefreshBox;
+    private Canvas? quotaRefreshIcon;
+    private bool? quotaRefreshSpinning;
+
+    /// <summary>The spinner while any subscription reads, the icon otherwise; waiting while the backend reads.</summary>
+    private void ShapeRefreshButton(QuotaPanelDisplay quota)
+    {
+        if (quotaRefreshButton is not { } b || quotaRefreshBox is not { } box) return;
+        if (quotaRefreshSpinning != quota.IsRefreshing)
+        {
+            box.Children.Clear();
+            quotaRefreshIcon = quota.IsRefreshing ? null : QuotaIcons.Refresh(Theme.Secondary);
+            box.Children.Add(quotaRefreshIcon ?? (UIElement)Icons.Spinner(13));
+            quotaRefreshSpinning = quota.IsRefreshing;
+        }
+        AutomationProperties.SetItemStatus(b, quota.IsRefreshing ? "正在读取" : "");
+        SetWaiting(b, model.QuotasBusy);
+        b.Opacity = b.IsEnabled ? 1 : 0.5;
     }
 
     // -- empty (06) -----------------------------------------------------------------------------
@@ -198,27 +215,7 @@ internal sealed partial class PanelWindow
         var provider = row.Provider;
         double reach = (gap - 1) / 2;
         var g = new Grid { Width = CardContentWidth, Height = RowHeight + 2 * reach, Background = Theme.Transparent };
-        var content = new Grid { Height = RowHeight, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, reach, 0, 0) };
-        g.Children.Add(content);
-
-        var tile = Tile(row);
-        content.Children.Add(Theme.At(tile, 0, (RowHeight - TileSize) / 2));
-        var name = Theme.T(row.RowName, 13, Face.Text, Wt.Medium, Theme.Text);
-        content.Children.Add(Theme.At(Theme.AtBaseline(name, Theme.BaselineIn(RowHeight, (13, Face.Text))), TileSize + 9, 0));
-
-        var meters = MeterContents(row);
-        double room = CardContentWidth - NameWidth;
-        double width = (room - MeterGap * (meters.Count - 1)) / meters.Count;
-        string? fix = row.RecoveryLabel;
-        double fixWidth = fix == null ? 0 : Theme.ApproximateWidth(fix, 13) + 6 + 4 + 12;
-        var paces = new List<(Path Pace, double Width)?>();
-        for (int i = 0; i < meters.Count; i++)
-        {
-            var meter = Meter(meters[i], row, width, fixWidth, out var pace);
-            if (row.KeepsStateBesideMeters) meter.Opacity = 0.4;
-            content.Children.Add(Theme.At(meter, NameWidth + i * (width + MeterGap), 0));
-            if (meters[i] is MeterContent.Bar) paces.Add(pace is null ? null : (pace, width));
-        }
+        g.Children.Add(RowInside(row, reach, out var tile, out var paces));
 
         string spoken = row.AccessibilityLabel(TimeZoneInfo.Local);
         bool selected = quota.Selected == provider;
@@ -237,7 +234,6 @@ internal sealed partial class PanelWindow
             target = info;
         }
         quotaRows[provider] = (g, tile, layer);
-        quotaClockRows.Add(new(provider, target, paces.ToArray()));
         // Pointing anywhere on the row, its way out included, keeps the popover up. The
         // target reaches into half of each gap; layout keeps the row's own height.
         var holder = new Grid { Background = Theme.Transparent, Margin = new Thickness(0, -reach, 0, -reach) };
@@ -245,27 +241,64 @@ internal sealed partial class PanelWindow
         HookRowHover(holder, target, g, provider, quota.Selectable);
         if (selected || hoveredQuotaRow == provider) LightWhenPlaced(g, provider);
 
-        if (fix != null)
-        {
-            // 「去登录 ›」「重试 ›」「去设置 ›」 at the right of the name line, over the row.
-            var label = Theme.T(fix, 13, Face.Text, Wt.Regular, Theme.Strong);
-            var chevron = QuotaIcons.ChevronRight(Theme.Strong);
-            var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Height = RowNameLine };
-            line.Children.Add(Sized(Theme.AtBaseline(label, Theme.BaselineIn(RowNameLine, (13, Face.Text))), RowNameLine));
-            line.Children.Add(chevron);
-            var button = Bare(line, "fix-" + provider, $"{provider.DisplayName()}，{fix}", () => Fix(row),
-                Lights(Theme.Strong, brush => label.Foreground = brush, brush => QuotaIcons.Paint(chevron, brush)));
-            button.HorizontalAlignment = HorizontalAlignment.Right;
-            button.VerticalAlignment = VerticalAlignment.Top;
-            button.Margin = new Thickness(0, reach, 0, 0);
-            if (row.Recovery == QuotaRecovery.Retry && model.QuotasBusy)
-            {
-                button.IsEnabled = false;
-                button.Opacity = 0.5;
-            }
-            holder.Children.Add(button);
-        }
+        var fix = FixButton(row, reach);
+        if (fix != null) holder.Children.Add(fix);
+        quotaClockRows.Add(new(provider, target, g, holder, reach) { Paces = paces, Fix = fix, Content = QuotaClock.RowContent(row, model.QuotasBusy) });
         return holder;
+    }
+
+    /// <summary>
+    /// A row's inside: the 26 DIP tile with its mark and badge, the name, the
+    /// bars (each with its triangle in <paramref name="paces"/>) or the sentence
+    /// in their place. Nothing in it takes a click, so a reading can draw it
+    /// again inside the row's own control (#163).
+    /// </summary>
+    private Grid RowInside(QuotaSubscriptionDisplay row, double reach, out Grid tile, out (Path Pace, double Width)?[] paces)
+    {
+        var content = new Grid { Height = RowHeight, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, reach, 0, 0) };
+        tile = Tile(row);
+        content.Children.Add(Theme.At(tile, 0, (RowHeight - TileSize) / 2));
+        var name = Theme.T(row.RowName, 13, Face.Text, Wt.Medium, Theme.Text);
+        content.Children.Add(Theme.At(Theme.AtBaseline(name, Theme.BaselineIn(RowHeight, (13, Face.Text))), TileSize + 9, 0));
+
+        var meters = MeterContents(row);
+        double room = CardContentWidth - NameWidth;
+        double width = (room - MeterGap * (meters.Count - 1)) / meters.Count;
+        string? fix = row.RecoveryLabel;
+        double fixWidth = fix == null ? 0 : Theme.ApproximateWidth(fix, 13) + 6 + 4 + 12;
+        var bars = new List<(Path Pace, double Width)?>();
+        for (int i = 0; i < meters.Count; i++)
+        {
+            var meter = Meter(meters[i], row, width, fixWidth, out var pace);
+            if (row.KeepsStateBesideMeters) meter.Opacity = 0.4;
+            content.Children.Add(Theme.At(meter, NameWidth + i * (width + MeterGap), 0));
+            if (meters[i] is MeterContent.Bar) bars.Add(pace is null ? null : (pace, width));
+        }
+        paces = bars.ToArray();
+        return content;
+    }
+
+    /// <summary>「去登录 ›」「重试 ›」「去设置 ›」 at the right of the name line, over the row; null without a way out.</summary>
+    private Button? FixButton(QuotaSubscriptionDisplay row, double reach)
+    {
+        if (row.RecoveryLabel is not { } fix) return null;
+        var provider = row.Provider;
+        var label = Theme.T(fix, 13, Face.Text, Wt.Regular, Theme.Strong);
+        var chevron = QuotaIcons.ChevronRight(Theme.Strong);
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Height = RowNameLine };
+        line.Children.Add(Sized(Theme.AtBaseline(label, Theme.BaselineIn(RowNameLine, (13, Face.Text))), RowNameLine));
+        line.Children.Add(chevron);
+        var button = Bare(line, "fix-" + provider, $"{provider.DisplayName()}，{fix}", () => Fix(row),
+            Lights(Theme.Strong, brush => label.Foreground = brush, brush => QuotaIcons.Paint(chevron, brush)));
+        button.HorizontalAlignment = HorizontalAlignment.Right;
+        button.VerticalAlignment = VerticalAlignment.Top;
+        button.Margin = new Thickness(0, reach, 0, 0);
+        if (row.Recovery == QuotaRecovery.Retry && model.QuotasBusy)
+        {
+            button.IsEnabled = false;
+            button.Opacity = 0.5;
+        }
+        return button;
     }
 
     /// <summary>
@@ -320,7 +353,7 @@ internal sealed partial class PanelWindow
         area.PointerEntered += (_, _) => Enter(false);
         area.PointerExited += (_, _) => { if (target.FocusState != FocusState.Keyboard) Leave(); };
         area.PointerCanceled += (_, _) => Leave();
-        target.GotFocus += (_, _) => { if (target.FocusState == FocusState.Keyboard) Enter(true); };
+        target.GotFocus += (_, _) => { if (target.FocusState == FocusState.Keyboard && !HoldsLentFocus(target)) Enter(true); };
         target.LostFocus += (_, _) => { if (quotaHoverByKeyboard) Leave(); };
     }
 
@@ -576,6 +609,7 @@ internal sealed partial class PanelWindow
             else if (Live() && Showing() && !quotaHoverByKeyboard) HideTooltip();
         });
         AutomationProperties.SetItemStatus(b, open ? "已展开" : "已收起");
+        quotaFoldButton = b;
         b.GotFocus += (_, _) => { if (b.FocusState == FocusState.Keyboard) Show(true); };
         b.LostFocus += (_, _) => { if (Live() && Showing() && quotaHoverByKeyboard) HideTooltip(); };
         return b;
@@ -672,6 +706,13 @@ internal sealed partial class PanelWindow
             HideBand(ref hoverBand);
         }
         foreach (var p in foldProviders) quotaRows.Remove(p);
+        // The card as drawn now holds the folded rows no more: the next reading or tick compares with that.
+        quotaClockRows.RemoveAll(r => foldProviders.Contains(r.Provider));
+        if (shownQuota is { } shown)
+        {
+            shownQuotaStructure = QuotaClock.Structure(shown, foldOpen: false);
+            shownQuotaShape = QuotaClock.Shape(shown, model.QuotasBusy, foldOpen: false);
+        }
         // The summary (the first folded subscription's) stays, hung under 「其余」 again; a popover
         // of another row that left with the box goes with it.
         if (quotaFloat is { } owner && foldProviders.Contains(owner))
@@ -769,10 +810,19 @@ internal sealed partial class PanelWindow
     /// </summary>
     private void PlaceTooltip()
     {
-        RemoveTooltipBlock();
-        if (Popover() is not { } popover) return;
+        if (Popover() is not { } popover)
+        {
+            RemoveTooltipBlock();
+            return;
+        }
         var (anchor, block, kind) = popover;
-        if (anchor.XamlRoot == null || anchor.ActualWidth <= 0) return;
+        if (anchor.ActualWidth <= 0)
+        {
+            PlaceTooltipWhenSized(anchor);
+            return;
+        }
+        RemoveTooltipBlock();
+        if (anchor.XamlRoot == null) return;
         Rect r;
         try
         {
@@ -795,6 +845,27 @@ internal sealed partial class PanelWindow
         Note(kind, "");
     }
 
+    /// <summary>
+    /// A new icon (a row's inside drawn again, a row given the keyboard as its
+    /// way out went) has no size until layout places it: the popover hangs once
+    /// it has, unless it was put away meanwhile; one already up stays until then.
+    /// </summary>
+    private void PlaceTooltipWhenSized(FrameworkElement anchor)
+    {
+        if (ReferenceEquals(sizingAnchor, anchor)) return;
+        sizingAnchor = anchor;
+        void Sized(object sender, SizeChangedEventArgs args)
+        {
+            anchor.SizeChanged -= Sized;
+            if (ReferenceEquals(sizingAnchor, anchor)) sizingAnchor = null;
+            if (tooltip != null) PlaceTooltip();
+        }
+        anchor.SizeChanged += Sized;
+    }
+
+    /// <summary>The icon a popover waits on to be laid out (<see cref="PlaceTooltipWhenSized"/>).</summary>
+    private FrameworkElement? sizingAnchor;
+
     /// <summary>The popover <see cref="quotaFloat"/> owns as the card stands, its anchor and its kind for the log; null for none.</summary>
     private (FrameworkElement Anchor, FrameworkElement Block, string Kind)? Popover()
     {
@@ -810,11 +881,27 @@ internal sealed partial class PanelWindow
 
     // -- the panel's clock (Mac ModernQuotaCardBody: TimelineView every 30 s) ------------------------
 
-    /// <summary>A drawn row's parts that move with the clock: its target (what Narrator reads) and each bar's triangle.</summary>
-    private sealed record QuotaRowClock(Provider Provider, Control Target, (Path Pace, double Width)?[] Paces);
-    private readonly List<QuotaRowClock> quotaClockRows = [];
-    /// <summary><see cref="QuotaClock.Shape"/> of the card as drawn.</summary>
-    private string? shownQuotaShape;
+    /// <summary>
+    /// A drawn row's parts that change in place (#161, #163): its control (what
+    /// Narrator reads), the row and its holder, each bar's triangle, its way
+    /// out and its inside as drawn (<see cref="QuotaClock.RowContent"/>).
+    /// </summary>
+    private sealed class QuotaRowParts(Provider provider, Control target, Grid row, Grid holder, double reach)
+    {
+        public Provider Provider { get; } = provider;
+        public Control Target { get; } = target;
+        public Grid Row { get; } = row;
+        public Grid Holder { get; } = holder;
+        public double Reach { get; } = reach;
+        public (Path Pace, double Width)?[] Paces { get; set; } = [];
+        public Button? Fix { get; set; }
+        public string Content { get; set; } = "";
+    }
+    private readonly List<QuotaRowParts> quotaClockRows = [];
+    /// <summary>「其余 N 个」 as drawn.</summary>
+    private Button? quotaFoldButton;
+    /// <summary><see cref="QuotaClock.Shape"/> and <see cref="QuotaClock.Structure"/> of the card as drawn.</summary>
+    private string? shownQuotaShape, shownQuotaStructure;
 
     /// <summary>
     /// A tick of the panel's clock on 订阅配额: the display worked out for
@@ -822,7 +909,7 @@ internal sealed partial class PanelWindow
     /// each row's spoken text follows its reset times and a popover that is up
     /// takes the new lines, with no control replaced. False when the shape
     /// changed (a window passed its reset, a pace alert came or went): the card
-    /// needs drawing again.
+    /// takes the change as for a new reading (<see cref="RefreshQuotaCard"/>).
     /// </summary>
     private bool QuotaClockTick(DateTimeOffset now)
     {
@@ -833,18 +920,106 @@ internal sealed partial class PanelWindow
         foreach (var drawn in quotaClockRows)
         {
             if (next.Subscriptions.FirstOrDefault(s => s.Provider == drawn.Provider) is not { } row) return false;
-            var paces = QuotaClock.Paces(row);
-            for (int i = 0; i < drawn.Paces.Length && i < paces.Length; i++)
-            {
-                if (drawn.Paces[i] is { } bar && paces[i] is double expected) Gauges.MovePace(bar.Pace, expected, bar.Width);
-            }
-            string spoken = row.AccessibilityLabel(zone);
-            if (AutomationProperties.GetName(drawn.Target) != spoken) AutomationProperties.SetName(drawn.Target, spoken);
+            MovePaces(drawn, row);
+            Speak(drawn, row, zone);
         }
         shownQuota = next;
-        // The popover takes the new lines only when they changed: an unchanged one stays as it is.
-        if (tooltipBlock != null && Popover() is { } popover && Texts(popover.Block) != Texts(tooltipBlock)) PlaceTooltip();
+        RefreshPopover();
         return true;
+    }
+
+    private static void MovePaces(QuotaRowParts drawn, QuotaSubscriptionDisplay row)
+    {
+        var paces = QuotaClock.Paces(row);
+        for (int i = 0; i < drawn.Paces.Length && i < paces.Length; i++)
+        {
+            if (drawn.Paces[i] is { } bar && paces[i] is double expected) Gauges.MovePace(bar.Pace, expected, bar.Width);
+        }
+    }
+
+    private static void Speak(QuotaRowParts drawn, QuotaSubscriptionDisplay row, TimeZoneInfo zone)
+    {
+        string spoken = row.AccessibilityLabel(zone);
+        if (AutomationProperties.GetName(drawn.Target) != spoken) AutomationProperties.SetName(drawn.Target, spoken);
+    }
+
+    /// <summary>
+    /// The popover takes the new lines only when they changed: an unchanged one
+    /// stays as it is. Under a row drawn again it hangs once the new icon is laid
+    /// out (<see cref="PlaceTooltipWhenSized"/>).
+    /// </summary>
+    private void RefreshPopover()
+    {
+        if (tooltipBlock != null && Popover() is { } popover && Texts(popover.Block) != Texts(tooltipBlock)) PlaceTooltip();
+    }
+
+    /// <summary>
+    /// A change reached 订阅配额 (a reading, a read starting or ending, how the
+    /// subscriptions read; #163, Mac <c>ModernQuotaCard</c>, which only this
+    /// change redraws). With the same frame (<see cref="QuotaClock.Structure"/>)
+    /// a row whose reading changed draws its inside again and its way out, the
+    /// others only take the time, and 「刷新额度」 turns its spinner on or off:
+    /// no row, 「其余 N 个」, box or button is replaced, so the keyboard, Narrator,
+    /// a pointer on a row and its popover stay. A new frame (subscriptions
+    /// enabled or reordered, a pick, the fold's badge) draws the card again.
+    /// </summary>
+    private void RefreshQuotaCard()
+    {
+        // 「显示订阅配额」 off: no card to change (turning it on or off is a settings change that draws the panel).
+        if (!model.ShowQuotaSection)
+        {
+            if (shownQuota != null) Render();
+            return;
+        }
+        if (model.Classic || shownQuota is null || shownQuotaStructure is null)
+        {
+            RenderQuotaCard();
+            return;
+        }
+        var next = model.QuotaDisplay(model.Now);
+        bool foldOpen = quotaFoldOpen || foldMoving, busy = model.QuotasBusy;
+        if (QuotaClock.Structure(next, foldOpen) != shownQuotaStructure)
+        {
+            ShellLog.Write("quota card: new frame, drawing it again");
+            RenderQuotaCard();
+            return;
+        }
+        var zone = TimeZoneInfo.Local;
+        buildingFixedControls = true;
+        foreach (var drawn in quotaClockRows)
+        {
+            if (next.Subscriptions.FirstOrDefault(s => s.Provider == drawn.Provider) is not { } row) continue;
+            string content = QuotaClock.RowContent(row, busy);
+            if (content != drawn.Content) RedrawRowInside(drawn, row, content);
+            else MovePaces(drawn, row);
+            Speak(drawn, row, zone);
+        }
+        buildingFixedControls = false;
+        ShapeRefreshButton(next);
+        // 「其余 N 个」 reads what its rows say (a paused read among them, a stale one) on the same button.
+        if (quotaFoldButton is { } foldButton && next.Overview.Remainder is { } fold)
+            AutomationProperties.SetName(foldButton, fold.AccessibilityLabel);
+        shownQuota = next;
+        shownQuotaShape = QuotaClock.Shape(next, busy, foldOpen);
+        RefreshPopover();
+    }
+
+    /// <summary>A row's inside and its way out drawn again for its new reading, inside the row's own control.</summary>
+    private void RedrawRowInside(QuotaRowParts drawn, QuotaSubscriptionDisplay row, string content)
+    {
+        var inside = RowInside(row, drawn.Reach, out var tile, out var paces);
+        drawn.Row.Children.RemoveAt(0);
+        drawn.Row.Children.Insert(0, inside);
+        if (quotaRows.TryGetValue(drawn.Provider, out var entry)) quotaRows[drawn.Provider] = (entry.Row, tile, entry.Layer);
+        // A way out that had the keyboard hands it to the new one (or to the row, when the way out went).
+        var focus = drawn.Fix?.FocusState ?? FocusState.Unfocused;
+        if (drawn.Fix != null) drawn.Holder.Children.Remove(drawn.Fix);
+        drawn.Fix = FixButton(row, drawn.Reach);
+        if (drawn.Fix != null) drawn.Holder.Children.Add(drawn.Fix);
+        // 「重试」 waits while quotas read: the keyboard goes to the row meanwhile, not to a disabled button.
+        if (focus != FocusState.Unfocused) (drawn.Fix is { IsEnabled: true } fix ? fix : drawn.Target).Focus(focus);
+        drawn.Paces = paces;
+        drawn.Content = content;
     }
 
     /// <summary>A built block's words, in order, to tell whether a popover changed.</summary>
