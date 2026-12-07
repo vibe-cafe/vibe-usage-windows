@@ -35,6 +35,13 @@ internal sealed partial class PanelWindow
     private Provider? hoveredQuotaRow;
     /// <summary>Whose popover is up: a row, or the first folded row for the 「其余 N 个」 popover.</summary>
     private Provider? quotaFloat;
+    /// <summary>
+    /// Which popover that is: 「其余 N 个」's summary (true) or the row's own (false). Said
+    /// outright by whoever hangs it, since while the box opens or closes the first folded
+    /// row is laid out in the card and its owner alone no longer tells; null (a CI scene's
+    /// preset) decides by whether the owner is a row of the card.
+    /// </summary>
+    private bool? quotaSummary;
     private bool quotaFoldOpen;
     private QuotaPanelDisplay? shownQuota;
     private readonly Canvas overlay = new() { IsHitTestVisible = false };
@@ -58,7 +65,7 @@ internal sealed partial class PanelWindow
         quotaFoldAnchor = quotaFoldRow = null;
         hoverBand = selectBand = null;
         quotaUnderlay = new Canvas { IsHitTestVisible = false };
-        if (quota.Overview.Remainder == null) quotaFoldOpen = false;
+        if (quota.Overview.Remainder == null) quotaFoldOpen = foldMoving = false;
         UIElement body = quota.IsEmpty ? QuotaEmpty() : QuotaRows(quota);
         return CardFrame("订阅配额", body, quota.IsEmpty ? null : RefreshButton(quota), quotaUnderlay);
     }
@@ -141,11 +148,14 @@ internal sealed partial class PanelWindow
         if (overview.Remainder is { } fold)
         {
             stack.Children.Add(new Grid { Height = gap });
-            stack.Children.Add(FoldRow(fold));
-            if (quotaFoldOpen)
+            stack.Children.Add(FoldRow(fold, gap));
+            foldBox = null;
+            if (quotaFoldOpen || foldMoving)
             {
                 // The folded rows in a box sunk into the card, reaching 8 DIP past the rows on both sides.
-                var box = new Grid { Margin = new Thickness(-8, 4, -8, 0) };
+                // Opening or closing, the box takes the height on screen and clips its rows.
+                // Closing, it takes no pointer: a row shrinking away hangs no popover.
+                var box = new Grid { Margin = new Thickness(-8, 4, -8, 0), IsHitTestVisible = quotaFoldOpen };
                 var layer = new Canvas { IsHitTestVisible = false };
                 var rows = new StackPanel { Margin = new Thickness(8, 6, 8, 6) };
                 for (int i = 0; i < fold.HiddenRows.Count; i++)
@@ -156,7 +166,11 @@ internal sealed partial class PanelWindow
                 box.Children.Add(Disclosure.InsetWell());
                 box.Children.Add(layer);
                 box.Children.Add(rows);
+                box.SizeChanged += (_, e) => box.Clip = foldMoving ? new RectangleGeometry { Rect = new Rect(0, 0, e.NewSize.Width, e.NewSize.Height) } : null;
                 stack.Children.Add(box);
+                foldBox = box;
+                foldProviders = fold.Providers;
+                ShapeFoldBox();
             }
         }
         else
@@ -283,12 +297,12 @@ internal sealed partial class PanelWindow
             quotaHoverByKeyboard = keyboard;
             hoveredQuotaRow = provider;
             quotaFloat = provider;
+            quotaSummary = false;
             Note("hover row-" + provider, "");
             HideBand(ref hoverBand);
             // The selected row keeps its own, brighter band.
             if (selectable && shownQuota?.Selected != provider) ShowRowBand(provider, ref hoverBand, 0.06);
             PlaceTooltip();
-            if (tooltipBlock != null) Note("popover row-" + provider, "");
         }
         void Leave()
         {
@@ -313,7 +327,7 @@ internal sealed partial class PanelWindow
     {
         if (quotaHoverByKeyboard) return;
         FrameworkElement? area = hoveredQuotaRow is { } lit && quotaRows.TryGetValue(lit, out var entry) ? entry.Row
-            : quotaFloat is { } owner && !quotaRows.ContainsKey(owner) ? quotaFoldRow : null;
+            : quotaFloat is { } owner && IsSummary(owner) ? quotaFoldRow : null;
         if (area == null || area.XamlRoot == null || area.ActualWidth <= 0) return;
         Rect r;
         try
@@ -492,12 +506,15 @@ internal sealed partial class PanelWindow
     /// the folded subscriptions' marks. A click opens the box under it;
     /// pointing at it while folded shows what is inside.
     /// </summary>
-    private Button FoldRow(QuotaRemainder fold)
+    private Button FoldRow(QuotaRemainder fold, double gap)
     {
         bool open = quotaFoldOpen;
         var g = new Grid { Width = CardContentWidth, Height = Disclosure.RowHeight, Background = Theme.Transparent };
         var name = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Width = NameWidth, Height = Disclosure.RowHeight, HorizontalAlignment = HorizontalAlignment.Left };
         var chevron = Disclosure.Chevron(open, Theme.Secondary);
+        if (foldMoving) Disclosure.Turn(chevron, foldOpacity);
+        foldChevron = chevron;
+        foldClosedParts.Clear();
         name.Children.Add(chevron);
         var count = Theme.Block(
             Theme.R("其余 ", 13, Face.Text, Wt.Medium),
@@ -505,24 +522,29 @@ internal sealed partial class PanelWindow
             Theme.R(" 个", 13, Face.Text, Wt.Medium));
         count.Foreground = Theme.Secondary;
         name.Children.Add(Sized(Theme.AtBaseline(count, Theme.BaselineIn(Disclosure.RowHeight, (13, Face.Text), (13, Face.Mono))), Disclosure.RowHeight));
-        if (!open && fold.BadgeAttention is { } attention)
+        // Folded, the badge and the marks; they fade out as the box opens and back in as it closes.
+        bool closedParts = !open || foldMoving;
+        if (closedParts && fold.BadgeAttention is { } attention)
         {
             var badge = CornerBadge(attention, Theme.Transparent);
             badge.VerticalAlignment = VerticalAlignment.Center;
             name.Children.Add(badge);
+            foldClosedParts.Add(badge);
         }
         g.Children.Add(name);
-        if (!open)
+        if (closedParts)
         {
             var marks = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(NameWidth, 0, 0, 0) };
             foreach (var p in fold.Providers) marks.Children.Add(QuotaIcons.Glyph(p, 14, Theme.Tertiary));
             g.Children.Add(marks);
+            foldClosedParts.Add(marks);
         }
+        foreach (var part in foldClosedParts) part.Opacity = foldMoving ? 1 - foldOpacity : 1;
         quotaFoldAnchor = name;
         quotaFoldRow = g;
         var first = fold.Providers[0];
         bool Live() => ReferenceEquals(quotaFoldRow, g);
-        bool Showing() => quotaFloat == first && !quotaRows.ContainsKey(first);
+        bool Showing() => quotaFloat == first && IsSummary(first);
         void Show(bool keyboard)
         {
             if (!Live() || quotaFoldOpen) return;
@@ -530,16 +552,16 @@ internal sealed partial class PanelWindow
             hoveredQuotaRow = null;
             HideBand(ref hoverBand);
             quotaFloat = first;
+            quotaSummary = true;
             Note("hover fold", "");
             PlaceTooltip();
-            if (tooltipBlock != null) Note("popover fold", "");
         }
         var b = Bare(g, "fold", fold.AccessibilityLabel, () =>
         {
-            quotaFoldOpen = !quotaFoldOpen;
+            // Put the summary away first: once the rows are rebuilt, the first folded one is a row
+            // of the card and the summary's owner would hang that row's popover instead.
             if (Showing()) HideTooltip();
-            ShellLog.Write($"quota fold {(quotaFoldOpen ? "opened" : "closed")}");
-            Render();
+            ToggleFold(fold, gap);
         }, on =>
         {
             // A plain button on the Mac: the words keep their colour; pointing shows what is folded.
@@ -550,6 +572,133 @@ internal sealed partial class PanelWindow
         b.GotFocus += (_, _) => { if (b.FocusState == FocusState.Keyboard) Show(true); };
         b.LostFocus += (_, _) => { if (Live() && Showing() && quotaHoverByKeyboard) HideTooltip(); };
         return b;
+    }
+
+    // -- opening and closing 「其余 N 个」 (Mac ModernDisclosureBox on ModernPanelMotion.disclosure) -------
+
+    /// <summary>The box opens or closes on the disclosure spring; its height (with its 4 DIP margin) on screen.</summary>
+    private bool foldMoving;
+    private double foldFrom, foldTo, foldNow, foldNatural, foldOpacity = 1;
+    private Grid? foldBox;
+    private Canvas? foldChevron;
+    private readonly List<FrameworkElement> foldClosedParts = [];
+    private IReadOnlyList<Provider> foldProviders = [];
+
+    /// <summary>The open box's height with its 4 DIP margin: every row is 28 DIP, so it needs no measuring.</summary>
+    private static double FoldExtent(QuotaRemainder fold, double gap) =>
+        4 + 6 + 6 + fold.HiddenRows.Count * RowHeight + (fold.HiddenRows.Count - 1) * gap;
+
+    /// <summary>
+    /// A click on 「其余 N 个」: the box grows from (or shrinks to) nothing while
+    /// the panel's far edge moves the same way (<c>FlyoutController</c>),
+    /// so the rows above it move with the panel's top and the rest stays put;
+    /// it fades in as it opens. A second click while moving turns back from
+    /// where it is.
+    /// </summary>
+    private void ToggleFold(QuotaRemainder fold, double gap)
+    {
+        bool expand = !quotaFoldOpen;
+        BeginDisclosure(DisclosureKind.Fold);
+        foldNatural = FoldExtent(fold, gap);
+        foldFrom = foldMoving ? foldNow : (quotaFoldOpen ? foldNatural : 0);
+        if (!foldMoving) foldOpacity = expand ? 0 : 1;
+        foldTo = expand ? foldNatural : 0;
+        foldNow = foldFrom;
+        foldMoving = true;
+        quotaFoldOpen = expand;
+        ShellLog.Write($"quota fold {(expand ? "opened" : "closed")}");
+        Render();
+        DetailsToggled?.Invoke(DisclosureKind.Fold, expand);
+    }
+
+    /// <summary>The box at the height and opacity on screen: its margin opens with it, so nothing moves by a step.</summary>
+    private void ShapeFoldBox()
+    {
+        if (foldBox is not { } box) return;
+        if (!foldMoving)
+        {
+            box.Height = double.NaN;
+            box.Margin = new Thickness(-8, 4, -8, 0);
+            box.Opacity = 1;
+            return;
+        }
+        double share = foldNatural > 0 ? Math.Clamp(foldNow / foldNatural, 0, 1) : 0;
+        double margin = 4 * share;
+        box.Margin = new Thickness(-8, margin, -8, 0);
+        box.Height = Math.Max(0, foldNow - margin);
+        box.Opacity = foldOpacity;
+    }
+
+    /// <summary>A frame: the box's height on the spring's way, its opacity, the chevron's turn, the folded marks fading the other way.</summary>
+    private void PaintFold(double opacity, double progress)
+    {
+        foldNow = Math.Max(0, foldFrom + (foldTo - foldFrom) * progress);
+        foldOpacity = opacity;
+        ShapeFoldBox();
+        Disclosure.Turn(foldChevron, opacity);
+        foreach (var part in foldClosedParts) part.Opacity = 1 - opacity;
+    }
+
+    /// <summary>Settled: open, the box takes its own height again; closed, it leaves the card, and its rows with it.</summary>
+    private void FinishFold()
+    {
+        if (!foldMoving) return;
+        foldMoving = false;
+        foldOpacity = 1;
+        Disclosure.Turn(foldChevron, quotaFoldOpen ? 1 : 0);
+        if (quotaFoldOpen)
+        {
+            // Open, the row has no badge or marks (as a redraw would build it).
+            foreach (var part in foldClosedParts) (part.Parent as Microsoft.UI.Xaml.Controls.Panel)?.Children.Remove(part);
+            foldClosedParts.Clear();
+            if (foldBox != null) foldBox.Clip = null;
+            ShapeFoldBox();
+            return;
+        }
+        foreach (var part in foldClosedParts) part.Opacity = 1;
+        (foldBox?.Parent as Microsoft.UI.Xaml.Controls.Panel)?.Children.Remove(foldBox);
+        foldBox = null;
+        // The light under a row that left with the box goes with it; one of the rows above keeps its own.
+        if (hoveredQuotaRow is { } lit && foldProviders.Contains(lit))
+        {
+            hoveredQuotaRow = null;
+            HideBand(ref hoverBand);
+        }
+        foreach (var p in foldProviders) quotaRows.Remove(p);
+        // The summary (the first folded subscription's) stays, hung under 「其余」 again; a popover
+        // of another row that left with the box goes with it.
+        if (quotaFloat is { } owner && foldProviders.Contains(owner))
+        {
+            if (IsSummary(owner)) PlaceTooltip();
+            else HideTooltip();
+        }
+    }
+
+    /// <summary>
+    /// A row of the card that stays: closing, the folded rows are still laid out while the
+    /// box shrinks away, but they are leaving. The first folded subscription owns
+    /// 「其余 N 个」's summary, so while it leaves its popover is the summary, not its row's.
+    /// </summary>
+    private bool InCard(Provider provider) =>
+        quotaRows.ContainsKey(provider) && !(foldMoving && !quotaFoldOpen && foldProviders.Contains(provider));
+
+    /// <summary>The popover owned by <paramref name="owner"/> is 「其余 N 个」's summary (<see cref="quotaSummary"/>).</summary>
+    private bool IsSummary(Provider owner) => quotaSummary ?? !InCard(owner);
+
+    /// <summary>
+    /// What the box will still add (or take away) by the end of its motion, for the panel's
+    /// target height; right after a measure, from the height it was laid out at (its margin
+    /// included), so the target does not flicker by a rounded pixel from frame to frame.
+    /// </summary>
+    private double FoldPendingHeight => !foldMoving ? 0 : foldTo - (foldBox is { Parent: not null } box ? box.DesiredSize.Height : foldNow);
+
+    /// <summary>A real open: the box is closed and still.</summary>
+    private void ResetFold()
+    {
+        quotaFoldOpen = false;
+        foldMoving = false;
+        foldNow = 0;
+        foldOpacity = 1;
     }
 
     // -- the band under a hovered or selected row ------------------------------------------------
@@ -592,6 +741,7 @@ internal sealed partial class PanelWindow
     private void HideTooltip()
     {
         quotaFloat = null;
+        quotaSummary = null;
         RemoveTooltipBlock();
     }
 
@@ -605,8 +755,10 @@ internal sealed partial class PanelWindow
     /// Hangs the popover 6 DIP under the row's icon (or under 「其余 N 个」),
     /// its left edge 10 DIP left of the icon but no further than 8 DIP past
     /// the card's text edge (Mac <c>ModernQuotaPopover</c>); above the icon
-    /// when the panel's bottom is too close. A row on screen shows its own
-    /// popover; a folded one shows the fold's.
+    /// when the panel's bottom is too close. Which one is <see cref="quotaSummary"/>'s:
+    /// a row's own, only while it is a row of the card that stays (not folded, not
+    /// leaving with a closing box); 「其余 N 个」's summary, only while the box is
+    /// closed or closing. Otherwise nothing hangs.
     /// </summary>
     private void PlaceTooltip()
     {
@@ -614,16 +766,20 @@ internal sealed partial class PanelWindow
         if (quotaFloat is not { } owner || shownQuota is not { } quota) return;
         FrameworkElement anchor;
         FrameworkElement block;
+        string kind;
         var row = quota.Subscriptions.FirstOrDefault(s => s.Provider == owner);
-        if (row != null && quotaRows.TryGetValue(owner, out var entry))
+        bool summary = IsSummary(owner);
+        if (!summary && row != null && InCard(owner) && quotaRows.TryGetValue(owner, out var entry))
         {
             anchor = entry.Tile;
             block = RowPopover(row);
+            kind = "popover row-" + owner;
         }
-        else if (quota.Overview.Remainder is { } fold && quotaFoldAnchor != null && !quotaFoldOpen)
+        else if (summary && quota.Overview.Remainder is { } fold && owner == fold.Providers[0] && quotaFoldAnchor != null && !quotaFoldOpen)
         {
             anchor = quotaFoldAnchor;
             block = FoldPopover(fold);
+            kind = "popover fold";
         }
         else return;
         if (anchor.XamlRoot == null || anchor.ActualWidth <= 0) return;
@@ -646,6 +802,7 @@ internal sealed partial class PanelWindow
         Canvas.SetTop(block, Math.Round(y));
         overlay.Children.Add(block);
         tooltipBlock = block;
+        Note(kind, "");
     }
 
     /// <summary>The raised block every popover sits on (RecentUsageBlockBackground, 8 DIP corners).</summary>

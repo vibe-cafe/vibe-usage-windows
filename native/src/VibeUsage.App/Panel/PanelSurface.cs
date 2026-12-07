@@ -183,24 +183,70 @@ internal sealed partial class PanelWindow
 
     public void EnableCard(bool enable) => surface.IsHitTestVisible = enable;
 
+    /// <summary>Which disclosure the card is moving for: 「› 详情」 or 「› 其余 N 个」.</summary>
+    private DisclosureKind disclosure;
+    /// <summary>「› 详情」's chevron as last drawn, turned with the box.</summary>
+    private Canvas? detailsChevron;
+
+    /// <summary>
+    /// One disclosure starts. Another one still moving takes its end state at
+    /// once (its content only; the card carries on from where it is on screen).
+    /// </summary>
+    private void BeginDisclosure(DisclosureKind kind)
+    {
+        if (disclosure != DisclosureKind.None && disclosure != kind) FinishDisclosureContent(disclosure);
+        disclosure = kind;
+    }
+
     private void ToggleDetails()
     {
         bool expand = !model.Panel.DetailsExpanded;
+        BeginDisclosure(DisclosureKind.Details);
         retainDetails = !expand;
         scrollAtFold = scroller.VerticalOffset;
         detailHost.IsHitTestVisible = expand;
         model.ToggleDetails();
-        DetailsToggled?.Invoke(expand);
+        DetailsToggled?.Invoke(DisclosureKind.Details, expand);
     }
 
-    public void PaintDetails(double opacity, double progress)
+    /// <summary>
+    /// A frame of the disclosure: the box's opacity and the chevron follow
+    /// <paramref name="opacity"/> (0 closed, 1 open); <paramref name="progress"/>
+    /// is the spring's way from the start to the end (it may pass 1 a little),
+    /// <paramref name="cardShare"/> the card's own way, which stops early where
+    /// the work area caps it.
+    /// </summary>
+    public void PaintDisclosure(double opacity, double progress, double cardShare)
     {
-        detailHost.Opacity = opacity;
-        if (retainDetails && scrollAtFold > 0) scroller.ChangeView(null, scrollAtFold * (1 - progress), null, true);
+        switch (disclosure)
+        {
+            case DisclosureKind.Details:
+                detailHost.Opacity = opacity;
+                Disclosure.Turn(detailsChevron, opacity);
+                // Folding away, the scroll comes back to the top as the card shrinks onto it.
+                if (retainDetails && scrollAtFold > 0) scroller.ChangeView(null, scrollAtFold * (1 - Math.Clamp(cardShare, 0, 1)), null, true);
+                break;
+            case DisclosureKind.Fold:
+                PaintFold(opacity, progress);
+                break;
+        }
     }
 
-    public void FinishDetails()
+    public void FinishDisclosure()
     {
+        var kind = disclosure;
+        disclosure = DisclosureKind.None;
+        FinishDisclosureContent(kind);
+    }
+
+    private void FinishDisclosureContent(DisclosureKind kind)
+    {
+        if (kind == DisclosureKind.Fold)
+        {
+            FinishFold();
+            return;
+        }
+        if (kind != DisclosureKind.Details) return;
         if (!model.Panel.DetailsExpanded)
         {
             DetachDetails();
@@ -209,5 +255,6 @@ internal sealed partial class PanelWindow
         retainDetails = false;
         detailHost.Opacity = 1;
         detailHost.IsHitTestVisible = true;
+        Disclosure.Turn(detailsChevron, model.Panel.DetailsExpanded ? 1 : 0);
     }
 }

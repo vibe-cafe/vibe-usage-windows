@@ -36,6 +36,8 @@ internal sealed partial class PanelWindow
     /// <summary>The drawn peak label in the curve's coordinates; empty when none is drawn.</summary>
     private RectangleF peakLabel;
     private FrameworkElement? usageFloat;
+    /// <summary>What <see cref="usageFloat"/> hangs from: its anchor and the offset from the anchor's top left.</summary>
+    private (FrameworkElement Anchor, double X, double Y)? usageFloatAt;
     private readonly UsageNumberRoll usageRoll = new();
 
     /// <summary>
@@ -60,12 +62,35 @@ internal sealed partial class PanelWindow
         Canvas.SetTop(block, Math.Round(at.Y + y));
         overlay.Children.Add(block);
         usageFloat = block;
+        usageFloatAt = (anchor, x, y);
     }
 
     private void HideUsageFloat()
     {
         if (usageFloat != null) overlay.Children.Remove(usageFloat);
         usageFloat = null;
+        usageFloatAt = null;
+    }
+
+    /// <summary>
+    /// After a layout pass: the block stays on its anchor when the anchor moves under a
+    /// still pointer (「› 其余 N 个」 opening or closing above the curve). Same values set
+    /// again change nothing, so this does not lay out again.
+    /// </summary>
+    private void FollowUsageFloat()
+    {
+        if (usageFloat is not { } block || usageFloatAt is not { } spot || spot.Anchor.XamlRoot == null) return;
+        Point at;
+        try
+        {
+            at = spot.Anchor.TransformToVisual(root).TransformPoint(new Point(0, 0));
+        }
+        catch (ArgumentException)
+        {
+            return;
+        }
+        Canvas.SetLeft(block, Math.Round(at.X + spot.X));
+        Canvas.SetTop(block, Math.Round(at.Y + spot.Y));
     }
 
     private UIElement UsageCard(DateTimeOffset now)

@@ -30,6 +30,10 @@ function Wait-UpdateControl([string]$Pattern, [string]$Window = 'Vibe Usage 设�
     throw "Missing $Pattern in $Window after 25 s: $controls"
 }
 function Press-UpdateControl([string]$Name) {
+    # While a preference is saved the channel and the switch are disabled (SavingUpdatePreference):
+    # pressing 预览版 right after 自动检查更新 met a disabled control. Wait until the control (not
+    # its label or caption text, which reads enabled either way) is enabled.
+    Wait-UpdateControl "^(?!Text\t)[^\t]+\t$([regex]::Escape($Name))\t(?:[^\t]+\t){4}True\t"
     if ((Invoke-Settings $Name) -notin 'selected','invoked','toggled') { throw "Cannot operate $Name" }
 }
 function Wait-InstallAction([string]$Version) {

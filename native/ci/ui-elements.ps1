@@ -25,16 +25,25 @@ $cond = New-Object System.Windows.Automation.AndCondition(
     (New-Object System.Windows.Automation.PropertyCondition($A::ProcessIdProperty, $ProcessId)),
     (New-Object System.Windows.Automation.PropertyCondition($A::NameProperty, $WindowName)))
 $lines = New-Object System.Collections.Generic.List[string]
+$gone = 0
 foreach ($w in $A::RootElement.FindAll($scope::Children, $cond)) {
     foreach ($e in $w.FindAll($scope::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
-        $c = $e.Current
-        if (-not $c.Name) { continue }
-        $r = $c.BoundingRectangle
-        if ($r.IsEmpty) { continue }
-        # One element per line: a name's own line breaks are written as \n.
-        $name = $c.Name.Replace("`r", '').Replace("`n", '\n')
-        $lines.Add(("{0}`t{1}`t{2}`t{3}`t{4}`t{5}`t{6}`t{7}`t{8}" -f $c.ControlType.ProgrammaticName.Replace('ControlType.', ''), $name,
-            [int]$r.X, [int]$r.Y, [int]$r.Width, [int]$r.Height, $c.IsEnabled, $c.IsKeyboardFocusable, $c.ItemStatus))
+        # A redraw can replace an element between the walk and reading it: its properties
+        # come back empty or it is no longer available. Skip it; the rest is still a read.
+        try {
+            $c = $e.Current
+            if (-not $c.Name) { continue }
+            if (-not $c.ControlType -or -not $c.ControlType.ProgrammaticName) { $gone++; continue }
+            $r = $c.BoundingRectangle
+            if ($r.IsEmpty) { continue }
+            # One element per line: a name's own line breaks are written as \n.
+            $name = $c.Name.Replace("`r", '').Replace("`n", '\n')
+            $lines.Add(("{0}`t{1}`t{2}`t{3}`t{4}`t{5}`t{6}`t{7}`t{8}" -f $c.ControlType.ProgrammaticName.Replace('ControlType.', ''), $name,
+                [int]$r.X, [int]$r.Y, [int]$r.Width, [int]$r.Height, $c.IsEnabled, $c.IsKeyboardFocusable, $c.ItemStatus))
+        } catch [System.Windows.Automation.ElementNotAvailableException] {
+            $gone++
+        }
     }
 }
+if ($gone) { [Console]::Error.WriteLine("skipped $gone element(s) replaced during the read") }
 [System.IO.File]::WriteAllLines($OutFile, $lines, (New-Object System.Text.UTF8Encoding($false)))
