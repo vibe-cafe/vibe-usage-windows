@@ -243,6 +243,8 @@ internal sealed partial class PanelWindow
         RefreshStrip(input);
         if (model.Panel.DetailsExpanded) RefreshDetailsBox(now);
         RefreshMenu();
+        // A CI scene's second period waits for the first's figures, which may arrive in place too.
+        ApplyPendingSwitch();
     }
 
     // -- the four figures ------------------------------------------------------------------------
@@ -289,15 +291,17 @@ internal sealed partial class PanelWindow
         }
         strip.Opacity = input.Faded ? 0.38 : 1;
 
-        // A hover that was on before this redraw (or a CI scene's) shows again once laid out.
-        if (hoveredFigure is { } pointed && input.Figures != null && !input.Faded)
+        // A hover that was on before this redraw (or a CI scene's) shows again once laid out, with
+        // the figures the strip shows then (a reading may have changed them in place meanwhile).
+        if (hoveredFigure is { } && input.Figures != null && !input.Faded)
         {
             bool shown = false;
             strip.SizeChanged += (_, _) =>
             {
                 if (shown) return;
                 shown = true;
-                ShowFigureHover(strip, pointed, input.Hero, input.Figures, input.Activity, input.HeroEmpty);
+                if (ReferenceEquals(usageStrip, strip) && hoveredFigure is { } pointed && stripShown is { Figures: { } figures, Faded: false } now)
+                    ShowFigureHover(strip, pointed, now.Hero, figures, now.Activity, now.HeroEmpty);
             };
         }
         return strip;

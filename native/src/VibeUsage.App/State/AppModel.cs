@@ -152,7 +152,14 @@ internal sealed partial class AppModel : IDisposable
                 NotifyChanged(SettingsAreas(first, before, SettingsDrawn()) | (HeaderDrawn() != header ? PanelArea.Header : PanelArea.None));
             }));
         watches.Add(await backend.WatchAsync(backend.CachedUsageAsync,
-            e => e is BackendEvent.UsageChanged u ? (true, u.Value) : (false, null), u => Set(() => { ReceiveUsage(u); LogUsage(u); }, PanelArea.UsageData)));
+            e => e is BackendEvent.UsageChanged u ? (true, u.Value) : (false, null), u =>
+            {
+                if (disposed) return;
+                // Only a reading the panel takes reaches it; the tray's tooltip hears every one.
+                bool shown = ReceiveUsage(u);
+                LogUsage(u);
+                NotifyChanged(shown ? PanelArea.UsageData : PanelArea.None);
+            }));
         ApplyStatus(await backend.GetAppStatusAsync());
         ShellLog.Write($"status: linked={Status!.Configured}");
         NotifyChanged();

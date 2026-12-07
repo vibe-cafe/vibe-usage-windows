@@ -189,7 +189,6 @@ internal sealed partial class PanelWindow
         return new RecentUsageFigures(null, activity.Loading ? null : activity.Report?.Summary, model.Panel).WorkTimeText;
     }
 
-    /// <summary>模型分布 | Token 构成 over 终端分布 | 工具分布: 16 DIP and a rule between the columns, 14 DIP and a rule between the rows.</summary>
     /// <summary>The figures the distributions draw, their phase, whether they are faded (a new period loading) and the metric.</summary>
     private (UsageDisplaySnapshot? Snapshot, DetailsPhase Phase, bool Stale, Metric Metric) DetailsInput(DateTimeOffset now)
     {
@@ -204,6 +203,7 @@ internal sealed partial class PanelWindow
         return (snapshot, phase, figures.State == FiguresState.Faded, model.Panel.DistributionMetric);
     }
 
+    /// <summary>模型分布 | Token 构成 over 终端分布 | 工具分布: 16 DIP and a rule between the columns, 14 DIP and a rule between the rows.</summary>
     private Grid DetailsGrid(DateTimeOffset now)
     {
         var (snapshot, phase, stale, metric) = DetailsInput(now);

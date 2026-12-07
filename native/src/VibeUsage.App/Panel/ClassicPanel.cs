@@ -356,8 +356,9 @@ internal sealed partial class PanelWindow
     /// <summary>
     /// A change reached these parts of the classic panel (#163; the frozen
     /// Tauri panel re-rendered through React, which changes only what differs):
-    /// the header drawn again, the quotas drawn again alone, the footer in place.
-    /// Its usage part, and anything wider, draws the whole classic panel as before.
+    /// the header drawn again, the quotas drawn again alone, the footer in place,
+    /// a usage reading's usage part drawn again alone (<see cref="RefreshClassicUsage"/>).
+    /// A new usage selection, and anything wider, draws the whole classic panel as before.
     /// </summary>
     private void RefreshClassic(PanelArea area)
     {

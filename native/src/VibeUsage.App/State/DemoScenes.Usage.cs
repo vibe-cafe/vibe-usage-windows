@@ -43,8 +43,8 @@ public sealed partial record DemoScene
     /// <summary>
     /// The backend syncs on its own 20 s after the panel first opened (as its schedule would,
     /// no control used); every sync ends with the panel's usage read again (as the real one
-    /// does), and this scene's answer spends 10 % more (CI: a reading that changes the figures
-    /// in place, #163).
+    /// does), and this scene's answer spends 10 % more than the one before (CI: a reading that
+    /// changes the figures in place, #163).
     /// </summary>
     public bool SyncMovesUsage { get; init; }
 }

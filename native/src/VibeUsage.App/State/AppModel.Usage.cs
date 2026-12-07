@@ -326,15 +326,17 @@ internal sealed partial class AppModel
     // -- reads ----------------------------------------------------------------------------
 
     /// <summary>A usage result from the backend's event or the start-up cache: it counts for the read waiting on it, or the selection.</summary>
-    private void ReceiveUsage(UsageSnapshot? snapshot)
+    /// <returns>Whether the figures took it (the panel then shows it).</returns>
+    private bool ReceiveUsage(UsageSnapshot? snapshot)
     {
-        if (snapshot == null) return;
+        if (snapshot == null) return false;
         var read = ReadForEvent(snapshot.Query, snapshot.Context);
-        if (snapshot.Context != null && read == null) return;
+        if (snapshot.Context != null && read == null) return false;
         waitingForStartupUsage = false;
-        if (read != null) Accept(read, snapshot.Data);
-        else if (Panel.Range.Period == Period.Today && CoversToday(snapshot.Query))
+        if (read != null) return Accept(read, snapshot.Data);
+        if (Panel.Range.Period == Period.Today && CoversToday(snapshot.Query))
             todayTray = (KeyFor(UsageRange.Today, Now), UnfilteredTotal(snapshot.Data, UsageRange.Today));
+        return false;
     }
 
     // Either a rolling day or a read from an earlier midnight covers today.

@@ -79,7 +79,7 @@ internal sealed class DemoData
     private string? selectedTab;
     private UsageQuery? firstUsageRead;
     private JsonElement? cachedUsage;
-    private int linkStarts, installStarts, refreshesDone;
+    private int linkStarts, installStarts, refreshesDone, usageResyncs;
     private bool autoSyncStarted;
     private readonly TaskCompletionSource<JsonElement> delayedCode = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -426,8 +426,12 @@ internal sealed class DemoData
         if (cachedUsage is not { } cached) return null;
         var snapshot = JsonNode.Parse(cached.GetRawText())!.AsObject();
         if (scene.SyncMovesUsage && snapshot["data"]?["buckets"] is JsonArray buckets)
+        {
+            double factor;
+            lock (gate) factor = Math.Pow(1.1, ++usageResyncs);
             foreach (var bucket in buckets.OfType<JsonObject>())
-                if (bucket["estimatedCost"] is JsonValue cost) bucket["estimatedCost"] = Math.Round(cost.GetValue<double>() * 1.1, 6);
+                if (bucket["estimatedCost"] is JsonValue cost) bucket["estimatedCost"] = Math.Round(cost.GetValue<double>() * factor, 6);
+        }
         return Typed(snapshot, b => b.CachedUsageAsync());
     }
 
