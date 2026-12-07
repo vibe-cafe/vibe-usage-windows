@@ -20,7 +20,9 @@ internal static class QuotaClock
     /// (a window passed its reset, a pace alert came or went), the card is drawn
     /// again, as for a new reading.
     /// </summary>
-    public static string Shape(QuotaPanelDisplay display, bool busy)
+    /// <param name="foldOpen">The box under 「其余 N 个」 is drawn: its rows count like the others;
+    /// folded, only which subscriptions it holds and its badge are drawn.</param>
+    public static string Shape(QuotaPanelDisplay display, bool busy, bool foldOpen)
     {
         var s = new StringBuilder();
         s.Append(display.IsEmpty).Append('|').Append(display.Selectable).Append('|').Append(display.Selected)
@@ -28,8 +30,9 @@ internal static class QuotaClock
         foreach (var row in display.Overview.Rows) Row(s, row);
         if (display.Overview.Remainder is { } fold)
         {
-            s.Append("fold ").Append(fold.BadgeAttention).Append(' ').Append(fold.SlotCount).Append('|');
-            foreach (var row in fold.HiddenRows) Row(s, row);
+            s.Append("fold ").Append(fold.BadgeAttention).Append(' ').Append(string.Join(",", fold.Providers)).Append('|');
+            if (foldOpen)
+                foreach (var row in fold.HiddenRows) Row(s, row);
         }
         return s.ToString();
     }

@@ -61,7 +61,7 @@ internal sealed partial class PanelWindow
     private UIElement QuotaCard(QuotaPanelDisplay quota)
     {
         shownQuota = quota;
-        shownQuotaShape = QuotaClock.Shape(quota, model.QuotasBusy);
+        shownQuotaShape = QuotaClock.Shape(quota, model.QuotasBusy, quotaFoldOpen || foldMoving);
         quotaClockRows.Clear();
         quotaRows.Clear();
         quotaFoldAnchor = quotaFoldRow = null;
@@ -828,7 +828,7 @@ internal sealed partial class PanelWindow
     {
         if (shownQuota is null || shownQuotaShape is null) return true;
         var next = model.QuotaDisplay(now);
-        if (QuotaClock.Shape(next, model.QuotasBusy) != shownQuotaShape) return false;
+        if (QuotaClock.Shape(next, model.QuotasBusy, quotaFoldOpen || foldMoving) != shownQuotaShape) return false;
         var zone = TimeZoneInfo.Local;
         foreach (var drawn in quotaClockRows)
         {

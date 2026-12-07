@@ -137,6 +137,33 @@ internal sealed partial class PanelWindow
     }
 
     /// <summary>
+    /// The panel's clock found 订阅配额 in a new shape (a window passed its reset,
+    /// a pace alert came or went): that card alone is drawn again, as a new
+    /// reading draws it; the header, 近期消耗 and the footer stay, so 近期消耗
+    /// stays off the clock. The keyboard and a popover come back as after any rebuild.
+    /// </summary>
+    private void RenderQuotaCard()
+    {
+        if (model.Classic || !model.ShowQuotaSection || fixedCards == 0 || cards.Children.Count <= fixedCards)
+        {
+            Render();
+            return;
+        }
+        var previousKey = focusKey;
+        bool previousKeyboard = focusByKeyboard;
+        buildingFixedControls = true;
+        DetachQuotaRows();
+        var quotaCard = QuotaCard(model.QuotaDisplay(model.Now));
+        UIElement fixedCard = model.Style.SwitchBack ? Vertical(Theme.CardSpacing, StyleBanner(false), quotaCard) : quotaCard;
+        cards.Children.RemoveAt(0);
+        cards.Children.Insert(0, fixedCard);
+        buildingFixedControls = false;
+        RestoreFocus(previousKey, previousKeyboard);
+        if (tooltip != null) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, PlaceTooltip);
+        else HideTooltip();
+    }
+
+    /// <summary>
     /// Registers a control that keeps the keyboard across a rebuild (the
     /// 30 s redraw, a backend event): the key names it by what it is (a
     /// product, an allowance), not by its place, so the same control gets

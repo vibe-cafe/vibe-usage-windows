@@ -285,9 +285,14 @@ if ($agy) {
 Move-Cursor 0 0
 $proc = Start-Scene '07' @('--test-clock-rate=4')
 $opened = [DateTime]::UtcNow
-Key 0x09
-Pump 600
-$before = Elements $proc.Id
+# The keyboard on Codex's row through UI Automation, read back (a Tab would assume the panel got the
+# foreground and the keyboard sat on Claude's row); once more if Windows did not let it through.
+for ($try = 1; $try -le 2; $try++) {
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $proc.Id -WindowName 'Vibe Usage' -Name 'Codex，' -Focus | ForEach-Object { Write-Host "uia focus: $_" }
+    Pump 500
+    $before = Elements $proc.Id
+    if (($before | Where-Object { $_.Focused } | Select-Object -First 1).Name -match '^Codex，') { break }
+}
 New-LogLines | Out-Null
 $wait = 33000 - ([DateTime]::UtcNow - $opened).TotalMilliseconds
 if ($wait -gt 0) { Pump ([int]$wait) }

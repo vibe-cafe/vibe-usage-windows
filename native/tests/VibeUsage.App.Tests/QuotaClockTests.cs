@@ -32,16 +32,16 @@ public class QuotaClockTests
     }
 
     [Theory]
-    [InlineData("01")]
-    [InlineData("04")]
-    [InlineData("07")]
-    public async Task ATickKeepsTheShapeAndMovesTheTriangles(string scene)
+    [InlineData("01", false)]
+    [InlineData("04", false)]
+    [InlineData("07", true)]
+    public async Task ATickKeepsTheShapeAndMovesTheTriangles(string scene, bool foldOpen)
     {
         using var model = await Scene(scene);
         var now = DemoUsage.FixedNow(TimeZoneInfo.Local);
         var before = model.QuotaDisplay(now);
         var after = model.QuotaDisplay(now.AddSeconds(30));
-        Assert.Equal(QuotaClock.Shape(before, model.QuotasBusy), QuotaClock.Shape(after, model.QuotasBusy));
+        Assert.Equal(QuotaClock.Shape(before, model.QuotasBusy, foldOpen), QuotaClock.Shape(after, model.QuotasBusy, foldOpen));
         var moved = before.Subscriptions.Zip(after.Subscriptions)
             .SelectMany(p => QuotaClock.Paces(p.First).Zip(QuotaClock.Paces(p.Second)))
             .Where(p => p.First is double a && p.Second is double b && b > a)
@@ -55,9 +55,9 @@ public class QuotaClockTests
     {
         using var model = await Scene("07");
         var now = DemoUsage.FixedNow(TimeZoneInfo.Local);
-        string shape = QuotaClock.Shape(model.QuotaDisplay(now), model.QuotasBusy);
+        string shape = QuotaClock.Shape(model.QuotaDisplay(now), model.QuotasBusy, foldOpen: true);
         for (int seconds = 10; seconds <= 180; seconds += 10)
-            Assert.Equal(shape, QuotaClock.Shape(model.QuotaDisplay(now.AddSeconds(seconds)), model.QuotasBusy));
+            Assert.Equal(shape, QuotaClock.Shape(model.QuotaDisplay(now.AddSeconds(seconds)), model.QuotasBusy, foldOpen: true));
     }
 
     [Fact]
@@ -68,7 +68,19 @@ public class QuotaClockTests
         var before = model.QuotaDisplay(now);
         var reset = before.Overview.Rows.SelectMany(r => r.RowWindows).Select(m => m.ResetsAt).OfType<DateTimeOffset>().Where(t => t > now).Min();
         var after = model.QuotaDisplay(reset.AddSeconds(1));
-        Assert.NotEqual(QuotaClock.Shape(before, model.QuotasBusy), QuotaClock.Shape(after, model.QuotasBusy));
+        Assert.NotEqual(QuotaClock.Shape(before, model.QuotasBusy, false), QuotaClock.Shape(after, model.QuotasBusy, false));
+    }
+
+    /// <summary>Folded, the box's rows are not drawn: only which subscriptions it holds and its badge count.</summary>
+    [Fact]
+    public async Task FoldedRowsCountOnlyThroughTheFold()
+    {
+        using var model = await Scene("04");
+        var display = model.QuotaDisplay(DemoUsage.FixedNow(TimeZoneInfo.Local));
+        var hidden = display.Overview.Remainder!.HiddenRows.Select(r => r.Provider + " ").ToArray();
+        string folded = QuotaClock.Shape(display, model.QuotasBusy, foldOpen: false), open = QuotaClock.Shape(display, model.QuotasBusy, foldOpen: true);
+        Assert.DoesNotContain(hidden, h => folded.Contains("|" + h));
+        Assert.All(hidden, h => Assert.Contains("|" + h, open));
     }
 
     [Fact]
