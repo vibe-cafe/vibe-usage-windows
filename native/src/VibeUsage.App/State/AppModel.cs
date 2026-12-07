@@ -19,10 +19,16 @@ public enum PanelArea
     Header = 1,
     /// <summary>订阅配额 (the classic quotas): readings, refresh, the enabled subscriptions and how they read.</summary>
     Quotas = 2,
-    /// <summary>近期消耗 (the classic usage part).</summary>
+    /// <summary>近期消耗 (the classic usage part) drawn again: what it shows was chosen anew (a period, filters, the curve's figure, a unit).</summary>
     Usage = 4,
     /// <summary>The footer: the sync line and 「更新数据」.</summary>
     Footer = 8,
+    /// <summary>
+    /// 近期消耗's figures alone: a usage or activity reading arrived or failed (#163; Mac
+    /// <c>ModernRecentUsageBody</c> works the figures out again, its controls stay). Within
+    /// <see cref="Usage"/>, which draws the card again anyway.
+    /// </summary>
+    UsageData = 16,
     All = Header | Quotas | Usage | Footer,
 }
 
@@ -99,12 +105,12 @@ internal sealed partial class AppModel : IDisposable
             if (e is BackendEvent.ExitRequested) ExitRequested?.Invoke();
             if (e is BackendEvent.ShortcutReady shortcut) ReceiveShortcut(shortcut.Value);
             if (e is BackendEvent.ActivityChanged(var activity) && ReadForEvent(activity.Query, activity.Context) is { } read
-                && ReceiveActivity(activity, read)) NotifyChanged(usageOnly: true);
+                && ReceiveActivity(activity, read)) NotifyChanged(PanelArea.UsageData);
             // The reason can name the server; the log keeps only that a read failed.
             if (e is BackendEvent.UsageFailed(var failed) && ReadForEvent(failed.Query, failed.Context) is { } failedRead)
             {
                 ShellLog.Write("usage: read failed");
-                Set(() => { waitingForStartupUsage = false; Fail(failedRead, failed.Error); }, usageOnly: true);
+                Set(() => { waitingForStartupUsage = false; Fail(failedRead, failed.Error); }, PanelArea.UsageData);
             }
         }));
         // A reading reaches the quota card alone (Mac ModernQuotaCard); the sync state the footer alone (Mac ModernSyncStatus).
@@ -146,7 +152,14 @@ internal sealed partial class AppModel : IDisposable
                 NotifyChanged(SettingsAreas(first, before, SettingsDrawn()) | (HeaderDrawn() != header ? PanelArea.Header : PanelArea.None));
             }));
         watches.Add(await backend.WatchAsync(backend.CachedUsageAsync,
-            e => e is BackendEvent.UsageChanged u ? (true, u.Value) : (false, null), u => Set(() => { ReceiveUsage(u); LogUsage(u); }, usageOnly: true)));
+            e => e is BackendEvent.UsageChanged u ? (true, u.Value) : (false, null), u =>
+            {
+                if (disposed) return;
+                // Only a reading the panel takes reaches it; the tray's tooltip hears every one.
+                bool shown = ReceiveUsage(u);
+                LogUsage(u);
+                NotifyChanged(shown ? PanelArea.UsageData : PanelArea.None);
+            }));
         ApplyStatus(await backend.GetAppStatusAsync());
         ShellLog.Write($"status: linked={Status!.Configured}");
         NotifyChanged();

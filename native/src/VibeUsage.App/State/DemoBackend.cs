@@ -79,7 +79,8 @@ internal sealed class DemoData
     private string? selectedTab;
     private UsageQuery? firstUsageRead;
     private JsonElement? cachedUsage;
-    private int linkStarts, installStarts, refreshesDone;
+    private int linkStarts, installStarts, refreshesDone, usageResyncs;
+    private bool autoSyncStarted;
     private readonly TaskCompletionSource<JsonElement> delayedCode = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public DemoData(DemoScenario scenario, DateTimeOffset now, DemoSettingsScene? settings = null)
@@ -176,6 +177,11 @@ internal sealed class DemoData
             cachedUsage = Element(snapshot);
             if (name != "panel_opened") return Task.FromResult(Element(data));
             PublishSafe(fake, new BackendEvent.UsageChanged(Typed(snapshot, b => b.CachedUsageAsync())!));
+            if (scene.SyncMovesUsage && !autoSyncStarted)
+            {
+                autoSyncStarted = true;
+                _ = AutoSync(fake);
+            }
             return Task.FromResult(Element(null));
         }
         return Task.FromResult(Answer(fake, name, args));
@@ -390,11 +396,43 @@ internal sealed class DemoData
         try
         {
             fake.Publish(new BackendEvent.SyncChanged(new SyncState("success", null, (ulong)lastSync.ToUnixTimeMilliseconds())));
+            // A sync ends with the backend reading the panel's usage again (sync_engine.rs).
+            if (ResyncedUsage() is { } snapshot) fake.Publish(new BackendEvent.UsageChanged(snapshot));
         }
         catch (ObjectDisposedException)
         {
             // The app quit during the pretend sync.
         }
+    }
+
+    /// <summary>The backend's own sync (its schedule), 20 s after the panel first opened: no control of the panel is used.</summary>
+    private async Task AutoSync(FakeBackend fake)
+    {
+        await Task.Delay(20000).ConfigureAwait(false);
+        try
+        {
+            fake.Publish(new BackendEvent.SyncChanged(new SyncState("syncing")));
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+        await FinishSync(fake).ConfigureAwait(false);
+    }
+
+    /// <summary>The panel's last usage read answered again; a scene's sync can bring more spend (<see cref="DemoScene.SyncMovesUsage"/>).</summary>
+    private UsageSnapshot? ResyncedUsage()
+    {
+        if (cachedUsage is not { } cached) return null;
+        var snapshot = JsonNode.Parse(cached.GetRawText())!.AsObject();
+        if (scene.SyncMovesUsage && snapshot["data"]?["buckets"] is JsonArray buckets)
+        {
+            double factor;
+            lock (gate) factor = Math.Pow(1.1, ++usageResyncs);
+            foreach (var bucket in buckets.OfType<JsonObject>())
+                if (bucket["estimatedCost"] is JsonValue cost) bucket["estimatedCost"] = Math.Round(cost.GetValue<double>() * factor, 6);
+        }
+        return Typed(snapshot, b => b.CachedUsageAsync());
     }
 
     private JsonObject SyncState(string status)

@@ -128,6 +128,7 @@ public static partial class DemoScenes
             // Settings → 外观 → 显示订阅配额 off: neither panel draws the 订阅配额 card.
             new("win-quotas-hidden", "显示订阅配额关闭：没有订阅配额卡") { ShowQuotaSection = false },
             new("classic-quotas-hidden", "经典：显示订阅配额关闭") { Subscriptions = ["codex", "claudeCode"], ShowQuotaSection = false },
+            new("classic-sync", "经典：同步后用量变多") { Subscriptions = ["codex", "claudeCode"], SyncMovesUsage = true },
 
             // docs/SUBSCRIPTION_QUOTAS.md 「空态判定（不猜）」, row by row.
             State("win-empty-nowindow", "没有生效的额度窗口", "codex", b => b.Empty("codex", reason: "noWindow")),

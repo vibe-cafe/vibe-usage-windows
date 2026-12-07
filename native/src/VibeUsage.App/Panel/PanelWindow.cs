@@ -167,11 +167,12 @@ internal sealed partial class PanelWindow : Window
 
     // Render creates a new header and the main cards. Their hosts keep the
     // previous open's size, so check the current children after arrangement.
-    // Even a usage-only refresh replaces the 近期消耗 card (the first after
-    // the fixed ones), so it identifies the version of the tree that passed
-    // this layout check. With 「显示订阅配额」 off there may be no card
-    // before it. The classic panel rebuilds every card each time: its
-    // second (or only) card.
+    // A usage-only redraw replaces the 近期消耗 card (the first after the
+    // fixed ones), so it identifies the version of the tree that passed this
+    // layout check; a reading changes that card in place (#163), which this
+    // check does not see (at worst the frame is a reading late). With
+    // 「显示订阅配额」 off there may be no card before it. A full classic
+    // redraw rebuilds every card: its second (or only) card.
     public UIElement? ArrangedOpeningCard
     {
         get

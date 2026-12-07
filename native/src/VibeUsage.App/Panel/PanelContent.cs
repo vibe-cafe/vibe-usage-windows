@@ -488,6 +488,7 @@ internal sealed partial class PanelWindow
         if (area.HasFlag(PanelArea.Quotas)) RefreshQuotaCard();
         if (area.HasFlag(PanelArea.Footer)) RefreshFooter();
         if (area.HasFlag(PanelArea.Usage)) Render(usageOnly: true);
+        else if (area.HasFlag(PanelArea.UsageData)) RefreshUsageCard();
     }
 
     /// <summary>The keyboard is on a control inside <paramref name="host"/>.</summary>

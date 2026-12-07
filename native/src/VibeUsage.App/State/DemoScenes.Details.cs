@@ -48,7 +48,7 @@ public static partial class DemoScenes
             new("win-details-single", "只有一个订阅：详情仍是全部用量") { Usage = DemoUsageSet.Today, Subscriptions = ["claudeCode"], DetailsExpanded = true },
             new("win-details-filter", "终端筛选 Mac-Studio") { Usage = DemoUsageSet.Today, FilterHosts = ["Mac-Studio"], DetailsExpanded = true },
             new("win-details-filter-empty", "筛选后没有用量") { Usage = DemoUsageSet.Today, FilterHosts = ["Mac-mini"], DetailsExpanded = true },
-            new("win-details-many", "模型、工具很多：前三名加其余") { Usage = DemoUsageSet.Many, DetailsExpanded = true },
+            new("win-details-many", "模型、工具很多：前三名加其余") { Usage = DemoUsageSet.Many, DetailsExpanded = true, SyncMovesUsage = true },
             new("win-details-remainder-up", "工具的其余：下面放不下时开在上面") { Usage = DemoUsageSet.Many, DetailsExpanded = true, OpenRemainder = Dimension.Tool },
             new("win-details-remainder-scroll", "模型的其余很长：列表滚动") { Usage = DemoUsageSet.Many, DetailsExpanded = true, OpenRemainder = Dimension.Model },
         ];
