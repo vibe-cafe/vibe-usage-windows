@@ -44,8 +44,8 @@ internal sealed record ClassicPalette
         OtherSlice = 0x8A8A92, LegendLabel = 0x2C2C30, LegendValue = 0x505057,
 
         // Windows only: each takes the light value of the Mac paint its comment below names. The loading
-        // pill is a material on the Mac (regularMaterial); opaque here, as in dark, in the light floating
-        // surfaces' colour (menu, tooltip).
+        // pill is a material on the Mac (regularMaterial); opaque here, as in dark, in Mac light's menu
+        // colour, the filter menu's above.
         LoadingFill = 0xF9F9FB, RefreshError = 0xC21F28, QuotaError = 0xC21F28, SettingsButton = 0xF2F2F6,
         EmptyTitle = 0x525258, CodeLabel = 0x525258, DateRange = 0xDFDFE6, DateSeparator = 0x5D5D64,
         FilterChevron = 0x5D5D64, FamilyChevron = 0x5D5D64, TabWarning = 0xAD5700, PlanFill = 0xDCDCE3,

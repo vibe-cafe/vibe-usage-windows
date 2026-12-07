@@ -6,9 +6,11 @@
 #
 # A Windows scene pairs by its id: 「NN」 or 「NN-…」 is the Mac number. Older
 # ids pair through panel-compare-legacy.psd1 until #145 W2–W4 rename them;
-# win-* and the rest have no Mac counterpart and are left out. Reads image
-# files only: no app start, no network. Writes <OutDir>/<file>.png, pairs.json
-# and, on Actions, a line to the job summary.
+# win-* and the rest have no Mac counterpart and are left out. -Pairs names
+# the pairs outright instead (the classic panel's screenshots beside
+# ClassicPanelSnapshotTests, whose renders have no board: -MacMargin 0). Reads
+# image files only: no app start, no network. Writes <OutDir>/<file>.png,
+# pairs.json and, on Actions, a line to the job summary.
 param(
     # Folders of Windows screenshots (<id>.png, titles from scenes.json when present).
     [Parameter(Mandatory = $true)][string[]]$WinDir,
@@ -16,7 +18,11 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir,
     [string]$Tag = '100',
     [string]$Label = 'Mac 新版',
-    [string]$Legacy = (Join-Path $PSScriptRoot 'panel-compare-legacy.psd1')
+    [string]$Legacy = (Join-Path $PSScriptRoot 'panel-compare-legacy.psd1'),
+    # Windows id → Mac number; when given, only these pair and the legacy file is not read.
+    [hashtable]$Pairs,
+    # Points of design board around the Mac panel in its renders.
+    [int]$MacMargin = 24
 )
 
 $ErrorActionPreference = 'Stop'
@@ -24,7 +30,7 @@ Add-Type -AssemblyName System.Drawing
 
 # PanelSnapshot in PanelSnapshotTests.swift: 2× renders, 24 pt of board around the panel.
 $MacPixelsPerPoint = 2.0
-$MacMarginPoints = 24
+$MacMarginPoints = $MacMargin
 $scale = [double]$Tag / 100
 
 if (-not (Test-Path -LiteralPath $MacDir)) {
@@ -37,12 +43,13 @@ foreach ($f in Get-ChildItem -LiteralPath $MacDir -Filter '*.png' -File) {
 }
 if ($mac.Count -eq 0) { Write-Host "::error::no 「NN-<title>.png」 renders in $MacDir"; exit 1 }
 
-$legacyMap = if ($Legacy -and (Test-Path -LiteralPath $Legacy)) { Import-PowerShellDataFile -LiteralPath $Legacy } else { @{} }
+$legacyMap = if ($Pairs) { $Pairs } elseif ($Legacy -and (Test-Path -LiteralPath $Legacy)) { Import-PowerShellDataFile -LiteralPath $Legacy } else { @{} }
 foreach ($id in $legacyMap.Keys) {
     if (-not $mac.ContainsKey([string]$legacyMap[$id])) { Write-Host "::warning::panel-compare-legacy.psd1: $id points at Mac $($legacyMap[$id]), which has no render" }
 }
 
 function Get-MacNumber([string]$Id) {
+    if ($Pairs) { return $(if ($Pairs.ContainsKey($Id)) { [string]$Pairs[$Id] } else { $null }) }
     if ($Id -match '^(\d{2})(?!\d)') { return $Matches[1] }
     if ($legacyMap.ContainsKey($Id)) { return [string]$legacyMap[$Id] }
     return $null

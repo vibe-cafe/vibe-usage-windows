@@ -58,8 +58,9 @@ function Test-ClassicSyncDot([string]$Png, [double]$Scale, [switch]$Light) {
             for ($x = [int](16 * $Scale); $x -lt 28 * $Scale; $x++) {
                 $p = $bmp.GetPixel($x, $y)
                 # Dark: #33CC80 blended with the dark footer still has G > B > R.
-                # Light: #0B783B; its edge pixels fade to the light footer, so only the solid disk counts.
-                if ($Light) { if ($p.G - $p.R -ge 60 -and $p.G - $p.B -ge 30) { $green++ } }
+                # Light: #0B783B, darker than dark's green (G 120 against 204); its edge pixels fade to the
+                # light footer, so only the solid disk counts.
+                if ($Light) { if ($p.G -ge 95 -and $p.G -le 145 -and $p.G - $p.R -ge 60 -and $p.G - $p.B -ge 30) { $green++ } }
                 elseif ($p.G - $p.B -ge 30 -and $p.B - $p.R -ge 25) { $green++ }
             }
         }
@@ -121,7 +122,7 @@ function Invoke-Case([string]$Name, [string[]]$Extra) {
     Stop-App
 }
 
-# The Mac new panel's states (dark only, like the Mac panel).
+# The Mac new panel's states, in dark (the light ones are the quota and usage jobs' light passes).
 if (!$ClassicOnly) {
     Invoke-Case '1-collapsed' @()
     Invoke-Case '2-expanded' @('--test-expand')
@@ -131,21 +132,25 @@ if (!$ClassicOnly) {
 Invoke-Case 'classic' @('--test-demo=classic')
 Invoke-Case 'classic-end' @('--test-demo=classic', '--test-scroll-end')
 # The classic panel in light (Settings → 外观 → 浅色, Mac ClassicPalette.light): the same checks, and the
-# panel's background beside the cards is the light panel's where the dark one is the dark panel's.
+# background beside the cards is the classic panel's own, #0A0A0A in dark and #E8E8ED in light (not the
+# new panel's #131619 or #E4E6E9).
 if (!$ClassicOnly) {
     Invoke-Case 'classic-light' @('--test-demo=classic', '--test-appearance=light')
     Invoke-Case 'classic-light-end' @('--test-demo=classic', '--test-appearance=light', '--test-scroll-end')
     function Get-ClassicBackground([string]$Png) {
         if (-not (Test-Path $Png)) { return $null }
         $bmp = [Drawing.Bitmap]::new($Png)
-        try { $p = $bmp.GetPixel([int](6 * [int]$Tag / 100), [int]($bmp.Height / 2)); return $p.R + $p.G + $p.B }
+        try { return $bmp.GetPixel([int](6 * [int]$Tag / 100), [int]($bmp.Height / 2)) }
         finally { $bmp.Dispose() }
     }
-    $dark = Get-ClassicBackground (Join-Path $OutDir "$Tag-classic.png")
-    $light = Get-ClassicBackground (Join-Path $OutDir "$Tag-classic-light.png")
-    Write-Host "classic background (R+G+B): dark $dark, light $light"
-    if ($null -eq $dark -or $null -eq $light -or $dark -gt 60 -or $light -lt 650) {
-        Write-Host "::error::the classic panel is not dark in dark and light in light ($dark, $light)"; $script:failed++
+    function Test-Near($Pixel, [int]$Rgb) {
+        $Pixel -and [Math]::Abs($Pixel.R - (($Rgb -shr 16) -band 255)) -le 3 -and
+            [Math]::Abs($Pixel.G - (($Rgb -shr 8) -band 255)) -le 3 -and [Math]::Abs($Pixel.B - ($Rgb -band 255)) -le 3
+    }
+    foreach ($case in @(@('classic', 0x0A0A0A), @('classic-light', 0xE8E8ED))) {
+        $p = Get-ClassicBackground (Join-Path $OutDir "$Tag-$($case[0]).png")
+        Write-Host "$($case[0]) background $(if ($p) { "$($p.R),$($p.G),$($p.B)" } else { 'missing' }), expected #$('{0:X6}' -f $case[1])"
+        if (-not (Test-Near $p $case[1])) { Write-Host "::error::$($case[0]): not the classic panel's background"; $script:failed++ }
     }
 }
 
