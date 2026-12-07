@@ -166,6 +166,47 @@ public class OpeningFrameTests
         }
     }
 
+    /// <summary>
+    /// The controller's fallback (3c0624a's CI: a cold, slow first start had no card arranged for
+    /// about 970 ms, and a 1 s fallback cut the first wait 27 ms in). No card yet: keep waiting
+    /// until the 3 s cap; a wait under way less than 300 ms: the rest of them; a wait that ended
+    /// without a reveal: now.
+    /// </summary>
+    [Fact]
+    public void TheFallbackGivesASlowFirstLayoutTimeAndRevealsAStuckOpen()
+    {
+        TimeSpan At(double ms) => TimeSpan.FromMilliseconds(ms);
+        // No card arranged yet at 1 s, and on until the cap: look again shortly, never reveal.
+        Assert.Equal(OpeningFrame.FallbackStep, OpeningFrame.FallbackDelay(OpeningFrame.FallbackFirst, attempts: 0, waiting: false, waitedMs: 0));
+        Assert.Equal(At(100), OpeningFrame.FallbackDelay(At(2900), 0, false, 0));
+        // At the 3 s cap: reveal whatever the open is doing.
+        Assert.Null(OpeningFrame.FallbackDelay(OpeningFrame.FallbackCap, 0, false, 0));
+        Assert.Null(OpeningFrame.FallbackDelay(At(3200), 1, true, 50));
+        // A wait under way for 27 ms at 1 s: the rest of its 300 ms, and a little.
+        Assert.Equal(At(300 - 27 + 20), OpeningFrame.FallbackDelay(OpeningFrame.FallbackFirst, 1, true, 27));
+        // A wait that ended without a reveal (the stuck open), or one past its 300 ms: now.
+        Assert.Null(OpeningFrame.FallbackDelay(OpeningFrame.FallbackFirst, 1, false, 400));
+        Assert.Null(OpeningFrame.FallbackDelay(OpeningFrame.FallbackFirst, 2, true, 320));
+        // A stuck open found after a slow first layout reveals at that look, not at the cap.
+        Assert.Null(OpeningFrame.FallbackDelay(At(1750), 1, false, 300));
+    }
+
+    [Fact]
+    public async Task WaitingSaysWhetherAWaitIsInProgress()
+    {
+        object? card = new object();
+        var present = new TaskCompletionSource();
+        var opening = new OpeningFrame(() => card, () => present.Task, (_, _, _, _) => { });
+        Assert.False(opening.Waiting);
+        var wait = opening.RenderedAsync();
+        Assert.True(opening.Waiting);
+        Assert.Equal(1, opening.Attempts);
+        card = new object();
+        present.SetResult();
+        await wait;
+        Assert.False(opening.Waiting); // ended without a reveal: the fallback reveals at its next look
+    }
+
     [Fact]
     public async Task ALookQueuedForAnEarlierOpenRevealsNothing()
     {

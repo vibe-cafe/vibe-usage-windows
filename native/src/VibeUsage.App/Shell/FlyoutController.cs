@@ -49,9 +49,10 @@ internal sealed partial class FlyoutController : IDisposable
     private readonly Win32.WinEventProc appProc;
     private readonly uint pid = (uint)Environment.ProcessId;
     private DispatcherQueueTimer? warmUpTimer;
-    /// <summary>The open's last resort: still cloaked this long after the open, the panel is revealed as it stands.</summary>
+    /// <summary>The open's last resort (<see cref="OpeningFrame.FallbackDelay"/>): the panel still cloaked is revealed as it stands.</summary>
     private DispatcherQueueTimer? revealFallback;
-    private const int RevealFallbackMs = 1000;
+    /// <summary>When the open began, for the fallback.</summary>
+    private long openedAt;
     /// <summary>A delayed look again of <see cref="openingFrame"/> (one at a time) and what it runs.</summary>
     private DispatcherQueueTimer? lookTimer;
     private Func<Task>? lookAction;
@@ -260,11 +261,14 @@ internal sealed partial class FlyoutController : IDisposable
     /// <summary>
     /// The first frame waits on XAML's Rendered events (<see cref="OpeningFrame"/>). Should none
     /// bring a presented card (a still panel raises none), the panel must not stay invisible
-    /// while it counts as open: after <see cref="RevealFallbackMs"/> it is revealed as it stands.
-    /// A wait that began less than its 300 ms ago keeps them (a slow machine's card on its way).
+    /// while it counts as open. From <see cref="OpeningFrame.FallbackFirst"/> after the open the
+    /// fallback looks at the open (<see cref="OpeningFrame.FallbackDelay"/>): a slow first layout
+    /// and a young wait are given time, up to <see cref="OpeningFrame.FallbackCap"/>; a wait that
+    /// ended without a reveal, or the cap, reveals the panel as it stands.
     /// </summary>
     private void StartRevealFallback()
     {
+        openedAt = Stopwatch.GetTimestamp();
         if (revealFallback == null)
         {
             revealFallback = panel.DispatcherQueue.CreateTimer();
@@ -273,19 +277,25 @@ internal sealed partial class FlyoutController : IDisposable
             {
                 revealFallback?.Stop();
                 if (pendingReveal == null) return;
+                var sinceOpen = Stopwatch.GetElapsedTime(openedAt);
                 double waited = openingFrame.ElapsedMs;
-                if (openingFrame.Attempts > 0 && waited < 300)
+                int attempts = openingFrame.Attempts;
+                bool waiting = openingFrame.Waiting;
+                if (OpeningFrame.FallbackDelay(sinceOpen, attempts, waiting, waited) is { } delay)
                 {
-                    revealFallback!.Interval = TimeSpan.FromMilliseconds(300 - waited + 20);
+                    revealFallback!.Interval = delay;
                     revealFallback.Start();
                     return;
                 }
-                ShellLog.Write($"reveal fallback: no presented card {RevealFallbackMs} ms after the open (attempts={openingFrame.Attempts}) {panel.OpeningCardState()}");
-                RevealPanel(waited, openingFrame.Attempts, true, RevealCause.Fallback);
+                string why = sinceOpen >= OpeningFrame.FallbackCap ? "the cap"
+                    : waiting ? "a wait past its 300 ms" : "a wait that ended without a reveal";
+                ShellLog.Write($"reveal fallback: {why}, {sinceOpen.TotalMilliseconds:F0} ms after the open " +
+                               $"(attempts={attempts} waiting={waiting} waitedMs={waited:F0}) {panel.OpeningCardState()}");
+                RevealPanel(waited, attempts, true, RevealCause.Fallback);
             };
         }
         revealFallback.Stop();
-        revealFallback.Interval = TimeSpan.FromMilliseconds(RevealFallbackMs);
+        revealFallback.Interval = OpeningFrame.FallbackFirst;
         revealFallback.Start();
     }
 

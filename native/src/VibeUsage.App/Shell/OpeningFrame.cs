@@ -38,6 +38,36 @@ internal sealed class OpeningFrame(Func<object?> arrangedCard, Func<Task> presen
     /// <summary>How many cards this open has waited on so far.</summary>
     public int Attempts => attempts;
 
+    /// <summary>A wait on a card is in progress.</summary>
+    public bool Waiting => pendingCard != null;
+
+    /// <summary>The controller's fallback looks first this long after the open.</summary>
+    public static readonly TimeSpan FallbackFirst = TimeSpan.FromSeconds(1);
+    /// <summary>Past this, the panel is revealed as it stands whatever the open is doing.</summary>
+    public static readonly TimeSpan FallbackCap = TimeSpan.FromSeconds(3);
+    /// <summary>While no card has been arranged yet, how often the fallback looks again.</summary>
+    public static readonly TimeSpan FallbackStep = TimeSpan.FromMilliseconds(250);
+
+    /// <summary>
+    /// The controller's fallback, still cloaked <paramref name="sinceOpen"/> after the open:
+    /// null reveals now; a delay looks again then. No card arranged yet (a cold, slow first
+    /// layout) keeps waiting, up to <see cref="FallbackCap"/>; a wait under way less than its
+    /// 300 ms ago gets the rest of them; a wait that ended without a reveal (the stuck open)
+    /// reveals now, and so does the cap.
+    /// </summary>
+    public static TimeSpan? FallbackDelay(TimeSpan sinceOpen, int attempts, bool waiting, double waitedMs)
+    {
+        var left = FallbackCap - sinceOpen;
+        if (left <= TimeSpan.Zero) return null;
+        if (attempts == 0) return left < FallbackStep ? left : FallbackStep;
+        if (waiting && waitedMs < 300)
+        {
+            var rest = TimeSpan.FromMilliseconds(300 - waitedMs + 20);
+            return rest < left ? rest : left;
+        }
+        return null;
+    }
+
     /// <summary>Milliseconds since this open's first wait began; 0 before it.</summary>
     public double ElapsedMs => started is { } s ? Stopwatch.GetElapsedTime(s).TotalMilliseconds : 0;
 
