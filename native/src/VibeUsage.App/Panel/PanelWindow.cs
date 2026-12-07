@@ -275,17 +275,21 @@ internal sealed partial class PanelWindow : Window
     /// changed (a window passed its reset, a pace alert came or went) is the panel
     /// drawn again, as for a new reading, and not under an open filter menu,
     /// whose date fields keep what is being typed (the next tick tries again).
-    /// The classic panel is drawn again as before.
+    /// The classic panel changes its words and bars in place the same way
+    /// (<see cref="ClassicClockTick"/>) and is drawn again only when its usage
+    /// part moved on to a new hour or day.
     /// </summary>
     private void MoveWithClock()
     {
+        var now = model.Now;
         if (model.Classic)
         {
-            // Keep date controls mounted while the user is editing them.
-            if (!model.Panel.FilterMenuOpen && !editingClassicDates) Render();
+            // Keep date controls mounted while the user is editing them (the next tick tries again).
+            if (ClassicClockTick(now) || model.Panel.FilterMenuOpen || editingClassicDates) return;
+            ShellLog.Write("panel clock: classic usage moved on, drawing again");
+            Render();
             return;
         }
-        var now = model.Now;
         bool inPlace = SyncClockTick(now) & QuotaClockTick(now);
         if (inPlace || model.Panel.FilterMenuOpen) return;
         ShellLog.Write("panel clock: 订阅配额 changed shape, drawing again");

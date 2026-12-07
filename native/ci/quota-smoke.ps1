@@ -311,6 +311,29 @@ Add-Result 'Q12f 面板时钟到点只改文字：同步时间换了字，各行
     @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))" +
     "focus: '$($focusBefore.Name)' ($($focusBefore.Id)) -> '$($focusAfter.Name)' ($($focusAfter.Id))" + "fold=$($fold.Status)")
 
+# The same on the classic panel: its 「上次同步: N 分钟前」 says two minutes more in the same element,
+# and 「更新数据」, 「设置」 and 「关闭」 stay; nothing drawn again.
+Move-Cursor 0 0
+$proc = Start-Scene 'classic' @('--test-clock-rate=4')
+$opened = [DateTime]::UtcNow
+$before = Elements $proc.Id
+New-LogLines | Out-Null
+$wait = 33000 - ([DateTime]::UtcNow - $opened).TotalMilliseconds
+if ($wait -gt 0) { Pump ([int]$wait) }
+$after = Elements $proc.Id
+$l = New-LogLines
+$watch = @('^更新数据$', '^设置$', '^关闭$')
+$kept = @($watch | Where-Object {
+    $b = FindButton $before $_
+    $a = FindButton $after $_
+    $b -and $a -and $b.Id -and $b.Id -eq $a.Id
+})
+$syncBefore = $before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^上次同步: ' } | Select-Object -First 1
+$syncAfter = if ($syncBefore) { $after | Where-Object { $_.Id -eq $syncBefore.Id } | Select-Object -First 1 }
+Add-Result 'Q12g 经典面板时钟到点只改文字：同步时间换了字，更新数据、设置、关闭都没换' (
+    $kept.Count -eq $watch.Count -and $syncAfter -and $syncAfter.Name -ne $syncBefore.Name -and -not (Any $l 'panel clock: .* drawing again')) @(
+    @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))")
+
 # --- 05: no numbers → the reason in the bar's place and a way out -----------------------------
 Move-Cursor 0 0
 $proc = Start-Scene '05'

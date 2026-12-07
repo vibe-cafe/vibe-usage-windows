@@ -82,3 +82,54 @@ public class QuotaClockTests
             Assert.Equal(row.RowWindows[i].ExpectedPercent(row.Mode) / 100, paces[i]);
     }
 }
+
+/// <summary>The panel's clock on the classic panel (#161): the words and widths a tick sets in place, and when the usage part needs drawing again.</summary>
+public class ClassicClockTests
+{
+    private static readonly DateTimeOffset Now = new(2026, 12, 7, 10, 30, 0, TimeSpan.FromHours(8));
+
+    [Fact]
+    public void TheFooterSaysTheSameAsBefore()
+    {
+        Assert.Equal("上次同步: 26 分钟前", ClassicClock.SyncText(true, "success", null, Now.AddMinutes(-26), Now));
+        Assert.Equal("上次同步: 28 分钟前", ClassicClock.SyncText(true, "idle", null, Now.AddMinutes(-26), Now.AddMinutes(2)));
+        Assert.Equal("同步中...", ClassicClock.SyncText(true, "syncing", null, Now.AddMinutes(-26), Now));
+        Assert.Equal("同步失败", ClassicClock.SyncText(true, "error", null, null, Now));
+        Assert.Equal("就绪", ClassicClock.SyncText(true, "idle", null, null, Now));
+        Assert.Equal("本地配额可直接使用", ClassicClock.SyncText(false, "idle", null, null, Now));
+    }
+
+    [Fact]
+    public void TheElapsedBarFollowsTheWindow()
+    {
+        var window = new QuotaWindow(42, Now.AddHours(1), 5 * 3600);
+        Assert.Equal(80, ClassicClock.Elapsed(window, Now)!.Value, 9);
+        Assert.Equal(90, ClassicClock.Elapsed(window, Now.AddMinutes(30))!.Value, 9);
+        Assert.Equal(100, ClassicClock.Elapsed(window, Now.AddHours(2))!.Value, 9);
+        Assert.Null(ClassicClock.Elapsed(new QuotaWindow(42), Now));
+        Assert.Null(ClassicClock.Elapsed(new QuotaWindow(42, Now.AddHours(1)), Now));
+    }
+
+    [Fact]
+    public void TheHoverLinesAreTheMetersAsBefore()
+    {
+        var meter = new QuotaMeter("five", "5h", new QuotaWindow(42, Now.AddHours(2), 5 * 3600), new MeterPart("Opus", 10));
+        Assert.Equal(string.Join("\n", "5 小时窗口", "Token 用量  已使用 " + ClassicQuota.PercentText(42, QuotaDisplayMode.Used),
+                "时间  已过去 60% · 剩余 2h", "Opus  " + ClassicQuota.BreakdownText(10, QuotaDisplayMode.Used)),
+            ClassicClock.Tip(meter, QuotaDisplayMode.Used, Now));
+        var reset = new QuotaMeter("week", "7d", new QuotaWindow(42, Now.AddHours(-1)));
+        Assert.Equal(string.Join("\n", "7 天窗口", "Token 用量  剩余 " + ClassicQuota.PercentText(42, QuotaDisplayMode.Remaining), "重置  剩余 已重置"),
+            ClassicClock.Tip(reset, QuotaDisplayMode.Remaining, Now));
+    }
+
+    [Fact]
+    public void TheUsagePartMovesOnOnlyWithANewHour()
+    {
+        var zone = TimeZoneInfo.CreateCustomTimeZone("UTC+8", TimeSpan.FromHours(8), "UTC+8", "UTC+8");
+        string Shape(DateTimeOffset at) => ClassicClock.UsageShape(new ClassicUsage([], [], null, new ClassicFilters(),
+            new UsageRange(Period.RollingDay), at, zone));
+        Assert.Equal(Shape(Now), Shape(Now.AddSeconds(30)));
+        Assert.Equal(Shape(Now.AddMinutes(29)), Shape(Now.AddMinutes(29).AddSeconds(30)));
+        Assert.NotEqual(Shape(Now.AddMinutes(29).AddSeconds(50)), Shape(Now.AddMinutes(30).AddSeconds(20)));
+    }
+}

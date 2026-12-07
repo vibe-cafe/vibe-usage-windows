@@ -111,6 +111,9 @@ internal sealed partial class PanelWindow
 
     private void RenderClassic()
     {
+        classicClockMeters.Clear();
+        classicUsageShape = null;
+        classicSyncText = null;
         classicAnchor = null;
         menuLayer.Children.Clear();
         if (!drawingClassic)
@@ -154,7 +157,8 @@ internal sealed partial class PanelWindow
         {
             if (quotas) cards.Children.Add(ClassicDivider());
             cards.Children.Add(ClassicControls());
-            var data = model.ClassicFigures(editingClassicDates && classicFrom is { } from && classicTo is { } to ? new UsageRange(from, to) : null);
+            var data = ClassicFiguresShown();
+            classicUsageShape = ClassicClock.UsageShape(data);
             cards.Children.Add(ClassicSummary(data));
             cards.Children.Add(ClassicTrend(data));
             cards.Children.Add(ClassicDistributions(data));
@@ -235,8 +239,7 @@ internal sealed partial class PanelWindow
     {
         bool busy = model.IsConfigured && model.Sync.Status == "syncing";
         bool failed = model.IsConfigured && model.Sync.Status == "error";
-        string sync = !model.IsConfigured ? "本地配额可直接使用" : busy ? "同步中..." : failed ? model.Sync.Message ?? "同步失败" :
-            model.LastSuccessfulSync is { } last ? "上次同步: " + SyncLabel.Relative(last, model.Now) : "就绪";
+        string sync = ClassicClock.SyncText(model.IsConfigured, model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, model.Now);
         Button ActionButton(string label, string glyph, string key, Action action) => Bare(Across(4,
             Icons.Fluent(glyph, 12, ClassicBrush(Classic.SecondaryText)), ClassicText(label, 11, Classic.SecondaryText)), key, label, action);
         var refresh = ActionButton("更新数据", "\uE72C", "sync", () => {
@@ -244,10 +247,46 @@ internal sealed partial class PanelWindow
             model.RefreshQuotas(null);
         });
         refresh.IsEnabled = !busy;
-        var row = Split(Across(6, Icons.ClassicSyncMark(busy, failed, Classic), ClassicText(sync, 11, Classic.Caption)),
+        classicSyncText = ClassicText(sync, 11, Classic.Caption);
+        var row = Split(Across(6, Icons.ClassicSyncMark(busy, failed, Classic), classicSyncText),
             Across(12, refresh, ActionButton("关闭", Icons.Power, "quit", QuitFromFooter)));
         row.Padding = new Thickness(16, 8, 16, 8);
         return row;
+    }
+
+    // -- the panel's clock (#161) -------------------------------------------------------------------
+
+    /// <summary>The footer's left words as drawn, and the usage part's <see cref="ClassicClock.UsageShape"/> (null without one).</summary>
+    private TextBlock? classicSyncText;
+    private string? classicUsageShape;
+
+    /// <summary>The usage the classic panel draws: the dates being edited, or the selected period.</summary>
+    private ClassicUsage ClassicFiguresShown() =>
+        model.ClassicFigures(editingClassicDates && classicFrom is { } from && classicTo is { } to ? new UsageRange(from, to) : null);
+
+    /// <summary>
+    /// A tick of the panel's clock on the classic panel, as the frozen Tauri
+    /// panel's React re-render did it: 「上次同步: N 分钟前」 and each quota
+    /// meter's elapsed bar and hover lines change in place. False when the
+    /// usage part's slots or totals moved on (a new hour, the 24 hours sliding,
+    /// a new day) or the sync state itself changed: the panel needs drawing again.
+    /// </summary>
+    private bool ClassicClockTick(DateTimeOffset now)
+    {
+        ClassicMetersClockTick(now);
+        bool inPlace = true;
+        if (classicSyncText is { } text)
+        {
+            var sync = ClassicClock.SyncText(model.IsConfigured, model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, now);
+            if (sync != text.Text)
+            {
+                // Only the relative time moves on; any other change is a new sync state.
+                if (sync.StartsWith("上次同步: ", StringComparison.Ordinal) && text.Text.StartsWith("上次同步: ", StringComparison.Ordinal)) text.Text = sync;
+                else inPlace = false;
+            }
+        }
+        if (classicUsageShape != null && ClassicClock.UsageShape(ClassicFiguresShown()) != classicUsageShape) inPlace = false;
+        return inPlace;
     }
 
     private FrameworkElement StyleBanner(bool invite)
