@@ -66,6 +66,37 @@ function Start-Scene([string]$Scene, [string[]]$Extra = @()) {
     return $p
 }
 
+# DIAG #164 (temporary): where the keyboard goes when 「更新数据」 and 「刷新额度」 are used through UI
+# Automation, by a mouse click and by Enter on the focused button. Prints only, records no result.
+function Diag-Focus([int]$ProcessId, [string]$When) {
+    $f = Elements $ProcessId | Where-Object { $_.Focused } | Select-Object -First 1
+    Write-Host ("DIAG {0}: focus '{1}' ({2}) {3}" -f $When, $f.Name, $f.Id, $f.Type)
+}
+function Diag-Uia([int]$ProcessId, [string]$Name, [switch]$Focus) {
+    $extra = if ($Focus) { @('-Focus') } else { @() }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $ProcessId -WindowName 'Vibe Usage' -Name $Name @extra |
+        ForEach-Object { Write-Host "DIAG uia $Name $extra -> $_" }
+}
+foreach ($how in 'sync-invoke', 'refresh-invoke', 'refresh-click', 'refresh-enter') {
+    Move-Cursor 0 0
+    $proc = Start-Scene '07'
+    New-LogLines | Out-Null
+    if ($how -eq 'refresh-enter') { Diag-Uia $proc.Id '刷新额度' -Focus } else { Diag-Uia $proc.Id 'Codex，' -Focus }
+    Pump 500
+    Diag-Focus $proc.Id "$how start"
+    switch ($how) {
+        'sync-invoke' { Diag-Uia $proc.Id '更新数据' }
+        'refresh-invoke' { Diag-Uia $proc.Id '刷新额度' }
+        'refresh-click' { ClickOn (FindButton (Elements $proc.Id) '^刷新额度$') }
+        'refresh-enter' { Key 0x0D }
+    }
+    Pump 400
+    Diag-Focus $proc.Id "$how busy"
+    Pump 4000
+    Diag-Focus $proc.Id "$how done"
+    New-LogLines | ForEach-Object { Write-Host "DIAG $how log: $_" }
+}
+
 # --- 01: four subscriptions, one row each ----------------------------------------------------
 Move-Cursor 0 0
 $proc = Start-Scene '01'
@@ -385,7 +416,10 @@ $before = Elements $proc.Id
 Invoke-Named $proc.Id '更新数据'
 $synced = Wait-Ui $proc.Id { param($ui) [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '上次同步 刚刚' }) }
 $n88 = Percents $before '88%'
+$focusSynced = $synced | Where-Object { $_.Focused } | Select-Object -First 1
 Invoke-Named $proc.Id '刷新额度'
+Pump 400
+$focusBusy = Elements $proc.Id | Where-Object { $_.Focused } | Select-Object -First 1
 $after = Wait-Ui $proc.Id { param($ui)
     $row = FindButton $ui '^Codex，'
     $refresh = FindButton $ui '^刷新额度$'
@@ -415,7 +449,7 @@ Add-Result 'Q12h 同步一次、刷新额度一次（Codex 88% → 93%）：各�
     @($hover) + @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)'" +
     "codex: '$($codexBefore.Name)' -> '$($codexAfter.Name)'" + "88% texts before $n88, after $(Percents $after '88%'); 93% texts after $n93" +
     "popover alert texts before $(@($before | Where-Object { $_.Name -eq '5h 额度快用完了' }).Count), after $(@($after | Where-Object { $_.Name -eq '5h 额度快用完了' }).Count)" +
-    "focus: '$($focusBefore.Name)' ($($focusBefore.Id)) -> '$($focusAfter.Name)' ($($focusAfter.Id))" + "fold=$($fold.Status)")
+    "focus: '$($focusBefore.Name)' ($($focusBefore.Id)) -> after sync '$($focusSynced.Name)' ($($focusSynced.Id)) -> while reading '$($focusBusy.Name)' ($($focusBusy.Id)) -> '$($focusAfter.Name)' ($($focusAfter.Id))" + "fold=$($fold.Status)")
 Shot 'events-codex-93'
 
 # The classic panel: its 「更新数据」 syncs and reads the quotas. The footer takes the new state in place
