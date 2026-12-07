@@ -96,8 +96,13 @@ internal sealed partial class PanelWindow : Window
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => DismissRemainder(e.GetCurrentPoint(root).Position)), true);
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => DismissClassicFilter(e.OriginalSource as DependencyObject)), true);
         root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => TrackQuotaHover(e.GetCurrentPoint(root).Position)), true);
-        // Leaving the window straight from a row (after a click or the 30 s redraw rebuilt it) puts its light and popover away.
-        root.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler((_, e) => TrackQuotaHover(e.GetCurrentPoint(root).Position)), true);
+        // Leaving the window straight from a row (after a click or the 30 s redraw rebuilt it) puts its light and
+        // popover away. The root's own exit is the window's; a child's exit, bubbled up, is checked by position.
+        root.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler((_, e) =>
+        {
+            if (ReferenceEquals(e.OriginalSource, root)) QuotaPointerLeftPanel();
+            else TrackQuotaHover(e.GetCurrentPoint(root).Position);
+        }), true);
         Content = CreateSurface();
 
         root.PreviewKeyDown += (_, _) => SetFocusVisuals(true);

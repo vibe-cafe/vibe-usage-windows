@@ -325,9 +325,28 @@ internal sealed partial class PanelWindow
             return;
         }
         if (r.Contains(p)) return;
+        ClearQuotaHover();
+    }
+
+    /// <summary>The pointer is off the lit row: put its light and the popover away, unless the keyboard holds them.</summary>
+    private void ClearQuotaHover()
+    {
+        if (quotaHoverByKeyboard) return;
         hoveredQuotaRow = null;
         HideBand(ref hoverBand);
         HideTooltip();
+    }
+
+    /// <summary>
+    /// The pointer left the panel window. Its last position may still be
+    /// inside a row (leaving reports no new one), and a row rebuilt by a click
+    /// or the 30 s redraw may not be laid out yet, so no position test: clear.
+    /// </summary>
+    private void QuotaPointerLeftPanel()
+    {
+        if (quotaHoverByKeyboard || (hoveredQuotaRow == null && quotaFloat == null)) return;
+        ShellLog.Write("quota hover cleared: pointer left the panel");
+        ClearQuotaHover();
     }
 
     /// <summary>The selected row's band, and a hovered row's, once the row has its place (a rebuild, a CI scene).</summary>
