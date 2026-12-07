@@ -18,8 +18,8 @@ namespace VibeUsage.App.Panel;
 /// The tray panel window: the Mac new panel's container (<c>ModernPanelView</c>):
 /// the header on top and the footer stay put, the cards between them
 /// take their natural height and scroll when the screen is too short; 520 DIP
-/// wide; light or dark as Settings → 外观 says (the classic panel is dark
-/// only). Window behaviour (where, when it opens and closes) is in
+/// wide; light or dark as Settings → 外观 says, in either style. Window
+/// behaviour (where, when it opens and closes) is in
 /// <see cref="FlyoutController"/>; this class only draws and reports.
 /// No title bar, not resizable, not in the taskbar or Alt+Tab, always on top
 /// while shown, with rounded corners and the Mac panel's faint edge.

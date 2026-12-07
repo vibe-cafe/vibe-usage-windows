@@ -238,10 +238,12 @@ internal static class Icons
         return holder;
     }
 
-    /// <summary>The design's spinner: a faint ring with a bright quarter arc, turning every 0.9 s, in <paramref name="palette"/>'s text colour (the current one by default; the classic panel, dark only, passes dark).</summary>
-    public static FrameworkElement Spinner(double size, Palette? palette = null)
+    /// <summary>The design's spinner: a faint ring with a bright quarter arc, turning every 0.9 s, in the current palette's text colour.</summary>
+    public static FrameworkElement Spinner(double size) => Spinner(size, Theme.Palette.Text);
+
+    /// <summary>The same spinner in <paramref name="text"/> (0xRRGGBB): the classic panel passes its own.</summary>
+    public static FrameworkElement Spinner(double size, uint text)
     {
-        uint text = (palette ?? Theme.Palette).Text;
         double lw = size * 2.4 / 24;
         double pad = size * 3.5 / 24;
         double r = (size - 2 * pad - lw) / 2;
