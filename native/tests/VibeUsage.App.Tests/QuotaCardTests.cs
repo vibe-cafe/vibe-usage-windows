@@ -166,6 +166,10 @@ public class DemoSceneTests
         Assert.Equal(44.5, buckets.Sum(b => (double)b!["estimatedCost"]!), 6);
         Assert.Equal(70_800_000, buckets.Sum(b => (long)b!["totalTokens"]!));
         Assert.Equal(67_500_000, buckets.Sum(b => (long)b!["cachedInputTokens"]!));
+        // The classic panel's 活跃时长 comes from the sessions: 3 h 42 m too.
+        var sessions = usage.Response(new UsageQuery.Days(1))["sessions"]!.AsArray();
+        Assert.Equal(13_320, sessions.Sum(x => (int)x!["activeSeconds"]!));
+        Assert.Equal("3h 42m", ClassicUsage.Duration(13_320));
         var activity = usage.Activity(new UsageRange(Period.RollingDay), new UsageFilters()).Report!;
         Assert.Equal(13_320, activity.Summary!.ActiveSeconds);
     }

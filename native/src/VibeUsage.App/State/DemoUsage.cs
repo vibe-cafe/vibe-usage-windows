@@ -326,7 +326,21 @@ public sealed class DemoUsage(DemoScene scene, DateTimeOffset now, TimeZoneInfo 
                 bucket["project"] = "Demo";
                 sample.Add((JsonNode)bucket);
             }
-            return new JsonObject { ["buckets"] = sample, ["hasAnyData"] = true, ["names"] = SampleNames.DeepClone() };
+            // The classic panel's 活跃时长 adds up the reply's sessions (the new panel reads the active time
+            // series): one per sample hour with the same 666 s a share, 3 h 42 m in all, as on the Mac.
+            var sessions = new JsonArray();
+            foreach (var (start, share) in SampleHours())
+            {
+                string Iso(DateTimeOffset t) => t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+                sessions.Add((JsonNode)new JsonObject
+                {
+                    ["source"] = "codex", ["hostname"] = "Mac", ["project"] = "Demo",
+                    ["firstMessageAt"] = Iso(start), ["lastMessageAt"] = Iso(start.AddSeconds(share * 666)),
+                    ["activeSeconds"] = share * 666, ["durationSeconds"] = share * 666,
+                    ["messageCount"] = share * 10, ["userMessageCount"] = share * 5,
+                });
+            }
+            return new JsonObject { ["buckets"] = sample, ["hasAnyData"] = true, ["sessions"] = sessions, ["names"] = SampleNames.DeepClone() };
         }
         bool recent = scene.Usage == DemoUsageSet.Recent;
         // Mac 63: the 30-day read answers today's split scaled to the scene's spend (none: Token without cost).
