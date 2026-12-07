@@ -200,6 +200,21 @@ internal static class Icons
     public const string Gear = "\uE713";
     public const string Cancel = "\uE711";
     public const string Power = "\uE7E8";
+    /// <summary>SF "clock" / "arrow.clockwise" in the footer.</summary>
+    public const string Clock = "\uE823";
+    public const string Refresh = "\uE72C";
+
+    /// <summary>SF "exclamationmark.circle.fill" at 11 pt, palette rendering, in its 12 × 12 frame: a pale yellow disc with a dark !.</summary>
+    public static Canvas AlertFilled()
+    {
+        var disc = new Ellipse { Width = 11, Height = 11, Fill = Theme.SyncAlert };
+        Canvas.SetLeft(disc, 0.5);
+        Canvas.SetTop(disc, 0.5);
+        var dot = new Ellipse { Width = 1.5, Height = 1.5, Fill = Theme.SyncAlertMark };
+        Canvas.SetLeft(dot, 5.25);
+        Canvas.SetTop(dot, 7.9);
+        return Box(12, 12, disc, Geo.Stroke(Geo.Geometry(Geo.Poly(false, 6, 3.2, 6, 6.6)), Theme.SyncAlertMark, 1.4), dot);
+    }
 
     private static readonly Dictionary<Provider, string> MarkCache = [];
 

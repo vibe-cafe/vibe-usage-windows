@@ -4,42 +4,49 @@ using System.Linq;
 namespace VibeUsage.App.Panel;
 
 /// <summary>
-/// What 「同步用量」 in the footer says (Mac <c>ModernSyncLabel</c>, design
-/// 136c, 136e–136g). Pure, so the wording is unit-tested.
+/// What the footer's left side says about syncing (Mac <c>ModernSyncLabel</c>,
+/// #258): it is only shown, not clicked; 「更新数据」 on the right syncs. Pure,
+/// so the wording is unit-tested.
 /// </summary>
 public abstract record SyncLabel
 {
-    public sealed record Syncing : SyncLabel;
+    /// <summary>「同步中 · 上次同步 26 分钟前」, or 「同步中」 before any sync succeeded.</summary>
+    public sealed record Syncing(string? LastSuccess) : SyncLabel
+    {
+        public string Text => LastSuccess is { } last ? $"同步中 · 上次同步 {last}" : "同步中";
+    }
 
-    /// <summary>「同步出错」 + the first line of the reason + 「重试」; <paramref name="Detail"/> is the full message (tooltip).</summary>
+    /// <summary>「同步出错」 + the first line of the reason; <paramref name="Detail"/> is the full message (tooltip).</summary>
     public sealed record Failed(string Reason, string Detail) : SyncLabel;
 
-    /// <summary>「26 分钟前同步」: <paramref name="Number"/> is set in the number face.</summary>
-    public sealed record Synced(string? Number, string Text) : SyncLabel;
+    /// <summary>「上次同步 26 分钟前」.</summary>
+    public sealed record Synced(string Ago) : SyncLabel
+    {
+        public string Text => "上次同步 " + Ago;
+    }
 
-    public sealed record Never : SyncLabel;
+    public sealed record Never : SyncLabel
+    {
+        public const string Text = "还没同步过";
+    }
 
     private const string FailurePrefix = "同步失败: ";
 
     /// <param name="status">The backend's <c>sync-state</c> status: idle, syncing, success or error.</param>
     public static SyncLabel Make(string status, string? message, DateTimeOffset? lastSuccess, DateTimeOffset now)
     {
+        var relative = lastSuccess is { } last ? Relative(last, now) : null;
         switch (status)
         {
             case "syncing":
-                return new Syncing();
+                return new Syncing(relative);
             case "error":
                 var detail = message ?? "";
                 var reason = detail.StartsWith(FailurePrefix, StringComparison.Ordinal) ? detail[FailurePrefix.Length..] : detail;
                 reason = reason.Split('\n', '\r').FirstOrDefault() ?? "";
                 return new Failed(reason.Trim(), detail);
             default:
-                if (lastSuccess is not DateTimeOffset last) return new Never();
-                var relative = Relative(last, now);
-                var digits = new string(relative.TakeWhile(char.IsAsciiDigit).ToArray());
-                return digits.Length == 0
-                    ? new Synced(null, relative + "同步")
-                    : new Synced(digits, relative[digits.Length..] + "同步");
+                return relative is { } r ? new Synced(r) : new Never();
         }
     }
 

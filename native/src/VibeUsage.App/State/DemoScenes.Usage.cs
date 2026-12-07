@@ -57,7 +57,6 @@ public static partial class DemoScenes
     private static DemoScene[] Usage()
     {
         string[] codex = ["codex"];
-        Dimension[] allCost = [Dimension.Model, Dimension.Terminal, Dimension.Tool];
         return
         [
             new("14", "曲线是 Token") { Hero = Hero.Token },
@@ -71,7 +70,7 @@ public static partial class DemoScenes
             new("22", "第一次打开-还没读出来") { Usage = DemoUsageSet.None, UsageHangs = true, DetailsExpanded = true },
             new("23", "这段时间没有用量") { Usage = DemoUsageSet.None, DetailsExpanded = true },
             new("24", "读取失败") { Usage = DemoUsageSet.None, UsageFails = true, DetailsExpanded = true },
-            new("25", "花了 71711 美元") { Usage = DemoUsageSet.Spend, Spend = 71_711.27, DetailsExpanded = true, CostCards = allCost },
+            new("25", "花了 71711 美元") { Usage = DemoUsageSet.Spend, Spend = 71_711.27, DetailsExpanded = true, DistributionMetric = Metric.Cost },
             new("51", "曲线是活跃-指着某个小时") { Hero = Hero.ActiveTime, HoveredSlot = 19 },
             new("52", "90 天-指着活跃-时长较长") { Period = Period.NinetyDays, ActivityHovered = true },
             new("53", "30 天-Token 换成万、亿") { Period = Period.ThirtyDays, Hero = Hero.Token, ChineseTokens = true },

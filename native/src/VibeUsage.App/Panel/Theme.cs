@@ -110,6 +110,8 @@ internal static partial class Theme
     public static Color InsetLip => Argb(Palette.InsetLip);
     public static Color CaptionHover => Argb(Palette.CaptionHover);
     public static Color CaptionPressed => Argb(Palette.CaptionPressed);
+    public static SolidColorBrush SyncAlert => Shared(Palette.SyncAlert);
+    public static SolidColorBrush SyncAlertMark => Shared(Palette.SyncAlertMark);
 
     public static SolidColorBrush Text => Shared(Palette.Text);
     public static SolidColorBrush Strong => Shared(Palette.Strong);

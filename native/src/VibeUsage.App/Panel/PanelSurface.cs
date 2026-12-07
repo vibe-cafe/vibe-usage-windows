@@ -16,6 +16,15 @@ internal sealed partial class PanelWindow
 {
     private readonly Grid surface = new();
     private readonly Grid detailHost = new();
+    /// <summary>The 近期消耗 stack detailHost was last put in. <c>Parent</c> does not report it, and WinUI throws when the host is added again while still a child.</summary>
+    private Microsoft.UI.Xaml.Controls.Panel? detailParent;
+
+    /// <summary>Takes the box out of the card it was last put in (a card the redraw replaced, or the one it folds away from).</summary>
+    private void DetachDetails()
+    {
+        detailParent?.Children.Remove(detailHost);
+        detailParent = null;
+    }
     private Visual surfaceVisual = null!;
     private readonly PanelWindowRegion windowRegion = new();
     private readonly PanelFrameClip frameClip;
@@ -194,7 +203,7 @@ internal sealed partial class PanelWindow
     {
         if (!model.Panel.DetailsExpanded)
         {
-            cards.Children.Remove(detailHost);
+            DetachDetails();
             detailHost.Children.Clear();
         }
         retainDetails = false;

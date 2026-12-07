@@ -33,8 +33,12 @@ try {
     foreach ($step in 'open', 'expand', 'collapse', 'reverse', 'close', 'snap-open', 'snap-close') {
         if ($step -eq 'snap-open') { Set-ClientAnimations 0 }
         New-LogLines | Out-Null
-        if ($step -in 'expand', 'collapse') {
-            Move-Cursor ($reference.X + [int](48 * $Scale)) ($reference.Bottom - [int](19 * $Scale))
+        # 「› 详情」 closes 近期消耗, its centre 64 DIP above the bottom (16 DIP card padding, the 38 DIP
+        # footer). Open, the box grows under it: the row keeps its place from the panel's top.
+        if ($step -eq 'expand') {
+            Move-Cursor ($reference.X + [int](48 * $Scale)) ($reference.Bottom - [int](64 * $Scale))
+        } elseif ($step -eq 'collapse') {
+            Move-Cursor ($reference.X + [int](48 * $Scale)) ($expandedTop + $reference.Height - [int](64 * $Scale))
         } else { Move-Cursor $IconX $IconY }
         $capture = [PanelFrameSampler]::new($area, $reference, $Scale, $hostRect, $hidden)
         try {

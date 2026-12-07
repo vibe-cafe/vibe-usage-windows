@@ -87,6 +87,9 @@ internal sealed class Palette
     public required uint InsetShade { get; init; }
     public required uint InsetEdge { get; init; }
     public required uint InsetLip { get; init; }
+    /// <summary>The footer's 「同步出错」 mark (Mac exclamationmark.circle.fill, palette rendering): the circle and the ! on it.</summary>
+    public required uint SyncAlert { get; init; }
+    public required uint SyncAlertMark { get; init; }
 
     // -- settings window (SettingsTheme.modern) ---------------------------------------------------
     /// <summary>Text fields and path lines (SettingsTheme.inset).</summary>
@@ -173,6 +176,8 @@ internal sealed class Palette
             InsetShade = WithAlpha(black, 0.6),
             InsetEdge = WithAlpha(black, 0.45),
             InsetLip = WithAlpha(white, 0.07),
+            SyncAlert = Opaque(0xD9C28B),
+            SyncAlertMark = Opaque(0x413A2C),
             FieldInset = WithAlpha(text, 0.08),
             SettingsLine = WithAlpha(text, 0.08),
             Selection = WithAlpha(text, 0.1),
@@ -247,6 +252,8 @@ internal sealed class Palette
             HoverWash = WithAlpha(text, 0.05),
             CaptionHover = WithAlpha(text, 0.08),
             CaptionPressed = WithAlpha(text, 0.12),
+            SyncAlert = Opaque(0xAA691B),
+            SyncAlertMark = Opaque(white),
             ShadowStrength = 0.36,
         };
     }
