@@ -86,13 +86,14 @@ if ($codex) {
     Add-Result 'Q4 点 Codex 那一行：选中它，近期消耗只算 Codex' ((Any $l 'click row-Codex') -and (Any $l 'subscription Codex') -and $picked.Status -eq '已选中') $l
     Shot 'picked-codex'
 
-    # The click rebuilt the row under a still pointer; leaving the window in one jump puts the popover away.
+    # The click rebuilt the row under a still pointer; leaving the window in one jump puts the popover
+    # away (the row's own exit or, if the rebuilt row never saw the pointer, the window's).
     $before = @(Elements $proc.Id | Where-Object { $_.Name -eq '5h 额度快用完了' }).Count
     Move-Cursor 0 0
     Pump 800
     $l = New-LogLines
     $after = @(Elements $proc.Id | Where-Object { $_.Name -eq '5h 额度快用完了' }).Count
-    Add-Result "Q4b 点行后鼠标直接移出窗口：浮层收起（浮层文字 $before → $after）" ($before -gt 0 -and $after -eq 0 -and (Any $l 'quota hover cleared: pointer left the panel')) $l
+    Add-Result "Q4b 点行后鼠标直接移出窗口：浮层收起（浮层文字 $before → $after）" ($before -gt 0 -and $after -eq 0) $l
 
     # 「刷新额度」 with Codex picked still reads every subscription.
     $refresh = FindButton (Elements $proc.Id) '^刷新额度$'
