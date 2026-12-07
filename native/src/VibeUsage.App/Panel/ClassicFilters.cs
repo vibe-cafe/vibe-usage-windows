@@ -109,8 +109,8 @@ internal sealed partial class PanelWindow
         for (var node = target; node != null; node = VisualTreeHelper.GetParent(node))
             if (node == menuLayer || node == classicFilterRow) return;
         // Let the underlying button receive the same click that dismissed the list: no redraw,
-        // so the open button takes its closed look back in place (the panel's clock no longer
-        // redraws the panel every 30 s, #161).
+        // so the open button takes its closed look back in place (no later redraw comes to fix
+        // it: the panel's clock changes words in place, #161).
         if (classicDropdown is { } open && classicFilterBoxes.TryGetValue(open, out var box))
         {
             bool active = model.ClassicFilters[open].Count > 0;

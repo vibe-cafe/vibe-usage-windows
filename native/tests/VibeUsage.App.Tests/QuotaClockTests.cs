@@ -134,6 +134,23 @@ public class ClassicClockTests
             ClassicClock.Tip(reset, QuotaDisplayMode.Remaining, Now));
     }
 
+    /// <summary>A fraction of a percent keeps its point where the decimal separator is a comma, as the frozen panel's toFixed.</summary>
+    [Fact]
+    public void ASmallElapsedShareAlwaysUsesAPoint()
+    {
+        var culture = System.Globalization.CultureInfo.CurrentCulture;
+        try
+        {
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("de-DE");
+            var meter = new QuotaMeter("five", "5h", new QuotaWindow(42, Now.AddSeconds(995), 1000));
+            Assert.Contains("时间  已过去 0.5% · 剩余", ClassicClock.Tip(meter, QuotaDisplayMode.Used, Now));
+        }
+        finally
+        {
+            System.Globalization.CultureInfo.CurrentCulture = culture;
+        }
+    }
+
     [Fact]
     public void TheUsagePartMovesOnOnlyWithANewHour()
     {

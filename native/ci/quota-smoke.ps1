@@ -143,13 +143,14 @@ if ($cursor) {
     Add-Result 'Q7 键盘：从 Cursor 那一行按 Tab 到 Grok，挂出 Grok 的浮层' (Any $l 'panel popover row-Grok') $l
     Shot 'keyboard-grok'
 
-    # The 30 s redraw keeps the keyboard on Grok's row, not on the last clicked one.
+    # Across the panel's 30 s clock (words in place since #161; before, a full redraw) the keyboard
+    # stays on Grok's row, not on the last clicked one.
     Pump 32000
     New-LogLines | Out-Null
     Key 0x0D
     Pump 800
     $l = New-LogLines
-    Add-Result 'Q8 键盘停在 Grok 那一行过了 30 秒重绘：回车选中 Grok，不跳回 Cursor' ((Any $l 'click row-Grok') -and (Any $l 'subscription Grok') -and -not (Any $l 'click row-Cursor')) $l
+    Add-Result 'Q8 键盘停在 Grok 那一行过了 30 秒到点刷新：回车选中 Grok，不跳回 Cursor' ((Any $l 'click row-Grok') -and (Any $l 'subscription Grok') -and -not (Any $l 'click row-Cursor')) $l
 }
 
 # --- 04: eight subscriptions, the last five folded --------------------------------------------

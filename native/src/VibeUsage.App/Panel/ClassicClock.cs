@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Linq;
 using VibeUsage.Display;
 
@@ -27,7 +28,8 @@ internal static class ClassicClock
     }
 
     private static string ElapsedPercent(double n) =>
-        n < .05 ? "0%" : (n < 1 ? n.ToString("F1") : Math.Round(n, MidpointRounding.AwayFromZero).ToString("0")) + "%";
+        // Always a point, as the frozen panel's toFixed: 「0.5%」, never 「0,5%」.
+        n < .05 ? "0%" : (n < 1 ? n.ToString("F1", CultureInfo.InvariantCulture) : Math.Round(n, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture)) + "%";
 
     /// <summary>A meter's hover lines: the window, its use, time passed and left, and the breakdown.</summary>
     public static string Tip(QuotaMeter meter, QuotaDisplayMode mode, DateTimeOffset now)

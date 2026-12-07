@@ -164,8 +164,8 @@ internal sealed partial class PanelWindow
     }
 
     /// <summary>
-    /// Registers a control that keeps the keyboard across a rebuild (the
-    /// 30 s redraw, a backend event): the key names it by what it is (a
+    /// Registers a control that keeps the keyboard across a rebuild (a
+    /// backend event, a click, 订阅配额 changing shape on the panel's clock): the key names it by what it is (a
     /// product, an allowance), not by its place, so the same control gets
     /// the focus back.
     /// </summary>

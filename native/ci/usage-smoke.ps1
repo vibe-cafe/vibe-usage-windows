@@ -66,7 +66,8 @@ function FindButton($List, [string]$Pattern) { return $List | Where-Object { $_.
 function Center($E) { return @([int]($E.X + $E.W / 2), [int]($E.Y + $E.H / 2)) }
 function Tap($E) { if ($E) { $c = Center $E; Click $c[0] $c[1]; Pump 700 } }
 # Taps a button on a fresh read until the app logs the click (its 「click <id>」 line), twice at
-# most. The panel's 30 s redraw can replace the button between the read and the click; the tap
+# most. A redraw (a reading arriving; before #161, the panel's 30 s clock) can replace the button
+# between the read and the click; the tap
 # then finds nothing or presses the one going away. A retry is a workflow warning, so a first
 # tap that stops working shows on the run page. A button already in -Done (say 「› 详情」 already
 # 已展开: the first tap worked, its log was slow) is not tapped again. Returns the log lines.

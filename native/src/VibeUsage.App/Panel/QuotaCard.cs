@@ -290,7 +290,7 @@ internal sealed partial class PanelWindow
 
     /// <summary>
     /// Lights a row and hangs its popover while the pointer is on it or the
-    /// keyboard is. A rebuild (the 30 s redraw, a click, a backend event)
+    /// keyboard is. A rebuild (a click, a backend event, the card changing shape on the panel's clock)
     /// replaces the row; events from the replaced one are ignored, and the
     /// state carries over to the new row.
     /// </summary>
@@ -360,7 +360,7 @@ internal sealed partial class PanelWindow
     /// <summary>
     /// The pointer left the panel window. Its last position may still be
     /// inside a row (leaving reports no new one), and a row rebuilt by a click
-    /// or the 30 s redraw may not be laid out yet, so no position test: clear.
+    /// or a backend event may not be laid out yet, so no position test: clear.
     /// </summary>
     private void QuotaPointerLeftPanel()
     {
