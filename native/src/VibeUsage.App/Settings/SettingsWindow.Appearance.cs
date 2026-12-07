@@ -129,7 +129,13 @@ internal sealed partial class SettingsWindow
         {
             panels.Margin = new Thickness(22, 10, 22, 0);
             var shadowHost = new Grid();
-            var shape = new Rectangle { RadiusX = 5, RadiusY = 5, Fill = Theme.Solid(Colors.Black) };
+            // The shadow's shape, in the classic panel's own colour (never a black block): rounded
+            // at the top only, as on the Mac, its bottom corners below the picture's edge.
+            var shape = new Rectangle
+            {
+                RadiusX = 5, RadiusY = 5, Margin = new Thickness(0, 0, 0, -12),
+                Fill = Theme.Solid(Theme.Hex(ClassicPalette.For(mode == AppearanceMode.Light).Panel)),
+            };
             panels.Children.Add(shadowHost);
             panels.Children.Add(shape);
             BlackShadow(shadowHost, shape);
@@ -144,17 +150,9 @@ internal sealed partial class SettingsWindow
         if (lightPanel != null) panels.Children.Add(lightPanel);
         picture.Children.Add(panels);
         double shownWidth = 0;
-        picture.SizeChanged += async (_, e) =>
+        bool Show(ImageSource? darkSource, ImageSource? lightSource, double width)
         {
-            picture.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, height) };
-            double width = e.NewSize.Width - (classic ? 44 : 0);
-            if (width <= 0 || Math.Abs(width - shownWidth) < 0.5) return;
-            shownWidth = width;
-            int pixels = (int)Math.Round(width * (picture.XamlRoot?.RasterizationScale ?? 1));
-            var darkSource = dark == null ? null : await ThumbnailSource(style, false, pixels);
-            var lightSource = lightPanel == null ? null : await ThumbnailSource(style, true, pixels);
-            if (Math.Abs(width - shownWidth) >= 0.5) return; // a newer size is decoding
-            if (dark != null && darkSource == null || lightPanel != null && lightSource == null) return;
+            if (dark != null && darkSource == null || lightPanel != null && lightSource == null) return false;
             if (dark != null) dark.Background = ThumbnailBrush(darkSource!);
             if (lightPanel != null)
             {
@@ -163,18 +161,55 @@ internal sealed partial class SettingsWindow
                     lightPanel.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, width / 2, height) };
             }
             panels.Opacity = 1;
+            return true;
+        }
+        // The page is built again on every change: the pictures decoded for the last width go up at once.
+        if (thumbnailWidths.TryGetValue(style, out var last))
+        {
+            ImageSource? cachedDark = null, cachedLight = null;
+            bool ready = (dark == null || Decoded(style, false, last.Pixels, out cachedDark))
+                && (lightPanel == null || Decoded(style, true, last.Pixels, out cachedLight));
+            if (ready && Show(cachedDark, cachedLight, last.Width)) shownWidth = last.Width;
+        }
+        picture.SizeChanged += async (_, e) =>
+        {
+            picture.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, e.NewSize.Width, height) };
+            double width = e.NewSize.Width - (classic ? 44 : 0);
+            if (width <= 0 || Math.Abs(width - shownWidth) < 0.5) return;
+            shownWidth = width;
+            int pixels = (int)Math.Round(width * (picture.XamlRoot?.RasterizationScale ?? 1));
+            thumbnailWidths[style] = (width, pixels);
+            var darkSource = dark == null ? null : await ThumbnailSource(style, false, pixels);
+            var lightSource = lightPanel == null ? null : await ThumbnailSource(style, true, pixels);
+            if (Math.Abs(width - shownWidth) >= 0.5) return; // a newer size is decoding
+            Show(darkSource, lightSource, width);
         };
         return picture;
+    }
+
+    /// <summary>The width each style's pictures were last drawn at (DIPs, pixels).</summary>
+    private static readonly Dictionary<string, (double Width, int Pixels)> thumbnailWidths = [];
+
+    /// <summary>A picture already decoded at <paramref name="pixels"/> (null when its file could not be read).</summary>
+    private static bool Decoded(string style, bool light, int pixels, out ImageSource? source)
+    {
+        source = null;
+        if (!thumbnails.TryGetValue(ThumbnailKey(style, light, pixels), out var decoding) || !decoding.IsCompletedSuccessfully) return false;
+        source = decoding.Result;
+        return true;
     }
 
     /// <summary>The panel pictures decoded so far, by file and width in pixels (every page rebuild draws them again).</summary>
     private static readonly Dictionary<string, Task<ImageSource?>> thumbnails = [];
 
+    private static string ThumbnailFile(string style, bool light) => $"{style}-{(light ? "light" : "dark")}.png";
+
+    private static string ThumbnailKey(string style, bool light, int pixels) => $"{ThumbnailFile(style, light)}@{pixels}";
+
     private static Task<ImageSource?> ThumbnailSource(string style, bool light, int pixels)
     {
-        string file = $"{style}-{(light ? "light" : "dark")}.png";
-        string key = $"{file}@{pixels}";
-        if (!thumbnails.TryGetValue(key, out var decoding)) thumbnails[key] = decoding = DecodeThumbnail(file, pixels);
+        string key = ThumbnailKey(style, light, pixels);
+        if (!thumbnails.TryGetValue(key, out var decoding)) thumbnails[key] = decoding = DecodeThumbnail(ThumbnailFile(style, light), pixels);
         return decoding;
     }
 
