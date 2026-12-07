@@ -227,11 +227,13 @@ $l = New-LogLines
 Add-Result 'U13 点列表以外：列表收起，这一下照常落到下面' (Any $l 'remainder Model closed \(outside\)') $l
 
 # --- A usage reading arriving (#163; Mac ModernRecentUsageBody keeps its controls) ----------------
-# win-details-many: 「更新数据」 through UI Automation (the sync takes 5 s in this scene), then the
-# keyboard onto 预估费用 (read back, twice at most) while it syncs. The sync ends with the backend
-# reading the usage again, 10 % more spend: 预估费用 reads its new figure on the same button, the
-# keyboard stays on it, and no control of the card is replaced (the periods, 筛选, 「› 详情」, Token /
-# 费用, the four figures, 「其余 N 个」 keep their runtime ids); the card is not drawn again.
+# win-details-many: the backend syncs on its own 20 s after the panel opened and reads the usage
+# again, 10 % more spend (no control used). Before it: 「› 详情」 closed and opened again (its motion
+# settled), the distributions on 费用 (so a reading changes them, 「其余 N 个」 included), the keyboard
+# on 预估费用 (read back, twice at most), every id and the figure recorded. After it: 预估费用 reads
+# its new figure on the same button, the keyboard is still on it, and no control of the card is
+# replaced (the periods, 筛选, 「› 详情」, Token / 费用, the four figures, 「其余 N 个」); the card is
+# not drawn again.
 function Invoke-Named([int]$ProcessId, [string]$Name, [switch]$Focus) {
     $extra = @()
     if ($Focus) { $extra += '-Focus' }
@@ -249,8 +251,13 @@ function Wait-Ui([int]$ProcessId, [scriptblock]$Done, [int]$Seconds = 15) {
     return $ui
 }
 $proc = Start-Scene 'win-details-many'
-New-LogLines | Out-Null
-Invoke-Named $proc.Id '更新数据'
+$early = @()
+$early += Tap-Logged $proc.Id '^详情$' 'click details' -Done '已收起'
+Pump 900
+$early += Tap-Logged $proc.Id '^详情$' 'click details' -Done '已展开'
+Pump 900
+$early += Tap-Logged $proc.Id '^费用$' 'click metric-Cost'
+Pump 700
 $figureTrail = @()
 $before = $null
 for ($try = 1; $try -le 2; $try++) {
@@ -261,11 +268,17 @@ for ($try = 1; $try -le 2; $try++) {
     $figureTrail += "try $try`: '$($f.Name)'"
     if ($f.Name -match '^预估费用 ') { $before = $read; break }
 }
+$early += @(New-LogLines)
 $watch = @('^今天$', '^24H$', '^7D$', '^筛选$', '^详情$', '^Token$', '^费用$', '^预估费用 ', '^总 Token ', '^缓存 Token ', '^活跃时长 ', '^其余 \d+ 个$')
-if ($before) {
+$u19 = 'U19 后端自己同步后读数变了（花费多 10%）：详情开合过、分布切到费用，预估费用原地换成新数字、键盘还在它上面，周期、筛选、详情、Token/费用、四个数字、其余都没换'
+if (-not $before) {
+    Add-Result $u19 $false (@('the keyboard never got onto 预估费用') + $figureTrail + @($early))
+} elseif (Any $early 'sync: syncing') {
+    Add-Result $u19 $false (@('the backend synced before the ids were recorded') + $figureTrail + @($early))
+} else {
     $costBefore = FindButton $before '^预估费用 '
     $focusBefore = $before | Where-Object { $_.Focused } | Select-Object -First 1
-    $after = Wait-Ui $proc.Id { param($ui) $c = FindButton $ui '^预估费用 '; $c -and $c.Name -ne $costBefore.Name }
+    $after = Wait-Ui $proc.Id { param($ui) $c = FindButton $ui '^预估费用 '; $c -and $c.Name -ne $costBefore.Name } 30
     $l = New-LogLines
     $kept = @($watch | Where-Object {
         $b = FindButton $before $_
@@ -274,27 +287,23 @@ if ($before) {
     })
     $costAfter = FindButton $after '^预估费用 '
     $focusAfter = $after | Where-Object { $_.Focused } | Select-Object -First 1
-    Add-Result 'U19 同步后读数变了（花费多 10%）：预估费用原地换成新数字，键盘还在它上面，周期、筛选、详情、Token/费用、四个数字、其余都没换' (
+    Add-Result $u19 (
         (Any $l 'sync: success') -and $kept.Count -eq $watch.Count -and $costAfter -and $costAfter.Name -ne $costBefore.Name -and
-        $focusAfter -and $focusAfter.Id -eq $focusBefore.Id -and -not (Any $l 'usage card: new frame')) @(
+        $focusAfter -and $focusAfter.Id -eq $focusBefore.Id -and -not (Any $l 'usage card: (new frame|a disclosure is moving)')) @(
         @($l) + $figureTrail + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "cost: '$($costBefore.Name)' -> '$($costAfter.Name)'" +
         "focus: '$($focusBefore.Name)' ($($focusBefore.Id)) -> '$($focusAfter.Name)' ($($focusAfter.Id))")
     Shot 'sync-moves-usage'
-} else {
-    Add-Result 'U19 同步后读数变了（花费多 10%）：预估费用原地换成新数字，键盘还在它上面，周期、筛选、详情、Token/费用、四个数字、其余都没换' $false (
-        @('the keyboard never got onto 预估费用') + $figureTrail)
 }
 
-# The classic panel: its 「更新数据」 syncs (and reads the quotas); the usage read again after the sync
-# draws its usage part alone, with the new spend. The header's 「设置」, the footer's 「更新数据」 and
-# 「关闭」 stay, its sync words change in the same element.
+# The classic panel (classic-sync): the backend's own sync 20 s after it opened reads the usage
+# again with more spend; the usage part is drawn again alone. The header's 「设置」, the footer's
+# 「更新数据」 and 「关闭」 stay, its sync words change in the same element.
 $proc = Start-Scene 'classic-sync'
 $before = Elements $proc.Id
 $moneyBefore = @($before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^\$\d\S*$' } | ForEach-Object { $_.Name }) -join ' '
 New-LogLines | Out-Null
-Invoke-Named $proc.Id '更新数据'
 $after = Wait-Ui $proc.Id { param($ui)
-    (@($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^\$\d\S*$' } | ForEach-Object { $_.Name }) -join ' ') -ne $moneyBefore } 20
+    (@($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^\$\d\S*$' } | ForEach-Object { $_.Name }) -join ' ') -ne $moneyBefore } 35
 $l = New-LogLines
 $watch = @('^设置$', '^更新数据$', '^关闭$')
 $kept = @($watch | Where-Object {
@@ -305,9 +314,9 @@ $kept = @($watch | Where-Object {
 $syncBefore = $before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^上次同步: ' } | Select-Object -First 1
 $syncAfter = if ($syncBefore) { $after | Where-Object { $_.Id -eq $syncBefore.Id } | Select-Object -First 1 }
 $moneyAfter = @($after | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^\$\d\S*$' } | ForEach-Object { $_.Name }) -join ' '
-Add-Result 'U20 经典面板同步后读数变了：只重画用量区（花费换了），页头设置、页脚更新数据和关闭都没换，同步时间原地换字' (
+Add-Result 'U20 经典面板后端自己同步后读数变了：只重画用量区（花费换了），页头设置、页脚更新数据和关闭都没换，同步时间原地换字' (
     (Any $l 'sync: success') -and (Any $l 'classic usage: drawn again alone') -and $kept.Count -eq $watch.Count -and
-    $moneyAfter -ne $moneyBefore -and $syncAfter -and $syncAfter.Name -eq '上次同步: 刚刚') @(
+    $moneyBefore -and $moneyAfter -ne $moneyBefore -and $syncAfter -and $syncAfter.Name -eq '上次同步: 刚刚') @(
     @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "money: '$moneyBefore' -> '$moneyAfter'" +
     "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))")
 Shot 'classic-sync-moves-usage'

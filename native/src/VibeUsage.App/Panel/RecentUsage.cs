@@ -194,8 +194,10 @@ internal sealed partial class PanelWindow
     /// What 近期消耗 draws besides its figures: signed in, the period, the filters in
     /// effect and their chips (whose names come with the readings), the subscription
     /// picked in 订阅配额, the curve's figure, the units, the distributions' metric and
-    /// the box under 「› 详情」 (open, moving). A reading that leaves it as it was
-    /// changes the figures in place (<see cref="RefreshUsageCard"/>).
+    /// whether the box under 「› 详情」 is open. A reading that leaves it as it was
+    /// changes the figures in place (<see cref="RefreshUsageCard"/>). A disclosure on its
+    /// way is not part of it: it ends without drawing the card, so it would leave the
+    /// frame as drawn stale.
     /// </summary>
     private string UsageFrame()
     {
@@ -204,7 +206,7 @@ internal sealed partial class PanelWindow
         return string.Join("|", model.IsConfigured, model.UsageAccountGeneration, panel.Presentation, panel.Range.Period, panel.Range.ChipLabel,
             Filters(panel.EffectiveFilters(model.Enabled)), string.Join(",", chips.Chips.Select(c => c.Dimension + ":" + c.Title)) + "/" + chips.LockedTool,
             panel.SelectedSubscription is { } s && model.Enabled.Count > 1 && model.Enabled.Contains(s) ? s.ToString() : "",
-            panel.Hero, panel.UsesCny, panel.UsesChineseTokens, panel.DistributionMetric, panel.DetailsExpanded, retainDetails, disclosure);
+            panel.Hero, panel.UsesCny, panel.UsesChineseTokens, panel.DistributionMetric, panel.DetailsExpanded);
         static string Filters(UsageFilters f) => string.Join(";", Sorted(f.Sources), Sorted(f.Models), Sorted(f.Hostnames));
         static string Sorted(IEnumerable<string>? values) => values == null ? "-" : string.Join(",", values.OrderBy(v => v, StringComparer.Ordinal));
     }
@@ -214,14 +216,22 @@ internal sealed partial class PanelWindow
     /// its controls kept): with the same frame, the strip's four buttons stay and take
     /// their new figures, the curve is drawn again in its place (the pointed slot hangs
     /// again), the box's AI 工时 and distributions change in place and an open
-    /// 「其余 N 个」 list follows. The periods, the filter, 「› 详情」 and Token / 费用 are not
-    /// touched. A new frame draws the card as before.
+    /// 「其余 N 个」 list follows, and so does an open filter menu whose options changed.
+    /// The periods, the filter, 「› 详情」 and Token / 费用 are not touched. A new frame
+    /// draws the card as before, and so does a reading while a disclosure is on its way
+    /// (its motion measured the box as it was).
     /// </summary>
     private void RefreshUsageCard()
     {
         if (usageBody is not { Children.Count: 2 } body || shownUsageFrame is null || usageStrip is null || UsageFrame() != shownUsageFrame)
         {
             ShellLog.Write("usage card: new frame, drawing it again");
+            Render(usageOnly: true);
+            return;
+        }
+        if (retainDetails || disclosure != DisclosureKind.None)
+        {
+            ShellLog.Write("usage card: a disclosure is moving, drawing it again");
             Render(usageOnly: true);
             return;
         }
@@ -232,6 +242,7 @@ internal sealed partial class PanelWindow
         body.Children.Insert(0, Theme.At(plot, 0, RecentUsageStrip.Top + PlotTop));
         RefreshStrip(input);
         if (model.Panel.DetailsExpanded) RefreshDetailsBox(now);
+        RefreshMenu();
     }
 
     // -- the four figures ------------------------------------------------------------------------

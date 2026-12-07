@@ -116,9 +116,8 @@ internal sealed partial class PanelWindow
     /// </summary>
     private void RefreshDetailsBox(DateTimeOffset now)
     {
-        if (detailsStack is not { Children.Count: 3 } stack || detailCards.Count == 0) return;
-        stack.Children.RemoveAt(0);
-        stack.Children.Insert(0, WorkTimeRow());
+        if (detailsStack is not { Children.Count: 3 } || detailCards.Count == 0) return;
+        if (workTimeValue is { } work && WorkTimeText() is var words && work.Text != words) work.Text = words;
         var (snapshot, phase, stale, metric) = DetailsInput(now);
         RefreshDetailCard("Model", metric, snapshot?.Ranking(Dimension.Model, metric), phase, stale, true, Dimension.Model);
         RefreshDetailCard("Token", Metric.Tokens, snapshot?.TokenComposition, phase, stale, false, null);
@@ -133,8 +132,8 @@ internal sealed partial class PanelWindow
             remainderList = null;
             return;
         }
-        // Rows above the button may have come or gone: the list goes under it once laid out.
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, RenderRemainder);
+        // Rows above the button may have come or gone: the list goes under it once laid out, scrolled where it was.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => RenderRemainder(keepScroll: true));
     }
 
     private void RefreshDetailCard(string id, Metric metric, UsageRanking? ranking, DetailsPhase phase, bool stale, bool dynamicNames, Dimension? dimension)
@@ -173,13 +172,21 @@ internal sealed partial class PanelWindow
     /// </summary>
     private Grid WorkTimeRow()
     {
-        var activity = model.Activity();
-        var value = new RecentUsageFigures(null, activity.Loading ? null : activity.Report?.Summary, model.Panel).WorkTimeText;
         var g = new Grid { Height = 20 };
         double baseline = Theme.BaselineIn(20, (12, Face.Text), (13, Face.Mono));
         g.Children.Add(Theme.AtBaseline(Theme.T("AI 工时", 12, Face.Text, Wt.Medium, Theme.Secondary), baseline));
-        g.Children.Add(Theme.AtBaseline(Theme.T(value, 13, Face.Mono, Wt.Medium, Theme.Text), baseline, HorizontalAlignment.Right));
+        workTimeValue = Theme.T(WorkTimeText(), 13, Face.Mono, Wt.Medium, Theme.Text);
+        g.Children.Add(Theme.AtBaseline(workTimeValue, baseline, HorizontalAlignment.Right));
         return g;
+    }
+
+    /// <summary>AI 工时's figure as drawn, whose words a reading changes in place.</summary>
+    private TextBlock? workTimeValue;
+
+    private string WorkTimeText()
+    {
+        var activity = model.Activity();
+        return new RecentUsageFigures(null, activity.Loading ? null : activity.Report?.Summary, model.Panel).WorkTimeText;
     }
 
     /// <summary>模型分布 | Token 构成 over 终端分布 | 工具分布: 16 DIP and a rule between the columns, 14 DIP and a rule between the rows.</summary>
@@ -462,10 +469,17 @@ internal sealed partial class PanelWindow
     /// under the row, above it when it does not fit, a long one scrolls.
     /// A click anywhere outside closes it and still reaches its target.
     /// </summary>
-    private void RenderRemainder()
+    private void RenderRemainder() => RenderRemainder(keepScroll: false);
+
+    /// <summary>The open list's scroll, kept when a reading draws it again.</summary>
+    private ScrollViewer? remainderScroll;
+
+    private void RenderRemainder(bool keepScroll)
     {
+        double scrolled = keepScroll && remainderScroll != null ? remainderScroll.VerticalOffset : 0;
         remainderLayer.Children.Clear();
         remainderList = null;
+        remainderScroll = null;
         if (openRemainder is not { } d || !remainderRows.TryGetValue(d, out var entry) || entry.Trigger.XamlRoot == null) return;
         var (trigger, figures, metric) = entry;
         Rect row, visible;
@@ -483,6 +497,8 @@ internal sealed partial class PanelWindow
         var list = new StackPanel { Padding = new Thickness(9, 5, 9, 5) };
         foreach (var r in figures.Collapsed) list.Children.Add(DetailRow(r, metric, figures.Total, true, RankColor(Display.RankColor.Gray)));
         var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Disabled };
+        remainderScroll = scroll;
+        if (scrolled > 0) scroll.Loaded += (_, _) => scroll.ChangeView(null, scrolled, null, true);
         var surface = RaisedBlock(scroll, 9, new Thickness(0));
         surface.IsHitTestVisible = true;
         surface.Width = frame.Width;

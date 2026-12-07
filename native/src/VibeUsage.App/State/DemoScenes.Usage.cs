@@ -41,9 +41,10 @@ public sealed partial record DemoScene
     public bool EmptyUsage { get; init; }
     public double Spend { get; init; }
     /// <summary>
-    /// After each 「更新数据」 the backend reads the panel's usage again (as the real one does
-    /// after a sync) and this scene's answer spends 10 % more (CI: a reading that changes the
-    /// figures in place, #163). Its sync takes 5 s, not 1.5.
+    /// The backend syncs on its own 20 s after the panel first opened (as its schedule would,
+    /// no control used); every sync ends with the panel's usage read again (as the real one
+    /// does), and this scene's answer spends 10 % more (CI: a reading that changes the figures
+    /// in place, #163).
     /// </summary>
     public bool SyncMovesUsage { get; init; }
 }

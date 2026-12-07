@@ -80,6 +80,7 @@ internal sealed class DemoData
     private UsageQuery? firstUsageRead;
     private JsonElement? cachedUsage;
     private int linkStarts, installStarts, refreshesDone;
+    private bool autoSyncStarted;
     private readonly TaskCompletionSource<JsonElement> delayedCode = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public DemoData(DemoScenario scenario, DateTimeOffset now, DemoSettingsScene? settings = null)
@@ -176,6 +177,11 @@ internal sealed class DemoData
             cachedUsage = Element(snapshot);
             if (name != "panel_opened") return Task.FromResult(Element(data));
             PublishSafe(fake, new BackendEvent.UsageChanged(Typed(snapshot, b => b.CachedUsageAsync())!));
+            if (scene.SyncMovesUsage && !autoSyncStarted)
+            {
+                autoSyncStarted = true;
+                _ = AutoSync(fake);
+            }
             return Task.FromResult(Element(null));
         }
         return Task.FromResult(Answer(fake, name, args));
@@ -385,8 +391,7 @@ internal sealed class DemoData
 
     private async Task FinishSync(FakeBackend fake)
     {
-        // A scene whose sync brings more spend syncs for 5 s: time for CI to put the keyboard on a figure first.
-        await Task.Delay(scene.SyncMovesUsage ? 5000 : 1500).ConfigureAwait(false);
+        await Task.Delay(1500).ConfigureAwait(false);
         lastSync = now;
         try
         {
@@ -398,6 +403,21 @@ internal sealed class DemoData
         {
             // The app quit during the pretend sync.
         }
+    }
+
+    /// <summary>The backend's own sync (its schedule), 20 s after the panel first opened: no control of the panel is used.</summary>
+    private async Task AutoSync(FakeBackend fake)
+    {
+        await Task.Delay(20000).ConfigureAwait(false);
+        try
+        {
+            fake.Publish(new BackendEvent.SyncChanged(new SyncState("syncing")));
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+        await FinishSync(fake).ConfigureAwait(false);
     }
 
     /// <summary>The panel's last usage read answered again; a scene's sync can bring more spend (<see cref="DemoScene.SyncMovesUsage"/>).</summary>
