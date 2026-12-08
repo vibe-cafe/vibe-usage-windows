@@ -426,7 +426,7 @@ $n98 = Percents $after '98%'
 $fold = FindButton $after '^其余 5 个订阅'
 $refreshBefore = FindButton $before '^刷新额度$'
 $updateBefore = FindButton $before '^更新数据$'
-Add-Result 'Q12h 更新数据一次（同步并刷新全部额度，Codex 88% → 93%）、刷新额度一次（→ 98%）：各自只动自己那块，Codex 那一行原地读出新数、开着的浮层跟着换，各行、展开里的行、其余、刷新额度、更新数据、详情、周期、设置都没换；键盘更新完回到更新数据、读完回到刷新额度' (
+Add-Result 'Q12h 更新数据一次（同步并刷新全部额度，Codex 88% → 93%），这一轮额度读完再点刷新额度一次（93% → 98%）：各自只动自己那块，Codex 那一行原地读出新数、开着的浮层跟着换，各行、展开里的行、其余、刷新额度、更新数据、详情、周期、设置都没换；键盘更新完回到更新数据、读完回到刷新额度' (
     (Any $hover 'panel popover row-Codex') -and (Any $updateLines 'update data requested') -and (Any $l 'sync: success') -and
     @($l | Where-Object { $_ -match 'sync requested' }).Count -eq 1 -and
     @($updateLines | Where-Object { $_ -match 'quota refresh requested scope=all' }).Count -eq 1 -and
