@@ -571,9 +571,10 @@ Move-Cursor 0 0
 # Cursor's card that never drags, and a real drag of 20 DIP to the left, against the strip's end, which
 # cannot scroll further: neither changes the front tab (Mac acts on the user's actual scroll only, the
 # frozen panel on a drag that moved). Last, Kimi's tab (the strip at its right end, Kimi in front) and a
-# real drag of 16 DIP to the right, letting go with the strip at 480 DIP: Cursor's card is nearest, so
-# Cursor is in front, and the strip snapping back to its end does not make it Kimi again. The tabs keep
-# their controls throughout.
+# real drag of 16 DIP to the right, letting go with the strip at 480 DIP: the strip follows the pointer
+# while held (Kimi's title moves with it), Cursor's card is nearest at the let-go, so Cursor is in front,
+# and the strip snapping back to its end does not make it Kimi again. The tabs keep their controls
+# throughout.
 # The wheel goes to the window under the pointer, so the pointer goes onto Codex's card in the strip:
 # its 5h meter's label, found below the tab row. A tab invoked through UI Automation takes the
 # keyboard and shows its own tooltip, whose words (the tab's name) hang over the tabs, near the panel's
@@ -633,11 +634,16 @@ if ($pullSpot) {
     Pump 120
     [VuNative]::mouse_event(0x02, 0, 0, 0, [UIntPtr]::Zero)
     Pump 80
-    for ($step = 1; $step -le 4; $step++) { Move-Cursor ($c[0] + 4 * $step) $c[1]; Pump 40 }
+    foreach ($dx in 6, 12, 16) { Move-Cursor ($c[0] + $dx) $c[1]; Pump 60 }
+    Pump 300
+    # Still holding: has the strip followed the pointer (Kimi's title 16 DIP to the right)?
+    $midDrag = Elements $proc.Id
+    $kimiMid = $midDrag | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InPanel $_) } | Select-Object -First 1
     [VuNative]::mouse_event(0x04, 0, 0, 0, [UIntPtr]::Zero)
 }
 Pump 2000
 $pullLines = @(New-LogLines)
+$followed = [bool]($pullSpot -and $kimiMid -and $kimiMid.X - $pullSpot.X -ge 12)
 $pullFront = @($pullLines | Where-Object { $_ -match 'classic quotas: front ' }) | Select-Object -Last 1
 $tabsAfter = @(Elements $proc.Id | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern })
 $keptTabs = @($tabsBefore | Where-Object { $b = $_; $tabsAfter | Where-Object { $_.Name -eq $b.Name -and $_.Id -eq $b.Id } })
@@ -649,13 +655,14 @@ Add-Result 'Q12n 经典面板换前排只换高亮不重画：点最后一张 Ki
     (Any $codexLines 'classic quotas: front Codex$') -and $lastFront -and $lastFront -match 'classic quotas: front KimiCode$' -and
     (Any $cursorLines 'classic quotas: front Cursor$') -and $tapSpot -and -not (Any $tapLines 'classic quotas: front ') -and
     -not (Any $dragLines 'classic quotas: front ') -and
-    (Any $kimiAgainLines 'classic quotas: front KimiCode$') -and $pullSpot -and $pullFront -and $pullFront -match 'classic quotas: front Cursor$' -and
+    (Any $kimiAgainLines 'classic quotas: front KimiCode$') -and $pullSpot -and $followed -and $pullFront -and $pullFront -match 'classic quotas: front Cursor$' -and
     -not (Any $frontLines 'classic quotas: drawn again') -and $tabsBefore.Count -eq 8 -and $keptTabs.Count -eq 8) @(
     @($frontLines) + "tabs kept $($keptTabs.Count)/$($tabsBefore.Count)" +
     "panel: $(if ($panelBox) { "($($panelBox[1..4] -join ','))" } else { 'unknown' }), tab row ends at y $tabBottom, period row at y $($periodRow.Y)" +
     "wheel over Codex's 5h label: $(if ($wheelSpot) { "($($wheelSpot.X),$($wheelSpot.Y))" } else { 'not found' })" +
     "click on Cursor's card: $(if ($tapSpot) { "($($tapSpot.X),$($tapSpot.Y))" } else { 'not found' })" +
-    "drag from Kimi's card: $(if ($pullSpot) { "($($pullSpot.X),$($pullSpot.Y)) 16 DIP right" } else { 'not found' })")
+    "drag from Kimi's card: $(if ($pullSpot) { "($($pullSpot.X),$($pullSpot.Y)) 16 DIP right" } else { 'not found' })" +
+    "Kimi's title while held: $(if ($kimiMid) { "x $($kimiMid.X) (moved $($kimiMid.X - $pullSpot.X))" } else { 'not found' }), strip followed the drag: $followed")
 Move-Cursor 0 0
 
 # A new hour on the panel's clock (the classic fixture at 60 times the clock: the first tick, 30 s
