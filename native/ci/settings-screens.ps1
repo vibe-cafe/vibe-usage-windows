@@ -4,9 +4,9 @@
 # (vibe-usage-app SettingsRenderTests, 「modern-<id>.png」, or the name in
 # $darkNames, when -MacDir has it) for the side-by-side comparison. With
 # -Light: the runner and the app in light, the states the Mac renders in light
-# (renderLightSettings, named in
-# Chinese, see $lightNames), beside those. One app start per state, on the
-# in-memory fake backend: no network, no credentials, no user data.
+# (renderLightSettings, named in Chinese, see $lightNames), beside those. One
+# app start per state, on the in-memory fake backend: no network, no
+# credentials, no user data.
 # Runner only (see common.ps1).
 param(
     [Parameter(Mandatory = $true)][string]$AppDir,
