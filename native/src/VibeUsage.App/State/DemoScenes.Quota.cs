@@ -13,7 +13,7 @@ public enum DemoQuotas
     CursorLoading, CursorReadFailed, ClaudeLoginExpired, CursorNotEntitled, ClaudeStale, Dots,
     CursorSignIn, CursorSignInExpired, CodexPausedKept, CodexPausedEmpty, ClaudePolicy, ClaudePolicyKept,
     ClaudeNonSubscription, CodexExhaustedNoWindow, GrokExpired, ClaudeWeeklyFable, ClaudePro, AgyCrowded,
-    CursorBreakdown, KimiIncompatible, FoldedWeekly, ClaudeWeeklyModels,
+    CursorBreakdown, KimiIncompatible, FoldedWeekly, ClaudeWeeklyModels, ClaudeCacheReset,
     /// <summary>Nothing read yet: every snapshot without a time (the start-up wait for the proxy).</summary>
     NeverRead,
     /// <summary>
@@ -119,6 +119,7 @@ public static partial class DemoScenes
             new("win-claude-no5h-fable", "Claude 没有 5h、有 Fable：只画 7d") { Quotas = DemoQuotas.ClaudeWeeklyFable, HoveredBadge = Provider.ClaudeCode },
             new("win-claude-pro", "Claude Pro：没有 Fable") { Quotas = DemoQuotas.ClaudePro, HoveredBadge = Provider.ClaudeCode },
             new("win-claude-models", "Claude 带 Opus、Sonnet 和额外：Fable 后两行，额外最后") { Quotas = DemoQuotas.ClaudeWeeklyModels, HoveredBadge = Provider.ClaudeCode },
+            new("win-claude-cache-reset", "读取超时后显示缓存，缓存里的 5h 已过重置时间：已重置，等下次读取") { Quotas = DemoQuotas.ClaudeCacheReset, HoveredBadge = Provider.ClaudeCode },
             new("win-single", "只有一个订阅：一行，点了不筛") { Subscriptions = ["claudeCode"] },
             new("win-claude-pro-single", "只开 Claude Pro 一家") { Subscriptions = ["claudeCode"], Quotas = DemoQuotas.ClaudePro },
 
@@ -367,6 +368,19 @@ public sealed class DemoReadings(DateTimeOffset now)
                 // sends Claude's extra_usage (used_credits 1800, monthly_limit 10000) as exactly this meter.
                 var claude = Claude();
                 claude["meters"] = Array(new JsonObject { ["id"] = "on-demand", ["label"] = "额外", ["utilization"] = 18 });
+                Set(claude);
+                break;
+            }
+            case DemoQuotas.ClaudeCacheReset:
+            {
+                // ~/.claude.json read six hours after Claude Code wrote it, as the backend sends it: the 5h
+                // window past its reset keeps its percentage and reset time without its length; no plan badge.
+                var claude = Snapshot("claudeCode", new JsonObject { ["utilization"] = 64, ["resetsAt"] = Now - 2 * Hour },
+                    Window(31, 168, 39));
+                claude["source"] = "cache";
+                claude["fetchedAt"] = Now - 6 * Hour;
+                claude["dataAsOf"] = Now - 6 * Hour;
+                claude["liveFailure"] = new JsonObject { ["code"] = "claudeTimedOut" };
                 Set(claude);
                 break;
             }

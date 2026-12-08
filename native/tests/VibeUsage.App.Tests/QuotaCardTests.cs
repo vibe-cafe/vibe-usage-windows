@@ -244,6 +244,31 @@ public class DemoSceneTests
     }
 
     [Fact]
+    public async Task ACachedWindowPastItsResetReadsLikeALiveOne()
+    {
+        var (backend, display) = await Load("win-claude-cache-reset");
+        using var _ = backend;
+        var card = display.Subscriptions.Single(s => s.Provider == D.Provider.ClaudeCode);
+        Assert.Equal(["5h", "7d"], card.Rows.Select(m => m.Label));
+        Assert.Equal(("已重置，等下次读取", (double?)null), (card.Rows[0].Message, card.Rows[0].Remaining));
+        Assert.Null(card.Rows[1].Message);
+        Assert.Equal(["7d"], card.RowWindows.Select(m => m.Label));
+        // The failed live read stays on the source line (a scene that lost liveFailure would read 「来源：缓存」).
+        Assert.Equal("来源：缓存 · 读取超时", card.SourceNote);
+
+        // Classic (Mac QuotaRow): the cached percentage stays, without the time bar; the hover says it reset.
+        var now = DemoBackend.Find(backend)!.Now;
+        var raw = (await backend.GetCachedRateLimitsAsync()).Snapshots.Single(q => q.Provider == B.Provider.ClaudeCode);
+        var meters = ClassicQuota.Meters(DisplayMapping.Quota(raw)).ToArray();
+        Assert.Equal(["5h", "7d"], meters.Select(m => m.Label));
+        Assert.Equal(64, meters[0].Window.Utilization);
+        Assert.Equal("来源：缓存 · 读取超时", ClassicQuota.Source(DisplayMapping.Quota(raw)));
+        Assert.Null(VibeUsage.App.Panel.ClassicClock.Elapsed(meters[0].Window, now));
+        Assert.NotNull(VibeUsage.App.Panel.ClassicClock.Elapsed(meters[1].Window, now));
+        Assert.Contains("重置  剩余 已重置", VibeUsage.App.Panel.ClassicClock.Tip(meters[0], D.QuotaDisplayMode.Used, now));
+    }
+
+    [Fact]
     public async Task StartUpWaitReadsAsLoadingEverywhere()
     {
         var (backend, display) = await Load("win-starting");
