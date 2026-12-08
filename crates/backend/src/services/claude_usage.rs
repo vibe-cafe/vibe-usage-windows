@@ -14,11 +14,11 @@ use std::sync::Mutex;
 use std::time::Instant;
 use vibe_core::claude_code::{ClaudeLaunch, LaunchOrigin, LaunchVia};
 use vibe_core::quota_product::DiscoveryEnvironment;
-use vibe_core::rate_limit::claude_models::{weekly_meters, AccountScope};
+use vibe_core::rate_limit::claude_models::{weekly_meters, AccountScope, SEVEN_DAY_MODELS};
 use vibe_core::rate_limit::now_epoch;
 use vibe_core::{
-    ProviderRateLimit, RateLimitEmptyReason, RateLimitLiveFailure, RateLimitProvider,
-    RateLimitSource, RateLimitStatus, RateLimitWindow,
+    ProviderRateLimit, RateLimitEmptyReason, RateLimitLiveFailure, RateLimitMeter,
+    RateLimitProvider, RateLimitSource, RateLimitStatus, RateLimitWindow,
 };
 
 const CANDIDATE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -732,8 +732,8 @@ fn parse_payload(
         });
     Some(ProviderRateLimit {
         provider: RateLimitProvider::ClaudeCode,
-        meters: Vec::new(),
-        model_scoped_meters: weekly_meters(limits.get("limits"), now),
+        meters: extra_usage_meter(limits.get("extra_usage")).into_iter().collect(),
+        model_scoped_meters: model_meters(limits, now),
         claude_account: None,
         five_hour,
         seven_day,
@@ -766,6 +766,54 @@ fn parse_window(raw: Option<&Value>, duration: f64, now: f64) -> Option<RateLimi
     })
 }
 
+/// The raw `limits` rows, then `seven_day_opus` / `seven_day_sonnet` under
+/// their reserved ids (macOS `sevenDayOpus` / `sevenDaySonnet`, read with the
+/// same window rule as 5h and 7d). They ride in the model list so the shared
+/// snapshot type, and with it the frozen Tauri app, stays as it is.
+fn model_meters(limits: &Value, now: f64) -> Option<Vec<RateLimitMeter>> {
+    let mut meters = weekly_meters(limits.get("limits"), now);
+    for (key, label) in SEVEN_DAY_MODELS {
+        if let Some(found) = parse_window(limits.get(key), SEVEN_DAYS, now) {
+            meters.get_or_insert_with(Vec::new).push(RateLimitMeter {
+                id: key.into(),
+                label: label.into(),
+                utilization: found.utilization,
+                resets_at: found.resets_at,
+                window_duration: found.window_duration,
+                breakdown: Vec::new(),
+            });
+        }
+    }
+    meters
+}
+
+/// Claude's pay-as-you-go spend (macOS `ExtraUsage`) as the 「额外」 row
+/// Cursor's on-demand meter already draws: spend over the monthly limit, in
+/// percent, the only figure either card shows. Switched off, without a limit,
+/// or not reported, there is no row.
+fn extra_usage_meter(raw: Option<&Value>) -> Option<RateLimitMeter> {
+    let extra = raw?.as_object()?;
+    if !extra.get("is_enabled")?.as_bool()? {
+        return None;
+    }
+    // Minor units of the account currency. Same steps as macOS (each over 100
+    // in `ClaudeUsageProbe.extraUsage`, then spend / limit * 100 in
+    // `QuotaPanelDisplay`), so a reading on a rounding edge shows the same percent.
+    let spend = extra.get("used_credits").and_then(Value::as_f64).unwrap_or(0.0) / 100.0;
+    let limit = extra.get("monthly_limit").and_then(Value::as_f64).unwrap_or(0.0) / 100.0;
+    if limit <= 0.0 {
+        return None;
+    }
+    Some(RateLimitMeter {
+        id: "on-demand".into(),
+        label: "额外".into(),
+        utilization: spend / limit * 100.0,
+        resets_at: None,
+        window_duration: None,
+        breakdown: Vec::new(),
+    })
+}
+
 fn claude_config_file() -> PathBuf {
     if let Some(custom) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|v| !v.is_empty()) {
         return PathBuf::from(custom).join(".claude.json");
@@ -790,8 +838,11 @@ fn cached_snapshot_from(path: &Path, now: f64) -> Option<ProviderRateLimit> {
         return None;
     }
     let limits = cached.get("utilization")?;
-    let five_hour = parse_cache_window(limits.get("five_hour"), FIVE_HOURS, now);
-    let seven_day = parse_cache_window(limits.get("seven_day"), SEVEN_DAYS, now);
+    // Same window rule as the live answer (macOS `ClaudeUsageCache.window`): a
+    // window past its reset keeps its percentage without its length, so the card
+    // reads 「已重置，等下次读取」 instead of losing the row or the whole cache.
+    let five_hour = parse_window(limits.get("five_hour"), FIVE_HOURS, now);
+    let seven_day = parse_window(limits.get("seven_day"), SEVEN_DAYS, now);
     if five_hour.is_none() && seven_day.is_none() {
         return None;
     }
@@ -806,7 +857,7 @@ fn cached_snapshot_from(path: &Path, now: f64) -> Option<ProviderRateLimit> {
     Some(ProviderRateLimit {
         provider: RateLimitProvider::ClaudeCode,
         meters: Vec::new(),
-        model_scoped_meters: weekly_meters(limits.get("limits"), now),
+        model_scoped_meters: model_meters(limits, now),
         claude_account,
         five_hour,
         seven_day,
@@ -823,14 +874,6 @@ fn cached_snapshot_from(path: &Path, now: f64) -> Option<ProviderRateLimit> {
         sign_in: None,
         status: RateLimitStatus::Ok,
     })
-}
-
-fn parse_cache_window(raw: Option<&Value>, duration: f64, now: f64) -> Option<RateLimitWindow> {
-    let window = parse_window(raw, duration, now)?;
-    if window.resets_at.is_some_and(|at| at <= now) {
-        return None;
-    }
-    Some(window)
 }
 
 fn parse_iso_epoch(raw: &str) -> Option<f64> {
@@ -1350,5 +1393,228 @@ mod tests {
         );
         let text = serde_json::to_string(&fields).unwrap();
         assert!(!text.contains("max") && !text.contains("47"));
+    }
+
+    /// macOS `ClaudeUsageProbe.extraUsage`: credits over the monthly limit,
+    /// shown as the 「额外」 row only when switched on with a limit.
+    #[test]
+    fn extra_usage_is_a_percent_row_only_when_on_with_a_limit() {
+        let now = 1_800_000_000.0;
+        let read = |extra: Value| {
+            let mut limits = json!({"seven_day": {"utilization": 47, "resets_at": "2030-01-05T00:00:00Z"}});
+            if !extra.is_null() {
+                limits["extra_usage"] = extra;
+            }
+            snapshot_from_payload(&json!({"rate_limits": limits}), now, None).unwrap()
+        };
+        let on = read(json!({"is_enabled": true, "used_credits": 1800, "monthly_limit": 10000}));
+        assert_eq!(
+            on.meters,
+            [RateLimitMeter {
+                id: "on-demand".into(),
+                label: "额外".into(),
+                utilization: 18.0,
+                resets_at: None,
+                window_duration: None,
+                breakdown: Vec::new(),
+            }]
+        );
+        assert_eq!(on.seven_day.as_ref().unwrap().utilization, 47.0);
+        assert_eq!(on.meter_count(), 2);
+        let unspent = read(json!({"is_enabled": true, "used_credits": null, "monthly_limit": 2000}));
+        assert_eq!(unspent.meters[0].utilization, 0.0);
+        // 570 of 2000 is 28.5 %: in macOS's order it lands just above, so both show 29 %.
+        let edge = read(json!({"is_enabled": true, "used_credits": 570, "monthly_limit": 2000}));
+        let percent = edge.meters[0].utilization;
+        assert!((28.5..28.51).contains(&percent), "{percent}");
+        assert_eq!(percent.round(), 29.0);
+
+        for (case, extra) in [
+            ("off", json!({"is_enabled": false, "used_credits": 1800, "monthly_limit": 10000})),
+            ("no limit", json!({"is_enabled": true, "used_credits": 1800, "monthly_limit": 0})),
+            ("limit missing", json!({"is_enabled": true, "used_credits": 1800})),
+            ("switch missing", json!({"used_credits": 1800, "monthly_limit": 10000})),
+            ("null", json!(null)),
+            ("not an object", json!("on")),
+        ] {
+            let snapshot = read(extra);
+            assert!(snapshot.meters.is_empty(), "{case}");
+            assert_eq!(snapshot.meter_count(), 1, "{case}");
+        }
+    }
+
+    /// macOS reads `seven_day_opus` / `seven_day_sonnet` like 5h and 7d; here
+    /// they follow the raw `limits` rows under reserved ids.
+    #[test]
+    fn opus_and_sonnet_windows_follow_the_named_weekly_rows() {
+        let now = 1_800_000_000.0;
+        let limits = json!({
+            "five_hour": {"utilization": 3, "resets_at": "2030-01-01T01:00:00Z"},
+            "seven_day": {"utilization": 42, "resets_at": "2030-01-05T00:00:00Z"},
+            "seven_day_opus": {"utilization": 61, "resets_at": "2030-01-05T00:00:00Z"},
+            "seven_day_sonnet": {"utilization": 9, "resets_at": "2020-01-05T00:00:00Z"},
+            "limits": [{"group":"weekly", "scope":{"model":{"display_name":"Fable"}}, "percent":12, "resets_at":now + 60.0}]
+        });
+        let live = snapshot_from_payload(&json!({"rate_limits": limits}), now, None).unwrap();
+        let models = live.model_scoped_meters.clone().unwrap();
+        let rows: Vec<_> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.label.as_str(), m.utilization, m.window_duration))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Fable", "Fable", 12.0, Some(SEVEN_DAYS)),
+                ("seven_day_opus", "Opus", 61.0, Some(SEVEN_DAYS)),
+                // Past its reset: the percentage stays, the elapsed bar goes (same as 5h / 7d).
+                ("seven_day_sonnet", "Sonnet", 9.0, None),
+            ]
+        );
+        assert!(live.meters.is_empty());
+        assert_eq!(live.meter_count(), 4);
+
+        let mut plain = limits.clone();
+        let plain_limits = plain.as_object_mut().unwrap();
+        plain_limits.remove("seven_day_opus");
+        plain_limits.insert("seven_day_sonnet".into(), Value::Null);
+        let without = snapshot_from_payload(&json!({"rate_limits": plain}), now, None).unwrap();
+        assert_eq!(without.model_scoped_meters.as_ref().unwrap().len(), 1);
+        assert_eq!(without.meter_count(), 2);
+
+        plain_limits_remove(&mut plain, "limits");
+        let neither = snapshot_from_payload(&json!({"rate_limits": plain}), now, None).unwrap();
+        assert_eq!(neither.model_scoped_meters, None);
+
+        let mut opus_only = limits.clone();
+        plain_limits_remove(&mut opus_only, "limits");
+        plain_limits_remove(&mut opus_only, "seven_day_sonnet");
+        let opus = snapshot_from_payload(&json!({"rate_limits": opus_only}), now, None).unwrap();
+        let labels: Vec<_> = opus.model_scoped_meters.unwrap().into_iter().map(|m| m.label).collect();
+        assert_eq!(labels, ["Opus"]);
+    }
+
+    /// macOS fills only named models from the last live reading; Opus and
+    /// Sonnet show what this reading says, so a null Sonnet hides the row.
+    #[test]
+    fn a_later_reading_without_sonnet_does_not_show_the_old_one() {
+        let now = now_epoch();
+        let account = AccountScope::new(Some("a@example.invalid"), None);
+        let read = |limits: Value| {
+            let mut snapshot = snapshot_from_payload(&json!({"rate_limits": limits}), now, None).unwrap();
+            snapshot.claude_account = account;
+            snapshot
+        };
+        let mut cache = crate::state::RateLimitCache::default();
+        let generation = cache.generation();
+        let shown = |cache: &crate::state::RateLimitCache| -> Vec<String> {
+            let snapshot = &cache.snapshots[&RateLimitProvider::ClaudeCode].0;
+            snapshot.model_scoped_meters.iter().flatten().map(|m| m.id.clone()).collect()
+        };
+        cache.store(
+            read(json!({
+                "seven_day": {"utilization": 42, "resets_at": "2099-01-05T00:00:00Z"},
+                "seven_day_sonnet": {"utilization": 9, "resets_at": "2099-01-05T00:00:00Z"},
+                "limits": [{"group":"weekly", "scope":{"model":{"display_name":"Fable"}}, "percent":12, "resets_at":now + 3600.0}]
+            })),
+            generation,
+        );
+        assert_eq!(shown(&cache), ["Fable", "seven_day_sonnet"]);
+        cache.store(
+            read(json!({
+                "seven_day": {"utilization": 43, "resets_at": "2099-01-05T00:00:00Z"},
+                "seven_day_sonnet": null
+            })),
+            generation,
+        );
+        // Fable still comes from the last live list; Sonnet does not.
+        assert_eq!(shown(&cache), ["Fable"]);
+    }
+
+    fn plain_limits_remove(limits: &mut Value, key: &str) {
+        limits.as_object_mut().unwrap().remove(key);
+    }
+
+    /// macOS `ClaudeUsageCache` reads the two model windows too, but not the
+    /// spend; a window past its reset keeps its percentage like 5h and 7d.
+    #[test]
+    fn cache_reads_opus_and_sonnet_but_not_extra_usage() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude.json");
+        let now = 1_800_000_000.0;
+        let value = json!({
+            "oauthAccount": {"accountUuid": "same"},
+            "cachedUsageUtilization": {
+                "fetchedAtMs": (now - 60.0) * 1000.0,
+                "accountUuid": "same",
+                "utilization": {
+                    "seven_day": {"utilization": 47, "resets_at": "2030-01-05T00:00:00Z"},
+                    "seven_day_opus": {"utilization": 61, "resets_at": "2030-01-05T00:00:00Z"},
+                    "seven_day_sonnet": {"utilization": 9, "resets_at": "2020-01-05T00:00:00Z"},
+                    "extra_usage": {"is_enabled": true, "used_credits": 1800, "monthly_limit": 10000}
+                }
+            }
+        });
+        std::fs::write(&file, value.to_string()).unwrap();
+        let snapshot = cached_snapshot_from(&file, now).unwrap();
+        let models: Vec<_> = snapshot
+            .model_scoped_meters
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.id, m.utilization, m.window_duration))
+            .collect();
+        assert_eq!(
+            models,
+            [
+                ("seven_day_opus".into(), 61.0, Some(SEVEN_DAYS)),
+                ("seven_day_sonnet".into(), 9.0, None),
+            ]
+        );
+        assert!(snapshot.meters.is_empty());
+    }
+
+    /// macOS `ClaudeUsageCache.window`, the live answer's rule: a cached window
+    /// past its reset keeps its percentage and reset time but not its length,
+    /// so the card says 「已重置，等下次读取」. With both past, the cache still
+    /// paints the card instead of being thrown away.
+    #[test]
+    fn cached_windows_past_their_reset_stay_without_their_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude.json");
+        let now = 1_800_000_000.0;
+        let write = |five: Value, seven: Value| {
+            let value = json!({
+                "oauthAccount": {"accountUuid": "same"},
+                "cachedUsageUtilization": {
+                    "fetchedAtMs": (now - 6.0 * 3600.0) * 1000.0,
+                    "accountUuid": "same",
+                    "utilization": {"five_hour": five, "seven_day": seven}
+                }
+            });
+            std::fs::write(&file, value.to_string()).unwrap();
+        };
+        let past = "2027-01-15T06:00:00Z"; // 1_799_992_800, two hours before `now`
+        let future = "2027-01-18T08:00:00Z";
+        write(
+            json!({"utilization": 64, "resets_at": past}),
+            json!({"utilization": 69, "resets_at": future}),
+        );
+        let mixed = cached_snapshot_from(&file, now).unwrap();
+        let five = mixed.five_hour.unwrap();
+        assert_eq!((five.utilization, five.resets_at, five.window_duration), (64.0, Some(1_799_992_800.0), None));
+        assert_eq!(mixed.seven_day.unwrap().window_duration, Some(SEVEN_DAYS));
+        assert_eq!(mixed.source, Some(RateLimitSource::Cache));
+        assert_eq!(mixed.data_as_of, Some(now - 6.0 * 3600.0));
+
+        write(
+            json!({"utilization": 64, "resets_at": past}),
+            json!({"utilization": 69, "resets_at": past}),
+        );
+        let both = cached_snapshot_from(&file, now).unwrap();
+        assert_eq!(both.meter_count(), 2);
+        assert_eq!(both.five_hour.unwrap().window_duration, None);
+        assert_eq!(both.seven_day.unwrap().utilization, 69.0);
+
+        // Still bounded as before: a cache over seven days old is not used at all.
+        assert!(cached_snapshot_from(&file, now + 7.0 * 86_400.0).is_none());
     }
 }

@@ -154,6 +154,15 @@ if (!$ClassicOnly) {
         if (-not (Test-Near $p $case[1])) { Write-Host "::error::$($case[0]): not the classic panel's background"; $script:failed++ }
     }
 }
+# Claude's rows on the classic card from the backend's real shapes (Mac RateLimitCardView.allRows): scene 10's
+# extra usage keeps 5h and 7d (5h, 7d, 额外; Fable stays off the classic card), win-claude-models folds
+# 5h, 7d, Opus, Sonnet, 额外 after three rows, and win-claude-cache-reset keeps a cached 5h past its reset
+# (its percentage without the time bar, Mac QuotaRow). Pictures to look at, without the panel checks.
+if (!$ClassicOnly -and $Tag -eq '100') {
+    Invoke-Case 'classic-claude-extra' @('--test-demo=10', '--test-style=classic') -Plain
+    Invoke-Case 'classic-claude-models' @('--test-demo=win-claude-models', '--test-style=classic') -Plain
+    Invoke-Case 'classic-claude-cache-reset' @('--test-demo=win-claude-cache-reset', '--test-style=classic') -Plain
+}
 
 # The panel pictures Settings → 外观 shows (Mac AppearancePanelThumbnails renders its panel off screen on
 # AppearancePanelSample; Windows ships pictures of its own panel on the same sample, the scene
