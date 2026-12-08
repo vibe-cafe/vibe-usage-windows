@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Threading.Tasks;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
@@ -48,6 +49,13 @@ internal sealed partial class FlyoutController : IDisposable
     private readonly Win32.WinEventProc appProc;
     private readonly uint pid = (uint)Environment.ProcessId;
     private DispatcherQueueTimer? warmUpTimer;
+    /// <summary>The open's last resort (<see cref="OpeningFrame.FallbackDelay"/>): the panel still cloaked is revealed as it stands.</summary>
+    private DispatcherQueueTimer? revealFallback;
+    /// <summary>When the open began, for the fallback.</summary>
+    private long openedAt;
+    /// <summary>A delayed look again of <see cref="openingFrame"/> (one at a time) and what it runs.</summary>
+    private DispatcherQueueTimer? lookTimer;
+    private Func<Task>? lookAction;
     private IntPtr foregroundHook, captureHook, focusHook, appCaptureHook;
     private bool visible;
     private bool warmingUp;
@@ -55,6 +63,10 @@ internal sealed partial class FlyoutController : IDisposable
     private (Win32.POINT? Anchor, OpenSource Source)? pendingShow;
     private (OpenSource Source, TaskbarEdge Edge, uint Dpi)? pendingReveal;
     private readonly OpeningFrame openingFrame;
+    /// <summary>Logs a UI thread that stops answering between an open and the next close (#158).</summary>
+    private readonly UiStallWatch stallWatch;
+    /// <summary>What the open is doing, for <see cref="stallWatch"/>'s line; read from its thread.</summary>
+    private volatile string openPhase = "closed";
     private long shownAt;
     private uint shownAtTick;
     private Win32.POINT? anchor;
@@ -100,7 +112,10 @@ internal sealed partial class FlyoutController : IDisposable
         this.tray = tray;
         this.options = options;
         motion = new(panel.AnimatePop, panel.SnapPop);
-        openingFrame = new(() => panel.ArrangedOpeningCard, panel.PresentAsync, RevealPanel);
+        // A look again on the dispatcher: a card replaced during the wait may never raise another Rendered event.
+        openingFrame = new(() => panel.ArrangedOpeningCard, panel.PresentAsync, RevealPanel, LookLater);
+        var queue = panel.DispatcherQueue; // captured on the UI thread; TryEnqueue works from any thread
+        stallWatch = new(ping => queue.TryEnqueue(DispatcherQueuePriority.Normal, () => ping()), () => openPhase, ShellLog.Write);
         foregroundProc = OnForegroundEvent;
         shellProc = OnShellEvent;
         appProc = OnForegroundAppEvent;
@@ -110,7 +125,7 @@ internal sealed partial class FlyoutController : IDisposable
         panel.ContentHeightChanged += OnContentHeightChanged;
         panel.DetailsToggled += OnDetailsToggled;
         tray.Selected += OnTraySelected;
-        tray.LeftButtonDown += () => gate.OnButtonDown(Now, visible, visible ? null : CursorOnIcon());
+        tray.LeftButtonDown += () => gate.OnButtonDown(Now, visible, visible ? null : CursorOnIcon("press"));
     }
 
     /// <summary>
@@ -211,10 +226,31 @@ internal sealed partial class FlyoutController : IDisposable
         }
 
         gate.Reset();
+        stallWatch.Start();
+        try
+        {
+            Open(at, source, alreadyShown, activate);
+        }
+        catch
+        {
+            // The exception goes on as before; only the stall watch this open started stops.
+            if (!visible)
+            {
+                stallWatch.Stop();
+                openPhase = "closed";
+            }
+            throw;
+        }
+    }
+
+    /// <summary><see cref="Show"/> past its early returns, with the stall watch running.</summary>
+    private void Open(Win32.POINT? at, OpenSource source, bool alreadyShown, bool activate)
+    {
         if (motion.Closing)
         {
             // The HWND and its arranged content are still on the desktop. Reverse
             // in place, without hiding, rebuilding or crossing another reveal fence.
+            openPhase = "open";
             BeginVisible();
             motion.Play(true, Win32.AnimationsEnabled);
             if (activate) Activate(source);
@@ -222,30 +258,118 @@ internal sealed partial class FlyoutController : IDisposable
             return;
         }
 
+        // Each step's time on the UI thread, logged when one or all of them are slow (#158).
+        var steps = new StepTimes(step => openPhase = "open step " + step);
+        steps.Begin("overflow");
         anchor = at;
         openedFromOverflow = source == OpenSource.TrayMouse && IconInOverflow(at);
+        steps.Begin("opening");
         Opening?.Invoke(source);
+        steps.Begin("prepare");
         panel.PrepareForOpen();
+        steps.Begin("layout");
         var target = ComputeLayout(at);
+        steps.Begin("place");
         Place(target);
+        steps.Begin("dpi");
         uint windowDpi = Win32.GetDpiForWindow(panel.Hwnd);
         if (windowDpi != target.Dpi)
         {
             // Moved onto a monitor with another scale: WinUI rescales the window
             // on WM_DPICHANGED; put back the size computed for this monitor.
             ShellLog.Write($"dpi changed on move {windowDpi} -> {target.Dpi}, placing again");
+            steps.Begin("relayout");
             target = ComputeLayout(at);
             Place(target);
         }
 
         // PrepareForOpen rebuilt the XAML children. Show the HWND so WinUI
         // can render them while the desktop still shows the window below.
+        steps.Begin("cloak");
         if (!alreadyShown) Win32.SetDwmInt(panel.Hwnd, Win32.DWMWA_CLOAK, 1);
+        steps.Begin("prime");
         panel.PrimePop(Win32.AnimationsEnabled);
+        steps.Begin("hooks");
         BeginVisible();
+        steps.Begin("reveal-setup");
         pendingReveal = (source, target.Edge, target.Dpi);
         CompositionTarget.Rendered += OnRendered;
+        StartRevealFallback();
+        steps.Begin("window-show");
         if (!alreadyShown) panel.AppWindow.Show(activate);
+        steps.End();
+        openPhase = "first frame";
+        if (steps.Slow)
+            ShellLog.Write($"open steps slow: totalMs={steps.TotalMs:F0} {steps} source={source} alreadyShown={alreadyShown}");
+    }
+
+    /// <summary>
+    /// The first frame waits on XAML's Rendered events (<see cref="OpeningFrame"/>). Should none
+    /// bring a presented card (a still panel raises none), the panel must not stay invisible
+    /// while it counts as open. From <see cref="OpeningFrame.FallbackFirst"/> after the open the
+    /// fallback looks at the open (<see cref="OpeningFrame.FallbackDelay"/>): a slow first layout
+    /// and a young wait are given time, up to <see cref="OpeningFrame.FallbackCap"/>; a wait that
+    /// ended without a reveal, or the cap, reveals the panel as it stands.
+    /// </summary>
+    private void StartRevealFallback()
+    {
+        openedAt = Stopwatch.GetTimestamp();
+        if (revealFallback == null)
+        {
+            revealFallback = panel.DispatcherQueue.CreateTimer();
+            revealFallback.IsRepeating = false;
+            revealFallback.Tick += (_, _) =>
+            {
+                revealFallback?.Stop();
+                if (pendingReveal == null) return;
+                var sinceOpen = Stopwatch.GetElapsedTime(openedAt);
+                double waited = openingFrame.ElapsedMs;
+                int attempts = openingFrame.Attempts;
+                bool waiting = openingFrame.Waiting;
+                if (OpeningFrame.FallbackDelay(sinceOpen, attempts, waiting, waited) is { } delay)
+                {
+                    revealFallback!.Interval = delay;
+                    revealFallback.Start();
+                    return;
+                }
+                string why = sinceOpen >= OpeningFrame.FallbackCap ? "the cap"
+                    : waiting ? "a wait past its 300 ms" : "a wait that ended without a reveal";
+                ShellLog.Write($"reveal fallback: {why}, {sinceOpen.TotalMilliseconds:F0} ms after the open " +
+                               $"(attempts={attempts} waiting={waiting} waitedMs={waited:F0}) {panel.OpeningCardState()}");
+                RevealPanel(waited, attempts, true, RevealCause.Fallback);
+            };
+        }
+        revealFallback.Stop();
+        revealFallback.Interval = OpeningFrame.FallbackFirst;
+        revealFallback.Start();
+    }
+
+    /// <summary><see cref="OpeningFrame"/>'s look again: the dispatcher's next low-priority turn, or a one-shot timer.</summary>
+    private void LookLater(Func<Task> look, TimeSpan delay)
+    {
+        if (delay <= TimeSpan.Zero)
+        {
+            panel.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, async () => await look());
+            return;
+        }
+        if (lookTimer == null)
+        {
+            lookTimer = panel.DispatcherQueue.CreateTimer();
+            lookTimer.IsRepeating = false;
+            lookTimer.Tick += async (_, _) =>
+            {
+                lookTimer?.Stop();
+                if (lookAction is { } run)
+                {
+                    lookAction = null;
+                    await run();
+                }
+            };
+        }
+        lookAction = look;
+        lookTimer.Interval = delay;
+        lookTimer.Stop();
+        lookTimer.Start();
     }
 
     private void BeginVisible()
@@ -259,10 +383,11 @@ internal sealed partial class FlyoutController : IDisposable
 
     private async void OnRendered(object? sender, RenderedEventArgs args) => await openingFrame.RenderedAsync();
 
-    private void RevealPanel(double presentWaitMs, int presentAttempts, bool timedOut)
+    private void RevealPanel(double presentWaitMs, int presentAttempts, bool timedOut, RevealCause cause)
     {
         if (pendingReveal is not { } pending) return;
         CancelPendingReveal();
+        openPhase = "open";
         bool animations = Win32.AnimationsEnabled;
         motion.Play(true, animations);
         Win32.SetDwmInt(panel.Hwnd, Win32.DWMWA_CLOAK, 0);
@@ -277,7 +402,8 @@ internal sealed partial class FlyoutController : IDisposable
         ShellLog.Write($"show source={source} anchor={(anchor?.ToString() ?? "none")} overflow={openedFromOverflow} " +
                        $"edge={edge} dpi={dpi} contentDip={panel.MeasureDesiredHeightDip()} rect={actual} " +
                        $"activate={(activate ? granted.ToString() : "no")} isForeground={fg == panel.Hwnd} fg={Win32.ClassName(fg)} " +
-                       $"presentWaitMs={presentWaitMs:F1} presentAttempts={presentAttempts} animations={animations}" + (timedOut ? " reveal=timeout" : ""));
+                       $"presentWaitMs={presentWaitMs:F1} presentAttempts={presentAttempts} animations={animations} revealBy={cause.ToString().ToLowerInvariant()}" +
+                       (timedOut ? " reveal=timeout" : ""));
         WriteRectFile();
 
         // A mixed-DPI move can deliver WM_DPICHANGED after Show; check once more.
@@ -290,6 +416,9 @@ internal sealed partial class FlyoutController : IDisposable
 
     private void CancelPendingReveal()
     {
+        revealFallback?.Stop();
+        lookTimer?.Stop();
+        lookAction = null;
         if (pendingReveal == null) return;
         CompositionTarget.Rendered -= OnRendered;
         openingFrame.Cancel();
@@ -308,10 +437,12 @@ internal sealed partial class FlyoutController : IDisposable
     {
         if (!visible) return;
         visible = false;
+        stallWatch.Stop();
+        openPhase = "closed";
         bool cloaked = pendingReveal != null;
         CancelPendingReveal();
         RemoveHooks();
-        bool? cursorOnIcon = autoCloseWindow != null ? CursorOnIcon() : false;
+        bool? cursorOnIcon = autoCloseWindow != null ? CursorOnIcon("auto-close") : false;
         if (autoCloseWindow != null) gate.OnAutoClose(Now, cursorOnIcon, DismissPolicy.IsTaskbarOrOverflow(autoCloseWindow));
         else gate.Reset();
         bool animate = !cloaked && Win32.AnimationsEnabled;
@@ -457,10 +588,10 @@ internal sealed partial class FlyoutController : IDisposable
         foregroundHook = captureHook = focusHook = appCaptureHook = IntPtr.Zero;
     }
 
-    private bool? CursorOnIcon()
+    private bool? CursorOnIcon(string caller)
     {
         if (!Win32.GetCursorPos(out var p)) return null;
-        if (tray.TryGetIconRect() is not Win32.RECT r) return null;
+        if (tray.TryGetIconRect(caller) is not Win32.RECT r) return null;
         return p.X >= r.Left - 2 && p.X < r.Right + 2 && p.Y >= r.Top - 2 && p.Y < r.Bottom + 2;
     }
 
@@ -579,7 +710,7 @@ internal sealed partial class FlyoutController : IDisposable
 
     private PanelLayout ComputeLayout(Win32.POINT? at)
     {
-        var iconRect = tray.TryGetIconRect();
+        var iconRect = tray.TryGetIconRect("layout");
         Box? icon = null;
         if (at is Win32.POINT a)
             icon = iconRect is Win32.RECT r && r.Contains(a) ? ToBox(r) : new Box(a.X - 8, a.Y - 8, 16, 16);
@@ -640,6 +771,7 @@ internal sealed partial class FlyoutController : IDisposable
     public void Dispose()
     {
         visible = false;
+        stallWatch.Dispose();
         warmUpTimer?.Stop();
         EndResize();
         motion.Cancel();
