@@ -485,7 +485,8 @@ internal sealed partial class AppModel
         Panel.Range = range;
         var read = SelectionRead();
         bool cached = results.ContainsKey(read.Key);
-        ShellLog.Write($"usage period {range.Label}{(range.Period == Period.Custom ? " " + range.ChipLabel : "")} cachedUsage={cached} cachedActivity={reports.ContainsKey(ActivityKey(range))} checkingAccount={accountChecks > 0}");
+        // The kind of period only: a custom range's dates are the user's input (no settings values or input in the log).
+        ShellLog.Write($"usage period {range.Label} cachedUsage={cached} cachedActivity={reports.ContainsKey(ActivityKey(range))} checkingAccount={accountChecks > 0}");
         // A result of this period already here shows at once (Mac paints the cached answer with the selection) while it is read again.
         if (cached) shownKey = read.Key;
         else pendingRead = read;
@@ -513,7 +514,7 @@ internal sealed partial class AppModel
         if (Classic || Panel.Hero == hero) return recentUsageMetricSave;
         Panel.Hero = hero;
         recentUsageMetricSave = SaveRecentUsageMetricAsync(recentUsageMetricSave, hero);
-        ShellLog.Write($"usage hero {hero}");
+        ShellLog.Write("usage hero changed"); // a saved setting (recentUsageMetric): not its value
         NotifyChanged(usageOnly: true);
         return recentUsageMetricSave;
     }

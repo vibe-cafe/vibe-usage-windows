@@ -48,6 +48,23 @@ internal static class ClassicClock
     }
 
     /// <summary>
+    /// What a classic quota card draws that only drawing it again can change: its title, its
+    /// plan and reset credits, which meters it lists and whether each has an elapsed bar, its
+    /// status words and notes. The reading spinner, the meters' figures, bars and hover lines
+    /// and the record time are left out: equal across a reading, the card takes those in place
+    /// (Mac's classic panel redraws only what changed), so a hover line that is up stays up.
+    /// <paramref name="status"/> is the words a card that is not ok shows, null for an ok one.
+    /// </summary>
+    public static string CardShape(QuotaSnapshot q, string name, bool signIn, bool expanded, string? fiveHourPlaceholder, string? status, DateTimeOffset now)
+    {
+        var meters = q.Status == QuotaStatus.Ok ? ClassicQuota.Meters(q).ToArray() : Array.Empty<QuotaMeter>();
+        var shown = meters.Take(expanded ? meters.Length : 3).Select(m => $"{m.Label}:{Elapsed(m.Window, now) != null}");
+        bool recordTime = q.Status == QuotaStatus.Ok && q.SourceLabel != null && q.DataAsOf != null;
+        return string.Join("|", q.Provider, name, q.ResetCreditsCount, q.PlanLabel, q.Status, signIn, ClassicQuota.Source(q), recordTime,
+            fiveHourPlaceholder, expanded, meters.Length, string.Join(",", shown), status);
+    }
+
+    /// <summary>
     /// What the usage part draws that the time moves: the hour or day slots
     /// (a new hour, the 24 hours sliding, a new day) and the totals that start
     /// at midnight. Equal across a tick, the part stays; different, the panel is

@@ -138,6 +138,8 @@ internal sealed partial class PanelWindow
         classicSyncLine = null;
         classicFooterRefresh = null;
         classicQuotaSection = null;
+        classicSectionShape = null;
+        classicQuotaFollow = null;
         classicBanner = null;
         classicAnchor = null;
         menuLayer.Children.Clear();
@@ -372,6 +374,8 @@ internal sealed partial class PanelWindow
     private Button? classicFooterRefresh;
     /// <summary>The classic quotas as drawn, which a reading draws again alone.</summary>
     private FrameworkElement? classicQuotaSection;
+    /// <summary>The open filter list waiting for the quotas' new height, to follow its button.</summary>
+    private (FrameworkElement Section, SizeChangedEventHandler Placed)? classicQuotaFollow;
 
     /// <summary>
     /// A change reached these parts of the classic panel (#163; the frozen
@@ -409,24 +413,36 @@ internal sealed partial class PanelWindow
                 return;
             }
             var old = classicQuotaSection!;
-            bool had = HasFocusWithin(old);
             double height = old.ActualHeight;
-            classicClockMeters.Clear();
-            var section = ClassicQuotas();
-            classicQuotaSection = section;
-            cards.Children.RemoveAt(at);
-            cards.Children.Insert(at, section);
-            if (had) RestoreFocus(previousKey, previousKeyboard);
+            // A reading changes the quotas in place where it can, so a hover line that is up stays up.
+            int? redrawn = RefreshClassicQuotasInPlace(previousKey, previousKeyboard);
+            if (redrawn == null)
+            {
+                bool had = HasFocusWithin(old);
+                ShellLog.Write("classic quotas: drawn again");
+                classicClockMeters.Clear();
+                var fresh = ClassicQuotas();
+                classicQuotaSection = fresh;
+                cards.Children.RemoveAt(at);
+                cards.Children.Insert(at, fresh);
+                if (had) RestoreFocus(previousKey, previousKeyboard);
+            }
+            var section = classicQuotaSection!;
             // An open filter list hangs from its button: once layout has placed the new quotas, if they
             // changed height (the button below moved), the list follows.
-            if (classicAnchor != null)
+            // One waits at a time: a reading before the last one was laid out replaces it.
+            if (classicAnchor != null && redrawn != 0)
             {
-                void Placed(object sender, SizeChangedEventArgs args)
+                if (classicQuotaFollow is { } waiting) waiting.Section.SizeChanged -= waiting.Placed;
+                SizeChangedEventHandler placed = null!;
+                placed = (_, args) =>
                 {
-                    section.SizeChanged -= Placed;
+                    section.SizeChanged -= placed;
+                    classicQuotaFollow = null;
                     if (classicAnchor is { } anchor && Math.Abs(args.NewSize.Height - height) > 0.5) RenderClassicDropdown(anchor, new RoutedEventArgs());
-                }
-                section.SizeChanged += Placed;
+                };
+                section.SizeChanged += placed;
+                classicQuotaFollow = (section, placed);
             }
         }
         if (area.HasFlag(PanelArea.Footer)) RefreshClassicFooter();

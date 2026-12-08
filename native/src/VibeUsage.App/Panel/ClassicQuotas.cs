@@ -5,6 +5,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using VibeUsage.App.Settings;
+using VibeUsage.App.Shell;
 using VibeUsage.App.State;
 using VibeUsage.Display;
 using Windows.ApplicationModel.DataTransfer;
@@ -19,55 +20,94 @@ internal sealed partial class PanelWindow
     private B.Provider? draggingClassicTab;
     private ScrollViewer? quotaStrip;
 
-    private FrameworkElement ClassicQuotas()
+    /// <summary>What the classic quotas draw from: every subscription in its order, the ones on, the ones reading, the front tab, the cards shown.</summary>
+    private sealed record ClassicQuotaView(B.QuotaProduct[] Catalog, B.Provider[] Enabled, IReadOnlySet<B.Provider>? Reading,
+        B.Provider[] Order, B.Provider? Active, B.Provider[] Visible);
+
+    private ClassicQuotaView ClassicView()
     {
         var catalog = model.Products;
         var enabled = model.Settings?.SelectedQuotaProductIds ?? Array.Empty<B.Provider>();
-        var reading = QuotaRefresh.Reading(model.Quotas, enabled);
         var order = (model.Settings?.QuotaProductOrder ?? Array.Empty<B.Provider>()).Concat(catalog.Select(p => p.Provider))
             .Distinct().Where(p => catalog.Any(product => product.Provider == p)).OrderByDescending(enabled.Contains).ToArray();
         var active = model.Settings?.QuotaSelectedTabId;
         var visible = order.Where(enabled.Contains).ToArray();
         if (active == null || !visible.Contains(active.Value)) active = visible.Length > 0 ? visible[0] : null;
+        return new(catalog, enabled, QuotaRefresh.Reading(model.Quotas, enabled), order, active, visible);
+    }
+
+    /// <summary>
+    /// The classic quotas' frame: the tabs in their order, the cards shown, the front tab, the
+    /// display mode, the error line. Equal across a reading, tabs and cards change in place or
+    /// one at a time (<see cref="RefreshClassicQuotasInPlace"/>); different, the quotas are drawn again.
+    /// </summary>
+    private string ClassicSectionShape(ClassicQuotaView view) =>
+        $"{string.Join(",", view.Order)}|{string.Join(",", view.Visible)}|{view.Active}|{model.QuotaMode}|{model.ClassicQuotaError}";
+
+    /// <summary>A tab's words (its name, then 未启用, 读取已暂停 or 数据异常) and whether it shows the warning dot.</summary>
+    private (string Tip, bool On, bool Warning) ClassicTabState(ClassicQuotaView view, B.Provider p)
+    {
+        var product = view.Catalog.First(item => item.Provider == p);
+        var q = model.Quotas?.Snapshots.FirstOrDefault(s => s.Provider == p);
+        var on = view.Enabled.Contains(p);
+        bool paused = q?.LiveFailure?.Code is "proxyNotDetected" or "proxyUnsupported" or "egressRegionUnsupported" or "egressUnconfirmed";
+        bool warning = on && view.Reading?.Contains(p) != true && q != null && (q.Status.Kind != "ok" || paused);
+        return (product.DisplayName + (!on ? " · 未启用" : warning ? (paused ? " · 读取已暂停" : " · 数据异常") : ""), on, warning);
+    }
+
+    private void ClassicDropOn(UIElement target, B.Provider? before, ClassicQuotaView view)
+    {
+        var (order, enabled) = (view.Order, view.Enabled);
+        target.AllowDrop = true;
+        target.DragOver += (_, e) => { if (draggingClassicTab != null) e.AcceptedOperation = DataPackageOperation.Move; };
+        target.Drop += (_, e) => {
+            if (draggingClassicTab is not { } p || before == p) return;
+            var group = order.Where(id => enabled.Contains(id) == enabled.Contains(p)).ToArray();
+            if (SubscriptionOrder.Move(order, group, p, before) is { } moved)
+                model.SaveClassicQuotaView(B.SettingChange.QuotaProductOrder(moved.OrderByDescending(enabled.Contains).ToArray()));
+            e.Handled = true;
+        };
+    }
+
+    private Button ClassicTab(ClassicQuotaView view, B.Provider p, (string Tip, bool On, bool Warning) state)
+    {
+        var (tip, on, warning) = state;
+        var mark = new Grid { Width = 30, Height = 30, Opacity = on ? 1 : .45 };
+        mark.Children.Add(Icons.Mark(DisplayMapping.Provider(p), 20, ClassicBrush(Classic.ProviderIcon)));
+        if (warning) mark.Children.Add(new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3),
+            Background = ClassicBrush(Classic.TabWarning), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top });
+        var tab = Bare(ClassicBox(mark, new Thickness(0), p == view.Active ? Classic.SelectedTab : Classic.Panel, 7,
+            p == view.Active ? Classic.SelectedTabBorder : Classic.Panel), "classic-tab-" + p, tip, () => {
+            if (!on) { SettingsRequested?.Invoke(new SettingsDestination.Quotas(p)); return; }
+            quotaStrip?.ChangeView(Array.IndexOf(view.Visible, p) * QuotaStep, null, null, true);
+            PersistLeadingTab(p);
+        }, tooltip: tip);
+        tab.CanDrag = true;
+        tab.DragStarting += (_, e) => { draggingClassicTab = p; e.AllowedOperations = DataPackageOperation.Move; };
+        tab.DropCompleted += (_, _) => draggingClassicTab = null;
+        ClassicDropOn(tab, p, view);
+        return tab;
+    }
+
+    private FrameworkElement ClassicQuotas()
+    {
+        var view = ClassicView();
+        var (order, visible, reading) = (view.Order, view.Visible, view.Reading);
         var tabs = Across(6);
-        void DropOn(UIElement target, B.Provider? before)
-        {
-            target.AllowDrop = true;
-            target.DragOver += (_, e) => { if (draggingClassicTab != null) e.AcceptedOperation = DataPackageOperation.Move; };
-            target.Drop += (_, e) => {
-                if (draggingClassicTab is not { } p || before == p) return;
-                var group = order.Where(id => enabled.Contains(id) == enabled.Contains(p)).ToArray();
-                if (SubscriptionOrder.Move(order, group, p, before) is { } moved)
-                    model.SaveClassicQuotaView(B.SettingChange.QuotaProductOrder(moved.OrderByDescending(enabled.Contains).ToArray()));
-                e.Handled = true;
-            };
-        }
+        classicTabs.Clear();
+        classicCards.Clear();
+        classicSectionShape = ClassicSectionShape(view);
+        classicTabRow = tabs;
+        classicCardRow = null;
         foreach (var p in order)
         {
-            var product = catalog.First(item => item.Provider == p);
-            var q = model.Quotas?.Snapshots.FirstOrDefault(s => s.Provider == p);
-            var on = enabled.Contains(p);
-            bool paused = q?.LiveFailure?.Code is "proxyNotDetected" or "proxyUnsupported" or "egressRegionUnsupported" or "egressUnconfirmed";
-            bool warning = on && reading?.Contains(p) != true && q != null && (q.Status.Kind != "ok" || paused);
-            var tip = product.DisplayName + (!on ? " · 未启用" : warning ? (paused ? " · 读取已暂停" : " · 数据异常") : "");
-            var mark = new Grid { Width = 30, Height = 30, Opacity = on ? 1 : .45 };
-            mark.Children.Add(Icons.Mark(DisplayMapping.Provider(p), 20, ClassicBrush(Classic.ProviderIcon)));
-            if (warning) mark.Children.Add(new Border { Width = 6, Height = 6, CornerRadius = new CornerRadius(3),
-                Background = ClassicBrush(Classic.TabWarning), HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top });
-            var tab = Bare(ClassicBox(mark, new Thickness(0), p == active ? Classic.SelectedTab : Classic.Panel, 7,
-                p == active ? Classic.SelectedTabBorder : Classic.Panel), "classic-tab-" + p, tip, () => {
-                if (!on) { SettingsRequested?.Invoke(new SettingsDestination.Quotas(p)); return; }
-                quotaStrip?.ChangeView(Array.IndexOf(visible, p) * QuotaStep, null, null, true);
-                PersistLeadingTab(p);
-            }, tooltip: tip);
-            tab.CanDrag = true;
-            tab.DragStarting += (_, e) => { draggingClassicTab = p; e.AllowedOperations = DataPackageOperation.Move; };
-            tab.DropCompleted += (_, _) => draggingClassicTab = null;
-            DropOn(tab, p);
+            var state = ClassicTabState(view, p);
+            var tab = ClassicTab(view, p, state);
+            classicTabs.Add(new(state.Tip, tab));
             tabs.Children.Add(tab);
         }
         var space = new Grid { Background = Theme.Transparent };
-        DropOn(space, null);
+        ClassicDropOn(space, null, view);
         var gear = Bare(Icons.Fluent(Icons.Gear, 13, ClassicBrush(Classic.QuotaSettingsIcon)), "gear", "打开订阅配额设置",
             () => SettingsRequested?.Invoke(new SettingsDestination.Quotas()), tooltip: "打开订阅配额设置");
         gear.Width = gear.Height = 30;
@@ -78,18 +118,18 @@ internal sealed partial class PanelWindow
         quotaStrip = null;
         if (visible.Length == 0) return section;
         var row = Across(8);
+        classicCardRow = row;
         foreach (var p in visible)
         {
-            var q = model.Quotas?.Snapshots.FirstOrDefault(s => s.Provider == p) ?? new B.Quota(p, new("noData"));
-            var card = ClassicProvider(q, catalog.First(item => item.Provider == p).DisplayName, reading?.Contains(p) == true);
-            card.Width = QuotaStep - 8;
-            row.Children.Add(card);
+            var card = ClassicProvider(ClassicRaw(p), view.Catalog.First(item => item.Provider == p).DisplayName, reading?.Contains(p) == true);
+            classicCards.Add(card);
+            row.Children.Add(card.Card);
         }
         var scroll = new ScrollViewer { Content = row, HorizontalScrollMode = ScrollMode.Enabled,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden, VerticalScrollMode = ScrollMode.Disabled,
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
         quotaStrip = scroll;
-        var initial = Array.IndexOf(visible, active!.Value);
+        var initial = Array.IndexOf(visible, view.Active!.Value);
         scroll.Loaded += (_, _) => scroll.ChangeView(initial * QuotaStep, null, null, true);
         scroll.ViewChanged += (_, e) => {
             if (quotaStrip != scroll || e.IsIntermediate || scroll.ScrollableWidth == 0 || classicPan != null) return;
@@ -136,13 +176,33 @@ internal sealed partial class PanelWindow
             model.SaveClassicQuotaView(B.SettingChange.QuotaSelectedTabId(p));
     }
 
-    private FrameworkElement ClassicProvider(B.Quota raw, string name, bool reading)
+    private B.Quota ClassicRaw(B.Provider p) => model.Quotas?.Snapshots.FirstOrDefault(s => s.Provider == p) ?? new B.Quota(p, new("noData"));
+
+    /// <summary>The card's words when it is not ok (null when it is), as <see cref="ClassicProvider"/> shows them.</summary>
+    private string? ClassicStatusText(B.Quota raw, QuotaSnapshot q, string name, bool reading) =>
+        q.Status == QuotaStatus.Ok ? null : ClassicQuota.Status(q, name, reading, model.Detected?.Contains(q.Provider) == true,
+            DisplayMapping.Region(model.Settings?.ZCodeQuotaRegion ?? B.ZCodeRegion.BigModel), raw.Status.Message);
+
+    private static bool ClassicSignIn(QuotaSnapshot q, bool reading) => q.Status == QuotaStatus.NoData && q.SignIn != null && !reading;
+
+    /// <summary>What the card draws that only drawing it again changes (<see cref="ClassicClock.CardShape"/>).</summary>
+    private string ClassicCardShape(B.Quota raw, string name, bool reading)
+    {
+        var q = DisplayMapping.Quota(raw);
+        return ClassicClock.CardShape(q, name, ClassicSignIn(q, reading), classicExpanded.Contains(raw.Provider),
+            ClassicQuota.FiveHourPlaceholder(q, raw.FiveHourNotEnforced), ClassicStatusText(raw, q, name, reading), model.Now);
+    }
+
+    private ClassicCardDrawn ClassicProvider(B.Quota raw, string name, bool reading)
     {
         var q = DisplayMapping.Quota(raw);
         var title = Across(6, Icons.Mark(q.Provider, 18, ClassicBrush(Classic.ProviderIcon)), ClassicText(name, 13, Classic.Text, true));
         if (q.ResetCreditsCount > 0) title.Children.Add(ClassicText($"重置券 ×{q.ResetCreditsCount}", 9, Classic.ResetCredit));
         var badges = Across(3);
-        if (reading) badges.Children.Add(Icons.Spinner(12, Classic.Spinner));
+        var spinner = reading ? Icons.Spinner(12, Classic.Spinner) : null;
+        if (spinner != null) badges.Children.Add(spinner);
+        var meterParts = new List<ClassicMeterDrawn>();
+        TextBlock? recordTime = null;
         if (q.PlanLabel is { } plan)
         {
             var pill = ClassicBox(ClassicName(plan, 10, Classic.PlanLabel), new Thickness(7, 2, 7, 2), Classic.PlanFill, 10, stroke: 0);
@@ -151,7 +211,7 @@ internal sealed partial class PanelWindow
             badges.Children.Add(pill);
         }
         var stack = Vertical(10, Split(title, badges));
-        bool signIn = q.Status == QuotaStatus.NoData && q.SignIn != null && !reading;
+        bool signIn = ClassicSignIn(q, reading);
         if (q.Status == QuotaStatus.Ok)
         {
             var meters = ClassicQuota.Meters(q).ToArray();
@@ -159,7 +219,7 @@ internal sealed partial class PanelWindow
             if (ClassicQuota.FiveHourPlaceholder(q, raw.FiveHourNotEnforced) is string info)
                 rows.Children.Add(Across(6, ClassicMono("5h", 11, Classic.EmptyWindowLabel), ClassicText(info, 11, Classic.EmptyWindowMessage)));
             bool expanded = classicExpanded.Contains(raw.Provider);
-            foreach (var m in meters.Take(expanded ? meters.Length : 3)) rows.Children.Add(ClassicMeter(m));
+            foreach (var m in meters.Take(expanded ? meters.Length : 3)) rows.Children.Add(ClassicMeter(m, raw.Provider, meterParts));
             if (rows.Children.Count == 0) rows.Children.Add(ClassicText("暂无订阅配额数据", 11, Classic.Hint));
             stack.Children.Add(rows);
             if (meters.Length > 3) stack.Children.Add(ClassicButton(expanded ? "收起" : $"另有 {meters.Length - 3} 项",
@@ -168,9 +228,7 @@ internal sealed partial class PanelWindow
         }
         else
         {
-            string message = ClassicQuota.Status(q, name, reading, model.Detected?.Contains(q.Provider) == true,
-                DisplayMapping.Region(model.Settings?.ZCodeQuotaRegion ?? B.ZCodeRegion.BigModel), raw.Status.Message);
-            var text = ClassicText(message, 11, Classic.SecondaryText);
+            var text = ClassicText(ClassicStatusText(raw, q, name, reading)!, 11, Classic.SecondaryText);
             text.TextWrapping = TextWrapping.Wrap;
             stack.Children.Add(q.Status is QuotaStatus.NoData ? text : Split(text, ClassicButton("重试", "retry-" + raw.Provider,
                 () => model.RefreshQuotas(q.Provider == Provider.Codex ? q.Provider : null), Classic.RetryLabel, Classic.RetryFill, radius: 12)));
@@ -182,15 +240,47 @@ internal sealed partial class PanelWindow
             stack.Children.Add(text);
         }
         if (q.Status == QuotaStatus.Ok && q.SourceLabel != null && q.DataAsOf is { } at)
-            stack.Children.Add(ClassicText("记录时间 " + at.LocalDateTime.ToString("G"), 10, Classic.DataAsOf));
+            stack.Children.Add(recordTime = ClassicText(RecordTimeText(at), 10, Classic.DataAsOf));
         var face = ClassicBox(stack, new Thickness(12, 11, 12, 11));
-        return signIn ? Bare(face, "cursor-signin", q.SignIn == CursorSignIn.Required ? "需要登录 Cursor" : "Cursor 登录已失效",
+        FrameworkElement card = signIn ? Bare(face, "cursor-signin", q.SignIn == CursorSignIn.Required ? "需要登录 Cursor" : "Cursor 登录已失效",
             () => SettingsRequested?.Invoke(new SettingsDestination.Quotas(B.Provider.Cursor, SignIn: true))) : face;
+        card.Width = QuotaStep - 8;
+        return new(ClassicCardShape(raw, name, reading), card, badges, recordTime, meterParts.ToArray()) { Spinner = spinner };
     }
 
-    /// <summary>A drawn meter's parts that move with the panel's clock: the elapsed bar (its track and fill) and the hover lines.</summary>
-    private sealed record ClassicMeterClock(QuotaMeter Meter, QuotaDisplayMode Mode, (Border Track, Border Fill)? Elapsed, ToolTip Tip);
-    private readonly List<ClassicMeterClock> classicClockMeters = [];
+    private static string RecordTimeText(DateTimeOffset at) => "记录时间 " + at.LocalDateTime.ToString("G");
+
+    /// <summary>
+    /// A drawn meter's parts that move with the panel's clock or a reading: its bar and figure,
+    /// the elapsed bar (track and fill), the hover lines; the meter and colour they show now.
+    /// </summary>
+    private sealed class ClassicMeterDrawn(QuotaMeter meter, QuotaDisplayMode mode, uint color, (Border Track, Border Fill) bar, TextBlock figure,
+        (Border Track, Border Fill)? elapsed, ToolTip tip)
+    {
+        public QuotaMeter Meter { get; set; } = meter;
+        public QuotaDisplayMode Mode { get; } = mode;
+        public uint Color { get; set; } = color;
+        public (Border Track, Border Fill) Bar { get; } = bar;
+        public TextBlock Figure { get; } = figure;
+        public (Border Track, Border Fill)? Elapsed { get; } = elapsed;
+        public ToolTip Tip { get; } = tip;
+    }
+    private readonly List<ClassicMeterDrawn> classicClockMeters = [];
+
+    /// <summary>A drawn card: its shape (<see cref="ClassicCardShape"/>), the element, its badges and reading spinner, its record time, its meters.</summary>
+    private sealed record ClassicCardDrawn(string Shape, FrameworkElement Card, StackPanel Badges, TextBlock? RecordTime, ClassicMeterDrawn[] Meters)
+    {
+        public FrameworkElement? Spinner { get; set; }
+    }
+
+    /// <summary>A drawn tab: its words, which carry its state (<see cref="ClassicTabState"/>), and the button.</summary>
+    private sealed record ClassicTabDrawn(string Shape, Button Tab);
+
+    /// <summary>The classic quotas as drawn, for a reading to change in place: the frame, the tab row and its tabs, the card row and its cards.</summary>
+    private string? classicSectionShape;
+    private StackPanel? classicTabRow, classicCardRow;
+    private readonly List<ClassicTabDrawn> classicTabs = [];
+    private readonly List<ClassicCardDrawn> classicCards = [];
 
     /// <summary>A bar's fill as wide as <paramref name="pct"/> of its track, kept in its Tag so the clock can move it.</summary>
     private static void FillTo(Border track, Border fill, double pct)
@@ -199,7 +289,7 @@ internal sealed partial class PanelWindow
         if (track.ActualWidth > 0) fill.Width = track.ActualWidth * Math.Clamp(pct, 0, 100) / 100;
     }
 
-    private Grid ClassicMeter(QuotaMeter meter)
+    private Grid ClassicMeter(QuotaMeter meter, B.Provider provider, List<ClassicMeterDrawn> drawn)
     {
         var w = meter.Window;
         var mode = model.QuotaMode;
@@ -214,7 +304,8 @@ internal sealed partial class PanelWindow
             track.SizeChanged += (_, _) => inner.Width = track.ActualWidth * Math.Clamp((double)inner.Tag, 0, 100) / 100;
             return (track, inner);
         }
-        var bars = Vertical(2, Bar(mode.Percent(w.Utilization), 6, color, Classic.QuotaTrack).Track);
+        var bar = Bar(mode.Percent(w.Utilization), 6, color, Classic.QuotaTrack);
+        var bars = Vertical(2, bar.Track);
         bars.VerticalAlignment = VerticalAlignment.Center;
         (Border Track, Border Fill)? elapsedBar = null;
         if (ClassicClock.Elapsed(w, now) is double elapsed)
@@ -222,7 +313,8 @@ internal sealed partial class PanelWindow
             elapsedBar = Bar(mode.Percent(elapsed), 3, Classic.Elapsed, Classic.ElapsedTrack);
             bars.Children.Add(elapsedBar.Value.Track);
         }
-        var row = Split(bars, ClassicMono(quotaText, 12, color, 500));
+        var figure = ClassicMono(quotaText, 12, color, 500);
+        var row = Split(bars, figure);
         var label = ClassicMono(meter.Label, 11, Classic.WindowLabel, 500);
         label.Width = 40;
         row.ColumnDefinitions.Insert(0, new ColumnDefinition { Width = GridLength.Auto });
@@ -231,20 +323,119 @@ internal sealed partial class PanelWindow
         row.Children.Add(label);
         row.Height = 16;
         var tip = new ToolTip { Content = ClassicClock.Tip(meter, mode, now) };
+        // The first hover line up and the first to close in each open, for the CI's hover checks;
+        // keyed by the card and the meter's place on it, not by the reading's own label.
+        string key = $"classic-meter-{provider}-{drawn.Count}";
+        tip.Opened += (_, _) => Note("tooltip", key);
+        tip.Closed += (_, _) => Note("tooltip-closed", key);
         ToolTipService.SetToolTip(row, tip);
-        classicClockMeters.Add(new(meter, mode, elapsedBar, tip));
+        var parts = new ClassicMeterDrawn(meter, mode, color, bar, figure, elapsedBar, tip);
+        classicClockMeters.Add(parts);
+        drawn.Add(parts);
         return row;
+    }
+
+    /// <summary>
+    /// A drawn meter shows <paramref name="meter"/> at <paramref name="now"/>, in place: its bar,
+    /// figure and colour, the elapsed bar, the hover lines (an open one keeps showing, with the new lines).
+    /// </summary>
+    private void SetClassicMeter(ClassicMeterDrawn drawn, QuotaMeter meter, DateTimeOffset now)
+    {
+        var w = meter.Window;
+        drawn.Meter = meter;
+        uint color = Classic.QuotaColor(w.Utilization);
+        if (color != drawn.Color)
+        {
+            drawn.Color = color;
+            drawn.Bar.Fill.Background = ClassicBrush(color);
+            drawn.Figure.Foreground = ClassicBrush(color);
+        }
+        FillTo(drawn.Bar.Track, drawn.Bar.Fill, drawn.Mode.Percent(w.Utilization));
+        var figure = ClassicQuota.PercentText(w.Utilization, drawn.Mode);
+        if (drawn.Figure.Text != figure) drawn.Figure.Text = figure;
+        if (drawn.Elapsed is { } bar && ClassicClock.Elapsed(w, now) is double elapsed)
+            FillTo(bar.Track, bar.Fill, drawn.Mode.Percent(elapsed));
+        var lines = ClassicClock.Tip(meter, drawn.Mode, now);
+        if (!Equals(drawn.Tip.Content, lines)) drawn.Tip.Content = lines;
     }
 
     /// <summary>A tick of the panel's clock on the classic quotas: each elapsed bar widens and the hover lines take the new time, in place.</summary>
     private void ClassicMetersClockTick(DateTimeOffset now)
     {
-        foreach (var drawn in classicClockMeters)
+        foreach (var drawn in classicClockMeters) SetClassicMeter(drawn, drawn.Meter, now);
+    }
+
+    /// <summary>
+    /// A reading on the classic quotas, in place where it can be (#164 drew them all again, closing
+    /// a hover line; Mac's classic panel, like the frozen Tauri one, changes only what differs).
+    /// With the same frame (<see cref="ClassicSectionShape"/>), a card whose shape held takes the new
+    /// figures, bars, hover lines, spinner and record time on its own controls; a tab whose words
+    /// changed, or a card whose shape changed, is drawn again alone. Null when the frame changed (the
+    /// quotas are drawn again); otherwise how many tabs and cards were drawn again.
+    /// </summary>
+    private int? RefreshClassicQuotasInPlace(string? previousKey, bool previousKeyboard)
+    {
+        if (classicSectionShape == null || classicTabRow is not { } tabRow) return null;
+        var view = ClassicView();
+        if (ClassicSectionShape(view) != classicSectionShape || classicTabs.Count != view.Order.Length || classicCards.Count != view.Visible.Length
+            || (view.Visible.Length > 0) != (classicCardRow != null)) return null;
+        var redrawn = new List<string>();
+        bool hadFocus = false;
+        for (int i = 0; i < view.Order.Length; i++)
         {
-            if (drawn.Elapsed is { } bar && ClassicClock.Elapsed(drawn.Meter.Window, now) is double elapsed)
-                FillTo(bar.Track, bar.Fill, drawn.Mode.Percent(elapsed));
-            var lines = ClassicClock.Tip(drawn.Meter, drawn.Mode, now);
-            if (!Equals(drawn.Tip.Content, lines)) drawn.Tip.Content = lines;
+            var p = view.Order[i];
+            var state = ClassicTabState(view, p);
+            if (state.Tip == classicTabs[i].Shape) continue;
+            hadFocus |= HasFocusWithin(classicTabs[i].Tab);
+            var tab = ClassicTab(view, p, state);
+            tabRow.Children.RemoveAt(i);
+            tabRow.Children.Insert(i, tab);
+            classicTabs[i] = new(state.Tip, tab);
+            redrawn.Add("tab " + p);
         }
+        var now = model.Now;
+        for (int i = 0; i < view.Visible.Length; i++)
+        {
+            var p = view.Visible[i];
+            var raw = ClassicRaw(p);
+            string name = view.Catalog.First(item => item.Provider == p).DisplayName;
+            bool reading = view.Reading?.Contains(p) == true;
+            var drawn = classicCards[i];
+            if (ClassicCardShape(raw, name, reading) == drawn.Shape)
+            {
+                UpdateClassicCard(drawn, raw, reading, now);
+                continue;
+            }
+            hadFocus |= HasFocusWithin(drawn.Card);
+            foreach (var meter in drawn.Meters) classicClockMeters.Remove(meter);
+            var card = ClassicProvider(raw, name, reading);
+            classicCardRow!.Children.RemoveAt(i);
+            classicCardRow.Children.Insert(i, card.Card);
+            classicCards[i] = card;
+            redrawn.Add("card " + p);
+        }
+        if (redrawn.Count > 0) ShellLog.Write($"classic quotas: drawn again alone {string.Join(", ", redrawn)}");
+        if (hadFocus) RestoreFocus(previousKey, previousKeyboard);
+        return redrawn.Count;
+    }
+
+    /// <summary>A card whose shape held takes a reading on its own controls: the spinner on or off, the meters, the record time.</summary>
+    private void UpdateClassicCard(ClassicCardDrawn drawn, B.Quota raw, bool reading, DateTimeOffset now)
+    {
+        if (reading && drawn.Spinner == null)
+        {
+            drawn.Spinner = Icons.Spinner(12, Classic.Spinner);
+            drawn.Badges.Children.Insert(0, drawn.Spinner);
+        }
+        else if (!reading && drawn.Spinner is { } spinner)
+        {
+            drawn.Badges.Children.Remove(spinner);
+            drawn.Spinner = null;
+        }
+        var q = DisplayMapping.Quota(raw);
+        // The same shape lists the same meters in the same order.
+        var meters = q.Status == QuotaStatus.Ok ? ClassicQuota.Meters(q).ToArray() : Array.Empty<QuotaMeter>();
+        for (int i = 0; i < drawn.Meters.Length && i < meters.Length; i++) SetClassicMeter(drawn.Meters[i], meters[i], now);
+        if (drawn.RecordTime is { } text && q.DataAsOf is { } at && text.Text != RecordTimeText(at)) text.Text = RecordTimeText(at);
     }
 }
