@@ -61,6 +61,8 @@ impl AccountScope {
 
 /// The last named allowances observed live. A newer cache may withdraw a
 /// model but its percentage can only be used for that cache's own snapshot.
+/// Opus and Sonnet (`SEVEN_DAY_MODELS`) follow each reading alone and are
+/// never kept or filled in, as on macOS, which fills only named models.
 pub struct LiveModelHistory {
     account: AccountScope,
     plan: Option<String>,
@@ -93,7 +95,11 @@ impl LiveModelHistory {
                     account,
                     plan: snapshot.plan_label.clone(),
                     observed_at: snapshot.data_as_of.unwrap_or(now),
-                    meters: meters.clone(),
+                    meters: meters
+                        .iter()
+                        .filter(|m| !is_seven_day_model(&m.id))
+                        .cloned()
+                        .collect(),
                 });
             } else if let Some(read) = last {
                 if snapshot.data_as_of.is_some_and(|at| at >= read.observed_at) {
@@ -219,5 +225,35 @@ mod tests {
         missing.model_scoped_meters = None;
         LiveModelHistory::reconcile(&mut last, &mut missing, 120.0);
         assert_eq!(missing.model_scoped_meters, Some(vec![]));
+    }
+
+    #[test]
+    fn opus_and_sonnet_are_never_kept_to_fill_a_later_reading() {
+        let window = |id: &str, label: &str| RateLimitMeter {
+            id: id.into(),
+            label: label.into(),
+            utilization: 40.0,
+            resets_at: Some(500.0),
+            window_duration: Some(7.0 * 86_400.0),
+            breakdown: Vec::new(),
+        };
+        let mut live = ProviderRateLimit::empty(RateLimitProvider::ClaudeCode, RateLimitStatus::Ok);
+        live.source = Some(RateLimitSource::Live);
+        live.claude_account = AccountScope::new(Some("a@example.invalid"), None);
+        live.data_as_of = Some(100.0);
+        live.model_scoped_meters = Some(vec![
+            window("Fable", "Fable"),
+            window("seven_day_opus", "Opus"),
+            window("seven_day_sonnet", "Sonnet"),
+        ]);
+        let mut history = None;
+        LiveModelHistory::reconcile(&mut history, &mut live, 100.0);
+        assert_eq!(live.model_scoped_meters.as_ref().unwrap().len(), 3);
+
+        let mut omitted = live.clone();
+        omitted.model_scoped_meters = None;
+        LiveModelHistory::reconcile(&mut history, &mut omitted, 150.0);
+        let ids: Vec<_> = omitted.model_scoped_meters.unwrap().into_iter().map(|m| m.id).collect();
+        assert_eq!(ids, ["Fable"]);
     }
 }

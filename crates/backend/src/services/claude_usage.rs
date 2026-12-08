@@ -152,14 +152,6 @@ pub struct AnswerFields {
     pub rate_limits_available: Option<bool>,
     pub five_hour: bool,
     pub seven_day: bool,
-    // Written only when present: the report shares its contract fixture with
-    // the frozen Tauri app, whose probe does not read these fields.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub seven_day_opus: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub seven_day_sonnet: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub extra_usage: bool,
     pub plan: bool,
     pub error: bool,
 }
@@ -175,9 +167,6 @@ impl AnswerFields {
             rate_limits_available: root.get("rate_limits_available").and_then(Value::as_bool),
             five_hour: window("five_hour"),
             seven_day: window("seven_day"),
-            seven_day_opus: window("seven_day_opus"),
-            seven_day_sonnet: window("seven_day_sonnet"),
-            extra_usage: window("extra_usage"),
             plan: root
                 .get("subscription_type")
                 .and_then(Value::as_str)
@@ -1396,13 +1385,7 @@ mod tests {
         let fields = AnswerFields::of(&json!({
             "rate_limits_available": true,
             "subscription_type": "max",
-            "rate_limits": {
-                "five_hour": null,
-                "seven_day": {"utilization": 47},
-                "seven_day_opus": {"utilization": 61},
-                "seven_day_sonnet": null,
-                "extra_usage": {"is_enabled": true, "used_credits": 1234, "monthly_limit": 5678}
-            },
+            "rate_limits": {"five_hour": null, "seven_day": {"utilization": 47}},
             "error": null
         }));
         assert_eq!(
@@ -1411,19 +1394,12 @@ mod tests {
                 rate_limits_available: Some(true),
                 five_hour: false,
                 seven_day: true,
-                seven_day_opus: true,
-                seven_day_sonnet: false,
-                extra_usage: true,
                 plan: true,
                 error: false,
             }
         );
         let text = serde_json::to_string(&fields).unwrap();
-        for value in ["max", "47", "61", "1234", "5678"] {
-            assert!(!text.contains(value), "{text}");
-        }
-        assert!(text.contains(r#""sevenDayOpus":true"#) && text.contains(r#""extraUsage":true"#), "{text}");
-        assert!(!text.contains("sevenDaySonnet"), "{text}");
+        assert!(!text.contains("max") && !text.contains("47"));
     }
 
     /// macOS `ClaudeUsageProbe.extraUsage`: credits over the monthly limit,
@@ -1517,6 +1493,43 @@ mod tests {
         let opus = snapshot_from_payload(&json!({"rate_limits": opus_only}), now, None).unwrap();
         let labels: Vec<_> = opus.model_scoped_meters.unwrap().into_iter().map(|m| m.label).collect();
         assert_eq!(labels, ["Opus"]);
+    }
+
+    /// macOS fills only named models from the last live reading; Opus and
+    /// Sonnet show what this reading says, so a null Sonnet hides the row.
+    #[test]
+    fn a_later_reading_without_sonnet_does_not_show_the_old_one() {
+        let now = now_epoch();
+        let account = AccountScope::new(Some("a@example.invalid"), None);
+        let read = |limits: Value| {
+            let mut snapshot = snapshot_from_payload(&json!({"rate_limits": limits}), now, None).unwrap();
+            snapshot.claude_account = account;
+            snapshot
+        };
+        let mut cache = crate::state::RateLimitCache::default();
+        let generation = cache.generation();
+        let shown = |cache: &crate::state::RateLimitCache| -> Vec<String> {
+            let snapshot = &cache.snapshots[&RateLimitProvider::ClaudeCode].0;
+            snapshot.model_scoped_meters.iter().flatten().map(|m| m.id.clone()).collect()
+        };
+        cache.store(
+            read(json!({
+                "seven_day": {"utilization": 42, "resets_at": "2099-01-05T00:00:00Z"},
+                "seven_day_sonnet": {"utilization": 9, "resets_at": "2099-01-05T00:00:00Z"},
+                "limits": [{"group":"weekly", "scope":{"model":{"display_name":"Fable"}}, "percent":12, "resets_at":now + 3600.0}]
+            })),
+            generation,
+        );
+        assert_eq!(shown(&cache), ["Fable", "seven_day_sonnet"]);
+        cache.store(
+            read(json!({
+                "seven_day": {"utilization": 43, "resets_at": "2099-01-05T00:00:00Z"},
+                "seven_day_sonnet": null
+            })),
+            generation,
+        );
+        // Fable still comes from the last live list; Sonnet does not.
+        assert_eq!(shown(&cache), ["Fable"]);
     }
 
     fn plain_limits_remove(limits: &mut Value, key: &str) {

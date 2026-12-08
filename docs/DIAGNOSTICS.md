@@ -29,7 +29,7 @@
 | 后台 | App 定时同步是否在运行、是否正在同步、上次成功时间 | |
 | 最近同步 | App 自己的同步记录（见下一节） | 同步输出原文 |
 | 订阅配额 | 每张已开启卡片的状态、1a 的固定原因代码、实际来源、窗口个数、数据新旧（不到 1 小时按分钟，不到 2 天按小时，再往上按天） | 数值以外的任何文字；`Error` 状态的 message |
-| Claude 读取明细 | 当前候选程序（固定模板，如 `~\.local\bin\claude.exe`、「PATH 上第 3 个（claude.cmd）→ 包内 claude.exe」）和各自 `--version` 的版本号，单独一节，注明是复制时查的；最近一次真实读取（不写版本：读取时没有记版本，Claude Code 又经常自动更新，不能把现在的版本安到过去的读取上）：桌面端记录用了没有、每个候选 initialize 与 get_usage 的耗时、固定原因、退出码或「被 App 结束」、回答里有没有 `rate_limits_available` / 5h / 7d / Opus 周窗口 / Sonnet 周窗口 / 额外用量（`extra_usage`）/ 套餐 / error 字段（后三项只在有时写出）；PATH 上 `claude.*` 的文件名和个数；`ANTHROPIC*` / `CLAUDE*` 用户变量的名字；Claude `settings.json` 里 `env` 的键名；是否设了 `CLAUDE_CONFIG_DIR` | Claude Code 的 stderr 和回答里的值；变量的值；任何目录名 |
+| Claude 读取明细 | 当前候选程序（固定模板，如 `~\.local\bin\claude.exe`、「PATH 上第 3 个（claude.cmd）→ 包内 claude.exe」）和各自 `--version` 的版本号，单独一节，注明是复制时查的；最近一次真实读取（不写版本：读取时没有记版本，Claude Code 又经常自动更新，不能把现在的版本安到过去的读取上）：桌面端记录用了没有、每个候选 initialize 与 get_usage 的耗时、固定原因、退出码或「被 App 结束」、回答里有没有 `rate_limits_available` / 5h / 7d / 套餐 / error 字段；PATH 上 `claude.*` 的文件名和个数；`ANTHROPIC*` / `CLAUDE*` 用户变量的名字；Claude `settings.json` 里 `env` 的键名；是否设了 `CLAUDE_CONFIG_DIR` | Claude Code 的 stderr 和回答里的值；变量的值；任何目录名 |
 
 变量名只在形如 `[A-Z0-9_]`、不超过 64 个字符时列出，最多 20 个；其余只报个数。版本号只保留数字和点。`--version` 只在点按钮时运行，每个候选最多 5 秒；刷新配额时从不运行。
 
