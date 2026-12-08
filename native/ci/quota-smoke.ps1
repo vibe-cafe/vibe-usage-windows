@@ -505,13 +505,33 @@ Move-Cursor 0 0
 # A reading that changes a card's or a tab's words draws that one again alone, as every start does
 # (reading, then figures): scene 05 in the classic style has Claude unauthorized, Cursor unreadable
 # and Kimi without plan limits, whose tabs drop their warning dot while reading and whose Kimi card
-# says 「正在读取订阅配额…」. 「更新数据」 through UI Automation: the log names what was drawn again
-# alone, nothing drew the quotas again as a whole or failed, and once read every tab and card is
-# back as it was (the same tab names, the four card titles, no 「正在读取」 left).
+# says 「正在读取订阅配额…」. Cursor's card goes to the front first, through its tab: the strip shows two
+# cards, Cursor's and Kimi's then (Kimi's own tab would ask for more than the strip can scroll, and
+# the strip would settle on Cursor's), and UI Automation reads only the cards in view. Then 「更新数据」
+# through UI Automation: the log names what was drawn again alone, Kimi's card among them; nothing
+# drew the quotas again as a whole or failed; once read every tab is back as it was and the two cards
+# in view read as before (their titles and words, no 「正在读取」 left).
 Move-Cursor 0 0
 $proc = Start-Scene '05' @('--test-style=classic')
+Invoke-Named $proc.Id 'Cursor · 数据异常'
+# The new front tab is a settings change, which draws the quotas again: wait for it to be done.
+$frontLines = @()
+$end = [DateTime]::UtcNow.AddSeconds(8)
+do { Pump 200; $frontLines += @(New-LogLines) } while (-not (Any $frontLines 'classic quotas: drawn again$') -and [DateTime]::UtcNow -lt $end)
+$panelBox = Read-Numbers $rectFile
 $tabPattern = '^(Codex|Claude|Cursor|Kimi Code|Grok|OpenCode Go|ZCode|Antigravity / AGY)( · .+)?$'
-$tabsBefore = @(Elements $proc.Id | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern } | ForEach-Object { $_.Name } | Sort-Object)
+# The words of the cards in view: every text in the panel from the cards' title row down to their foot.
+function CardTexts($Ui) {
+    $title = $Ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InPanel $_) } | Select-Object -First 1
+    if (-not $title) { return @() }
+    return @($Ui | Where-Object { $_.Type -eq 'Text' -and (InPanel $_) -and $_.Y -ge $title.Y - 4 -and $_.Y -le $title.Y + 90 } |
+        ForEach-Object { $_.Name } | Sort-Object)
+}
+$before = Wait-Ui $proc.Id { param($ui) (CardTexts $ui).Count -gt 0 } 10
+Pump 1000
+$frontLines += @(New-LogLines)
+$tabsBefore = @($before | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern } | ForEach-Object { $_.Name } | Sort-Object)
+$cardsBefore = CardTexts $before
 New-LogLines | Out-Null
 Invoke-Named $proc.Id '更新数据'
 $l = @()
@@ -521,12 +541,15 @@ Pump 800
 $l += @(New-LogLines)
 $after = Elements $proc.Id
 $tabsAfter = @($after | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern } | ForEach-Object { $_.Name } | Sort-Object)
-$cardTitles = @('Codex', 'Claude', 'Cursor', 'Kimi Code' | Where-Object { $t = $_; $after | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq $t } })
-Add-Result 'Q12m 经典面板读额度时有卡片和标签变字：只单独重画变了的，额度区没有整块重画，读完标签和卡片都在' (
-    (Any $l 'quotas: refreshing=False') -and (Any $l 'classic quotas: drawn again alone') -and -not (Any $l 'classic quotas: drawn again$') -and
-    -not (Any $l 'unhandled') -and $tabsAfter.Count -eq 8 -and ($tabsAfter -join '|') -eq ($tabsBefore -join '|') -and $cardTitles.Count -eq 4 -and
+$cardsAfter = CardTexts $after
+Add-Result 'Q12m 经典面板读额度时有卡片和标签变字：只单独重画变了的（含 Kimi 那张卡），额度区没有整块重画，读完标签和视口里的卡片都和读之前一样' (
+    (Any $frontLines 'classic quotas: drawn again$') -and (Any $l 'quotas: refreshing=False') -and (Any $l 'classic quotas: drawn again alone .*card KimiCode') -and
+    -not (Any $l 'classic quotas: drawn again$') -and -not (Any $l 'unhandled') -and
+    $tabsAfter.Count -eq 8 -and ($tabsAfter -join '|') -eq ($tabsBefore -join '|') -and
+    ($cardsAfter -contains 'Cursor') -and ($cardsAfter -contains 'Kimi Code') -and ($cardsAfter -join '|') -eq ($cardsBefore -join '|') -and
     -not (Find $after '^正在读取订阅配额…$')) @(
-    @($l) + "tabs before: $($tabsBefore -join ', ')" + "tabs after: $($tabsAfter -join ', ')" + "card titles: $($cardTitles -join ', ')")
+    @($frontLines | Select-Object -Last 3) + @($l) + "tabs before: $($tabsBefore -join ', ')" + "tabs after: $($tabsAfter -join ', ')" +
+    "cards in view before: $($cardsBefore -join ' | ')" + "cards in view after: $($cardsAfter -join ' | ')")
 Shot 'classic-05-after-reading'
 Move-Cursor 0 0
 
