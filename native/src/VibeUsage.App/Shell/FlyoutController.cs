@@ -125,7 +125,7 @@ internal sealed partial class FlyoutController : IDisposable
         panel.ContentHeightChanged += OnContentHeightChanged;
         panel.DetailsToggled += OnDetailsToggled;
         tray.Selected += OnTraySelected;
-        tray.LeftButtonDown += () => gate.OnButtonDown(Now, visible, visible ? null : CursorOnIcon());
+        tray.LeftButtonDown += () => gate.OnButtonDown(Now, visible, visible ? null : CursorOnIcon("press"));
     }
 
     /// <summary>
@@ -227,6 +227,25 @@ internal sealed partial class FlyoutController : IDisposable
 
         gate.Reset();
         stallWatch.Start();
+        try
+        {
+            Open(at, source, alreadyShown, activate);
+        }
+        catch
+        {
+            // The exception goes on as before; only the stall watch this open started stops.
+            if (!visible)
+            {
+                stallWatch.Stop();
+                openPhase = "closed";
+            }
+            throw;
+        }
+    }
+
+    /// <summary><see cref="Show"/> past its early returns, with the stall watch running.</summary>
+    private void Open(Win32.POINT? at, OpenSource source, bool alreadyShown, bool activate)
+    {
         if (motion.Closing)
         {
             // The HWND and its arranged content are still on the desktop. Reverse
@@ -239,7 +258,7 @@ internal sealed partial class FlyoutController : IDisposable
             return;
         }
 
-        // Each step's time on the UI thread, logged when one is slow (#158).
+        // Each step's time on the UI thread, logged when one or all of them are slow (#158).
         var steps = new StepTimes(step => openPhase = "open step " + step);
         steps.Begin("overflow");
         anchor = at;
@@ -280,7 +299,7 @@ internal sealed partial class FlyoutController : IDisposable
         if (!alreadyShown) panel.AppWindow.Show(activate);
         steps.End();
         openPhase = "first frame";
-        if (steps.AnySlow)
+        if (steps.Slow)
             ShellLog.Write($"open steps slow: totalMs={steps.TotalMs:F0} {steps} source={source} alreadyShown={alreadyShown}");
     }
 
@@ -423,7 +442,7 @@ internal sealed partial class FlyoutController : IDisposable
         bool cloaked = pendingReveal != null;
         CancelPendingReveal();
         RemoveHooks();
-        bool? cursorOnIcon = autoCloseWindow != null ? CursorOnIcon() : false;
+        bool? cursorOnIcon = autoCloseWindow != null ? CursorOnIcon("auto-close") : false;
         if (autoCloseWindow != null) gate.OnAutoClose(Now, cursorOnIcon, DismissPolicy.IsTaskbarOrOverflow(autoCloseWindow));
         else gate.Reset();
         bool animate = !cloaked && Win32.AnimationsEnabled;
@@ -569,10 +588,10 @@ internal sealed partial class FlyoutController : IDisposable
         foregroundHook = captureHook = focusHook = appCaptureHook = IntPtr.Zero;
     }
 
-    private bool? CursorOnIcon()
+    private bool? CursorOnIcon(string caller)
     {
         if (!Win32.GetCursorPos(out var p)) return null;
-        if (tray.TryGetIconRect() is not Win32.RECT r) return null;
+        if (tray.TryGetIconRect(caller) is not Win32.RECT r) return null;
         return p.X >= r.Left - 2 && p.X < r.Right + 2 && p.Y >= r.Top - 2 && p.Y < r.Bottom + 2;
     }
 
@@ -691,7 +710,7 @@ internal sealed partial class FlyoutController : IDisposable
 
     private PanelLayout ComputeLayout(Win32.POINT? at)
     {
-        var iconRect = tray.TryGetIconRect();
+        var iconRect = tray.TryGetIconRect("layout");
         Box? icon = null;
         if (at is Win32.POINT a)
             icon = iconRect is Win32.RECT r && r.Contains(a) ? ToBox(r) : new Box(a.X - 8, a.Y - 8, 16, 16);

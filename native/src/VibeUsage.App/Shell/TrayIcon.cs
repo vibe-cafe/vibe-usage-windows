@@ -97,8 +97,12 @@ internal sealed partial class TrayIcon : IDisposable
         Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, ref nid);
     }
 
+    /// <summary>A rectangle query taking longer is logged (#158); it normally takes a few milliseconds.</summary>
+    private const double SlowRectMs = 200;
+
     /// <summary>The icon's rectangle (physical px), or null when Windows can't tell (e.g. hidden in a closed overflow).</summary>
-    public Win32.RECT? TryGetIconRect()
+    /// <param name="caller">Where it is asked from, for the slow-call line.</param>
+    public Win32.RECT? TryGetIconRect(string caller)
     {
         if (!added) return null;
         var id = new Win32.NOTIFYICONIDENTIFIER
@@ -111,7 +115,7 @@ internal sealed partial class TrayIcon : IDisposable
         long started = Stopwatch.GetTimestamp();
         int hr = Win32.Shell_NotifyIconGetRect(ref id, out var r);
         double tookMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        if (tookMs > StepTimes.SlowMs) ShellLog.Write($"tray icon rect slow: Shell_NotifyIconGetRect took {tookMs:F0} ms hr=0x{hr:X8}");
+        if (tookMs > SlowRectMs) ShellLog.Write($"tray icon rect slow: Shell_NotifyIconGetRect took {tookMs:F0} ms hr=0x{hr:X8} from={caller}");
         return hr == 0 && r.Width > 0 && r.Height > 0 ? r : null;
     }
 
@@ -261,7 +265,7 @@ internal sealed partial class TrayIcon : IDisposable
             return (anchor.X, anchor.Y, Win32.TPM_BOTTOMALIGN | Win32.TPM_LEFTALIGN, default);
         var m = mi.rcMonitor;
         var w = mi.rcWork;
-        var iconRect = TryGetIconRect();
+        var iconRect = TryGetIconRect("menu");
         uint horizontal = Win32.GetSystemMetrics(Win32.SM_MENUDROPALIGNMENT) != 0 ? Win32.TPM_RIGHTALIGN : Win32.TPM_LEFTALIGN;
         switch (edge)
         {

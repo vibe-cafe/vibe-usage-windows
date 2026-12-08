@@ -73,8 +73,21 @@ internal sealed class UiStallWatch : IDisposable
 
     public void Dispose() => Stop();
 
-    /// <summary>One timer tick; tests call it directly.</summary>
+    /// <summary>One timer tick; tests call it directly. It runs on a thread-pool thread, where an
+    /// exception would end the process: anything thrown is logged instead.</summary>
     internal void Tick()
+    {
+        try
+        {
+            TickOnce();
+        }
+        catch (Exception ex)
+        {
+            log($"ui stall watch tick failed: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    private void TickOnce()
     {
         int gen;
         bool ping;

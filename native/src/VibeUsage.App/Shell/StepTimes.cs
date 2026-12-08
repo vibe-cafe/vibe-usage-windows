@@ -7,12 +7,15 @@ namespace VibeUsage.App.Shell;
 
 /// <summary>
 /// How long each step of a panel open took on the UI thread (#158). The open logs them on one
-/// line only when a step took more than <see cref="SlowMs"/>, so the log names the step that
-/// held the UI thread. Logging only: nothing waits on these times.
+/// line only when a step took more than <see cref="SlowMs"/> or all of them more than
+/// <see cref="TotalSlowMs"/>, so the log names the step that held the UI thread. The lines sit
+/// above the first open after a start (its opening step takes 210–430 ms in CI), so they mark
+/// only what is out of the ordinary. Logging only: nothing waits on these times.
 /// </summary>
 internal sealed class StepTimes
 {
-    public const double SlowMs = 200;
+    public const double SlowMs = 500;
+    public const double TotalSlowMs = 1000;
 
     private readonly Func<double> nowMs;
     private readonly Action<string>? began;
@@ -41,7 +44,7 @@ internal sealed class StepTimes
     /// <summary>Ends the running step.</summary>
     public void End() => Close(nowMs());
 
-    public bool AnySlow => done.Any(s => s.Ms > SlowMs);
+    public bool Slow => done.Any(s => s.Ms > SlowMs) || TotalMs > TotalSlowMs;
 
     public double TotalMs => done.Sum(s => s.Ms);
 
