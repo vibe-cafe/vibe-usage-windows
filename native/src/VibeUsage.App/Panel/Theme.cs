@@ -182,6 +182,26 @@ internal static partial class Theme
         return run;
     }
 
+    /// <summary>
+    /// The runs of a text: one, except a semibold text with Chinese, whose
+    /// Chinese stretches are asked for bold so YaHei UI draws its real bold face
+    /// (Mac: PingFang Semibold), the rest staying semibold (<see cref="CjkText"/>, #167).
+    /// </summary>
+    public static Inline[] Runs(string text, double size, Face face = Face.Text, Wt weight = Wt.Regular,
+        Brush? brush = null, double tracking = 0)
+    {
+        if (face != Face.Text || weight != Wt.SemiBold || !CjkText.Has(text)) return [R(text, size, face, weight, brush, tracking)];
+        var parts = CjkText.Split(text);
+        var runs = new Inline[parts.Count];
+        for (int i = 0; i < parts.Count; i++)
+        {
+            var run = R(parts[i].Text, size, face, weight, brush, tracking);
+            if (parts[i].Cjk) run.FontWeight = FontWeights.Bold;
+            runs[i] = run;
+        }
+        return runs;
+    }
+
     /// <summary>A gap of exactly <paramref name="width"/> DIPs between runs (a mono space at the right size).</summary>
     public static Run Gap(double width)
     {
@@ -205,7 +225,7 @@ internal static partial class Theme
     public static TextBlock T(string text, double size, Face face = Face.Text, Wt weight = Wt.Regular,
         Brush? brush = null, double tracking = 0)
     {
-        var tb = Block(R(text, size, face, weight, null, tracking));
+        var tb = Block(Runs(text, size, face, weight, null, tracking));
         if (brush != null) tb.Foreground = brush;
         return tb;
     }
