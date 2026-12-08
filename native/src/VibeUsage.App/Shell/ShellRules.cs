@@ -58,9 +58,10 @@ public enum DismissSignal
     /// </summary>
     TaskbarPressed,
     /// <summary>
-    /// Windows refused the panel the foreground on a start, so the window the
-    /// user was in stayed in front; a click back into it changes nothing there
-    /// either, but starts a mouse capture in that program.
+    /// The panel shows with another program's window in front (Windows refused
+    /// it the foreground on a start, or an open that takes none found that window
+    /// there): a click back into it changes no foreground, but starts a mouse
+    /// capture in that program.
     /// </summary>
     ForegroundAppPressed,
 }
@@ -120,6 +121,17 @@ public static class DismissPolicy
         };
         return $"{what} fg={windowClass}";
     }
+
+    /// <summary>
+    /// Why a tray open closes before it shows, or null. The window in front changed while the open was
+    /// set up, to anything but the taskbar, the 「^」 overflow or our own windows: the user clicked
+    /// elsewhere. Unchanged, it is the tray's host (Explorer's taskbar, or another shell's), however long
+    /// the open took; there is no grace to run out.
+    /// </summary>
+    /// <param name="foregroundChanged">The window in front is not the one in front when the open began.</param>
+    /// <param name="ours">The panel itself or one of its popups.</param>
+    public static string? ClickedAwayBeforeShow(bool foregroundChanged, string windowClass, bool ours) =>
+        !foregroundChanged || ours || IsTaskbarOrOverflow(windowClass) ? null : $"foreground-changed fg={windowClass}";
 }
 
 /// <summary>

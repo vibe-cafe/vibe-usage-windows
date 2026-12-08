@@ -31,9 +31,15 @@ namespace VibeUsage.App.Shell;
 ///    an empty part of it changes nothing there. While open, two more
 ///    out-of-context hooks limited to the taskbar's process (Explorer) watch
 ///    mouse capture starting and focus moving inside the taskbar.
-/// 4. When Windows refuses the foreground on a start, a fourth hook watches
-///    mouse captures in the program that stayed in front, so clicking back
-///    into it still closes the panel.
+/// 4. When the panel shows with another program's window in front (Windows
+///    refused the foreground on a start, or an open that takes none found it
+///    there), a fourth hook watches mouse captures in that program, so clicking
+///    back into it still closes the panel. Explorer (the taskbar, the desktop,
+///    its folder windows) and our own windows have their own rules; a click
+///    that starts no capture there goes unseen.
+/// 4a. A tray open whose foreground changed before the panel showed (a click
+///    elsewhere within the open's first steps, before the hooks) closes then,
+///    still cloaked.
 /// 5. The click that opened the panel can still land on the taskbar or the
 ///    「^」 overflow; <see cref="DismissPolicy"/> gives it a short grace.
 /// 6. Click race on the icon: <see cref="TrayToggleGate"/>.
@@ -71,6 +77,8 @@ internal sealed partial class FlyoutController : IDisposable
     private uint shownAtTick;
     private Win32.POINT? anchor;
     private bool openedFromOverflow;
+    /// <summary>The window in front when this open began (for a tray click, the tray's host).</summary>
+    private IntPtr openedWith;
     private readonly PanelMotion motion;
     private bool ticking;
     private PanelLayout layout;
@@ -258,6 +266,7 @@ internal sealed partial class FlyoutController : IDisposable
             return;
         }
 
+        openedWith = Win32.GetForegroundWindow();
         // Each step's time on the UI thread, logged when one or all of them are slow (#158).
         var steps = new StepTimes(step => openPhase = "open step " + step);
         steps.Begin("overflow");
@@ -301,6 +310,27 @@ internal sealed partial class FlyoutController : IDisposable
         openPhase = "first frame";
         if (steps.Slow)
             ShellLog.Write($"open steps slow: totalMs={steps.TotalMs:F0} {steps} source={source} alreadyShown={alreadyShown}");
+        if (source == OpenSource.TrayMouse) CloseIfClickedAway();
+    }
+
+    /// <summary>
+    /// The window in front changed while a tray open was set up: the user clicked elsewhere before
+    /// the panel could show. The hooks only see what comes after them (InstallHooks, during the
+    /// open), so a click within the open's first steps would leave the panel up over that window with
+    /// no foreground change left to close it; it closes now, still cloaked, so it never shows.
+    /// Whatever was in front when the open began stays fine however long the open took (a slow
+    /// machine, a busy UI thread), as does another shell's tray (<see cref="DismissPolicy.ClickedAwayBeforeShow"/>).
+    /// </summary>
+    private void CloseIfClickedAway()
+    {
+        if (!visible || options.Pin) return;
+        var fg = Win32.GetForegroundWindow();
+        if (fg == IntPtr.Zero) return;
+        string cls = Win32.ClassName(fg);
+        var reason = DismissPolicy.ClickedAwayBeforeShow(fg != openedWith, cls, fg == panel.Hwnd || IsOwnTransient(fg));
+        if (reason == null) return;
+        ShellLog.Write($"foreground went to {cls} before the panel showed");
+        Hide(reason, cls);
     }
 
     /// <summary>
@@ -397,7 +427,9 @@ internal sealed partial class FlyoutController : IDisposable
         if (activate) panel.FocusFirst(OpenPolicy.ShowsFocusRing(source));
 
         var fg = Win32.GetForegroundWindow();
-        if (activate && !granted) WatchForegroundApp(fg);
+        // Another program in front of a panel that is not (Windows refused it the foreground on a start, or
+        // the open does not take it): going back to that window changes no foreground, so watch its presses.
+        if (fg != panel.Hwnd) WatchForegroundApp(fg);
         var actual = card;
         ShellLog.Write($"show source={source} anchor={(anchor?.ToString() ?? "none")} overflow={openedFromOverflow} " +
                        $"edge={edge} dpi={dpi} contentDip={panel.MeasureDesiredHeightDip()} rect={actual} " +
@@ -518,10 +550,11 @@ internal sealed partial class FlyoutController : IDisposable
     }
 
     /// <summary>
-    /// Windows refused the foreground on a start (logged as activate=False):
-    /// the user's window stays in front, so going back to it changes no
-    /// foreground. Watch mouse captures in that program while the panel is up
-    /// (out of context, removed on hide); most clicks in a window start one.
+    /// Another program's window stays in front of the shown panel: Windows refused the foreground
+    /// on a start (logged as activate=False), or an open that does not take it found that window in
+    /// front. Going back to it changes no foreground. Watch mouse captures in that program while the
+    /// panel is up (out of context, removed on hide); most clicks in a window start one. The taskbar
+    /// and the 「^」 overflow (Explorer) and our own windows have their own rules.
     /// </summary>
     private void WatchForegroundApp(IntPtr foreground)
     {
@@ -530,7 +563,7 @@ internal sealed partial class FlyoutController : IDisposable
         if (owner == 0 || owner == pid || (taskbar != IntPtr.Zero && owner == Win32.ProcessOf(taskbar)) || appCaptureHook != IntPtr.Zero) return;
         appCaptureHook = Win32.SetWinEventHook(Win32.EVENT_SYSTEM_CAPTURESTART, Win32.EVENT_SYSTEM_CAPTURESTART, IntPtr.Zero,
             appProc, owner, 0, Win32.WINEVENT_OUTOFCONTEXT);
-        ShellLog.Write($"no foreground on open: watching presses in {Win32.ClassName(foreground)} hook={appCaptureHook != IntPtr.Zero}");
+        ShellLog.Write($"another program in front of the panel: watching presses in {Win32.ClassName(foreground)} hook={appCaptureHook != IntPtr.Zero}");
     }
 
     private void OnForegroundAppEvent(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint eventTime)
