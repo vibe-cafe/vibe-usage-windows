@@ -290,7 +290,7 @@ pub async fn fetch(
         // without a retry; the next refresh checks again).
         Err(pause @ crate::egress_check::Pause::SocksUnusable) => {
             remember(record);
-            return Ok(after_live_failure(pause.live_failure(), None));
+            return Ok(after_live_failure(pause.live_failure(), LocalRecord::default(), None, now_epoch()));
         }
         Err(pause) => {
             remember(record);
@@ -439,18 +439,49 @@ fn parse_version(output: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-pub fn cached_snapshot() -> Option<ProviderRateLimit> {
-    cached_snapshot_from(&claude_config_file(), now_epoch())
+/// What `~/.claude.json` offers after a failed live read: Claude Code's cache
+/// entry when it is usable, and who is signed in to Claude Code now (only as
+/// the in-process account scope; no profile data is kept).
+#[derive(Default)]
+pub struct LocalRecord {
+    pub cached: Option<ProviderRateLimit>,
+    pub signed_in: Option<AccountScope>,
 }
 
-/// What the card shows after the live read failed: Claude Code's own cache
-/// when it has a usable entry, annotated with why live failed; otherwise the
-/// failure itself. No program at all is not something a retry fixes, so it
-/// stays an empty state; every other failure is retryable, as on macOS.
+pub fn local_record() -> LocalRecord {
+    local_record_from(&claude_config_file(), now_epoch())
+}
+
+/// What the card shows after the live read failed, annotated with why: the
+/// numbers it already shows unless Claude Code's own cache is newer, then that
+/// cache; with neither, the failure itself. No program at all is not something
+/// a retry fixes, so it stays an empty state; every other failure is
+/// retryable, as on macOS. `shown` is the card's current snapshot (None for a
+/// result that must not keep numbers).
 pub fn after_live_failure(
     failure: RateLimitLiveFailure,
-    cached: Option<ProviderRateLimit>,
+    local: LocalRecord,
+    shown: Option<&ProviderRateLimit>,
+    now: f64,
 ) -> ProviderRateLimit {
+    let LocalRecord { cached, signed_in } = local;
+    // macOS `RateLimitCoordinator`: the disk cache replaces the card only when
+    // it was produced later (`isNewerSnapshot`); otherwise the card keeps its
+    // numbers, source and plan and takes the reason (`markLiveFailure`), so a
+    // timeout cannot turn a reading from a minute ago into an older cached one.
+    // Stricter than macOS: numbers known to be another account's (Claude Code
+    // now signed in to someone else) are not kept.
+    let keep = shown.filter(|shown| {
+        shown.status == RateLimitStatus::Ok
+            && !matches!((shown.claude_account, signed_in), (Some(was), Some(is)) if was != is)
+            && !cached.as_ref().is_some_and(|cached| is_newer(cached, shown))
+    });
+    if let Some(shown) = keep {
+        let mut kept = shown.clone();
+        kept.live_failure = Some(failure);
+        lose_lengths_past_reset(&mut kept, now);
+        return kept;
+    }
     if let Some(mut snapshot) = cached {
         snapshot.live_failure = Some(failure);
         return snapshot;
@@ -470,6 +501,40 @@ pub fn after_live_failure(
         Some(RateLimitSource::Live),
         failure,
     )
+}
+
+/// A kept reading is not parsed again: a window whose reset passed since loses
+/// its length, the rule a fresh read applies (`parse_window`), so the classic
+/// card does not draw a full time bar for it.
+fn lose_lengths_past_reset(snapshot: &mut ProviderRateLimit, now: f64) {
+    let past = |resets_at: Option<f64>| resets_at.is_some_and(|at| at <= now);
+    for window in [&mut snapshot.five_hour, &mut snapshot.seven_day].into_iter().flatten() {
+        if past(window.resets_at) {
+            window.window_duration = None;
+        }
+    }
+    let models = snapshot.model_scoped_meters.iter_mut().flatten();
+    for meter in snapshot.meters.iter_mut().chain(models) {
+        if past(meter.resets_at) {
+            meter.window_duration = None;
+        }
+    }
+}
+
+/// macOS `isNewerSnapshot`: an ok reading produced strictly later, by its data
+/// time or else its fetch time; one with a time beats one without.
+fn is_newer(candidate: &ProviderRateLimit, current: &ProviderRateLimit) -> bool {
+    if candidate.status != RateLimitStatus::Ok {
+        return false;
+    }
+    match (
+        candidate.data_as_of.or(candidate.fetched_at),
+        current.data_as_of.or(current.fetched_at),
+    ) {
+        (Some(candidate), Some(current)) => candidate > current,
+        (Some(_), None) => true,
+        _ => false,
+    }
 }
 
 /// The probe's command line and environment. An npm shim resolved to a
@@ -823,8 +888,30 @@ fn claude_config_file() -> PathBuf {
         .join(".claude.json")
 }
 
+fn local_record_from(path: &Path, now: f64) -> LocalRecord {
+    let root = std::fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    LocalRecord {
+        cached: root.as_ref().and_then(|root| cached_snapshot_in(root, now)),
+        signed_in: root.as_ref().and_then(signed_in_account),
+    }
+}
+
+/// The account Claude Code is signed in to, from the same file its cache is in.
+fn signed_in_account(root: &Value) -> Option<AccountScope> {
+    AccountScope::new(
+        root.pointer("/oauthAccount/emailAddress").and_then(Value::as_str),
+        root.pointer("/oauthAccount/organizationName").and_then(Value::as_str),
+    )
+}
+
+#[cfg(test)]
 fn cached_snapshot_from(path: &Path, now: f64) -> Option<ProviderRateLimit> {
-    let root: Value = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    local_record_from(path, now).cached
+}
+
+fn cached_snapshot_in(root: &Value, now: f64) -> Option<ProviderRateLimit> {
     let cached = root.get("cachedUsageUtilization")?;
     let fetched_at = cached.get("fetchedAtMs")?.as_f64()? / 1000.0;
     if !(0.0..=SEVEN_DAYS).contains(&(now - fetched_at)) {
@@ -847,10 +934,7 @@ fn cached_snapshot_from(path: &Path, now: f64) -> Option<ProviderRateLimit> {
         return None;
     }
     let claude_account = if cached_account.is_some_and(|id| !id.is_empty()) && cached_account == active_account {
-        AccountScope::new(
-            root.pointer("/oauthAccount/emailAddress").and_then(Value::as_str),
-            root.pointer("/oauthAccount/organizationName").and_then(Value::as_str),
-        )
+        signed_in_account(root)
     } else {
         None
     };
@@ -1196,7 +1280,7 @@ mod tests {
         });
         std::fs::write(&file, config.to_string()).unwrap();
         let cached = cached_snapshot_from(&file, now).unwrap();
-        let paused = after_live_failure(RateLimitLiveFailure::ProxyNotDetected, Some(cached));
+        let paused = after_live_failure(RateLimitLiveFailure::ProxyNotDetected, cache_only(Some(cached)), None, now);
         assert_eq!(paused.meter_count(), 1);
         assert_eq!(paused.source, Some(RateLimitSource::Cache));
         assert_eq!(paused.model_scoped_meters, live.model_scoped_meters);
@@ -1244,7 +1328,7 @@ mod tests {
         let cached = cached_snapshot_from(&file, now).unwrap();
         assert_eq!(cached.source, Some(RateLimitSource::Cache));
 
-        let shown = after_live_failure(RateLimitLiveFailure::ClaudeTimedOut, Some(cached));
+        let shown = after_live_failure(RateLimitLiveFailure::ClaudeTimedOut, cache_only(Some(cached)), None, now);
         assert_eq!(shown.status, RateLimitStatus::Ok);
         assert_eq!(shown.source, Some(RateLimitSource::Cache));
         assert_eq!(shown.live_failure, Some(RateLimitLiveFailure::ClaudeTimedOut));
@@ -1259,12 +1343,12 @@ mod tests {
             RateLimitLiveFailure::ClaudeNoResponse,
             RateLimitLiveFailure::ClaudeNoWindows,
         ] {
-            let shown = after_live_failure(failure, None);
+            let shown = after_live_failure(failure, LocalRecord::default(), None, 0.0);
             assert_eq!(shown.status, RateLimitStatus::RetryableError);
             assert_eq!(shown.source, Some(RateLimitSource::Live));
             assert_eq!(shown.live_failure, Some(failure));
         }
-        let missing = after_live_failure(RateLimitLiveFailure::ClaudeBinaryNotFound, None);
+        let missing = after_live_failure(RateLimitLiveFailure::ClaudeBinaryNotFound, LocalRecord::default(), None, 0.0);
         assert_eq!(missing.status, RateLimitStatus::NoData);
         assert_eq!(missing.source, None);
         assert_eq!(
@@ -1277,7 +1361,7 @@ mod tests {
             RateLimitLiveFailure::EgressUnconfirmed,
             RateLimitLiveFailure::ProxyNotDetected,
         ] {
-            let shown = after_live_failure(paused, None);
+            let shown = after_live_failure(paused, LocalRecord::default(), None, 0.0);
             assert_eq!(shown.status, RateLimitStatus::NoData);
             assert_eq!(shown.live_failure, Some(paused));
         }
@@ -1302,12 +1386,18 @@ mod tests {
         assert!(snapshot_from_payload(&json!({"rate_limits": null}), 1_800_000_000.0, None).is_none());
     }
 
-    /// The coordinator stores whole snapshots: a cache fallback replaces the
-    /// live numbers together with its `source` and `liveFailure`, and the next
-    /// live success replaces all three again — no annotation outlives the
-    /// read that produced it.
+    /// The coordinator stores whole snapshots, so no annotation outlives the
+    /// read that produced it: a failed live read marks the card with its
+    /// reason, and the next live success clears it. Like macOS
+    /// (`isNewerSnapshot`, `markLiveFailure`), the disk cache replaces the card
+    /// only when it is newer than what the card shows; an older cache leaves
+    /// the newer numbers, their source and plan in place.
+    fn cache_only(cached: Option<ProviderRateLimit>) -> LocalRecord {
+        LocalRecord { cached, signed_in: None }
+    }
+
     #[test]
-    fn coordinator_replaces_numbers_source_and_failure_together() {
+    fn coordinator_keeps_the_newer_reading_and_marks_why_live_failed() {
         let now = 1_800_000_000.0;
         let live = |five_hour: f64| {
             snapshot_from_payload(
@@ -1320,48 +1410,211 @@ mod tests {
             )
             .unwrap()
         };
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude.json");
+        let cache_written = |at: f64, seven_day: f64| {
+            std::fs::write(
+                &file,
+                json!({"cachedUsageUtilization": {
+                    "fetchedAtMs": at * 1000.0,
+                    "utilization": {"seven_day": {"utilization": seven_day, "resets_at": "2030-01-05T00:00:00Z"}}
+                }})
+                .to_string(),
+            )
+            .unwrap();
+            cached_snapshot_from(&file, now + 120.0)
+        };
         let mut cache = crate::state::RateLimitCache::default();
         let generation = cache.generation();
         let shown = |cache: &crate::state::RateLimitCache| {
             cache.snapshots[&RateLimitProvider::ClaudeCode].0.clone()
+        };
+        let fail = |cache: &mut crate::state::RateLimitCache, failure, cached| {
+            let current = shown(cache);
+            cache.store(after_live_failure(failure, cache_only(cached), Some(&current), now + 120.0), generation);
         };
 
         cache.store(live(14.0), generation);
         let first = shown(&cache);
         assert_eq!(first.source, Some(RateLimitSource::Live));
         assert_eq!(first.live_failure, None);
-        assert_eq!(first.five_hour.unwrap().utilization, 14.0);
 
+        // A cache written ten minutes before the live read: the live 14 % stays.
+        fail(&mut cache, RateLimitLiveFailure::ClaudeTimedOut, cache_written(now - 600.0, 47.0));
+        let kept = shown(&cache);
+        assert_eq!(kept.source, Some(RateLimitSource::Live));
+        assert_eq!(kept.live_failure, Some(RateLimitLiveFailure::ClaudeTimedOut));
+        assert_eq!(kept.five_hour.unwrap().utilization, 14.0);
+        assert!(kept.seven_day.is_none(), "the older cached 7d must not appear");
+        assert_eq!(kept.plan_label.as_deref(), Some("Pro"));
+
+        // No cache at all: still the live numbers, now with this reason.
+        fail(&mut cache, RateLimitLiveFailure::ClaudeNoResponse, None);
+        let again = shown(&cache);
+        assert_eq!(again.live_failure, Some(RateLimitLiveFailure::ClaudeNoResponse));
+        assert_eq!(again.five_hour.unwrap().utilization, 14.0);
+
+        // Claude Code fetched after our read: the newer cache replaces it whole.
+        fail(&mut cache, RateLimitLiveFailure::ClaudeTimedOut, cache_written(now + 60.0, 47.0));
+        let newer = shown(&cache);
+        assert_eq!(newer.source, Some(RateLimitSource::Cache));
+        assert_eq!(newer.live_failure, Some(RateLimitLiveFailure::ClaudeTimedOut));
+        assert!(newer.five_hour.is_none(), "the older live 5h must not linger");
+        assert_eq!(newer.seven_day.unwrap().utilization, 47.0);
+        assert_eq!(newer.plan_label, None);
+
+        // A cache from the same moment with other numbers is not newer: the card keeps 47 %.
+        fail(&mut cache, RateLimitLiveFailure::ClaudeNoResponse, cache_written(now + 60.0, 52.0));
+        let same = shown(&cache);
+        assert_eq!((same.source, same.live_failure), (Some(RateLimitSource::Cache), Some(RateLimitLiveFailure::ClaudeNoResponse)));
+        assert_eq!(same.seven_day.unwrap().utilization, 47.0);
+
+        cache.store(live(20.0), generation);
+        let recovered = shown(&cache);
+        assert_eq!(recovered.source, Some(RateLimitSource::Live));
+        assert_eq!(recovered.live_failure, None, "a good read clears the failure");
+        assert_eq!(recovered.five_hour.unwrap().utilization, 20.0);
+        assert!(recovered.seven_day.is_none(), "the cached 7d number must not linger");
+        assert_eq!(recovered.plan_label.as_deref(), Some("Pro"));
+    }
+
+    /// A card that is not showing numbers takes any usable cache, older or not.
+    #[test]
+    fn a_failure_card_takes_the_cache_whatever_its_age() {
+        let now = 1_800_000_000.0;
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude.json");
+        std::fs::write(
+            &file,
+            json!({"cachedUsageUtilization": {
+                "fetchedAtMs": (now - 3600.0) * 1000.0,
+                "utilization": {"seven_day": {"utilization": 47, "resets_at": "2030-01-05T00:00:00Z"}}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let mut failed = after_live_failure(RateLimitLiveFailure::ClaudeTimedOut, LocalRecord::default(), None, now);
+        failed.fetched_at = Some(now);
+        let shown = after_live_failure(
+            RateLimitLiveFailure::ClaudeNoResponse,
+            local_record_from(&file, now),
+            Some(&failed),
+            now,
+        );
+        assert_eq!(shown.status, RateLimitStatus::Ok);
+        assert_eq!(shown.source, Some(RateLimitSource::Cache));
+        assert_eq!(shown.live_failure, Some(RateLimitLiveFailure::ClaudeNoResponse));
+        assert_eq!(shown.seven_day.unwrap().utilization, 47.0);
+        // And with no cache, the failure itself.
+        let none = after_live_failure(RateLimitLiveFailure::ClaudeNoResponse, LocalRecord::default(), Some(&failed), now);
+        assert_eq!(none.status, RateLimitStatus::RetryableError);
+    }
+
+    /// Stricter than macOS: after Claude Code switched to another account, a
+    /// failed first read does not keep the previous account's numbers or plan.
+    /// Only clear evidence counts: both accounts known and different.
+    #[test]
+    fn another_accounts_numbers_are_not_kept() {
+        let now = 1_800_000_000.0;
+        let mut previous = snapshot_from_payload(
+            &json!({
+                "subscription_type": "pro",
+                "rate_limits": {"five_hour": {"utilization": 70, "resets_at": "2030-01-01T01:00:00Z"}}
+            }),
+            now,
+            None,
+        )
+        .unwrap();
+        previous.claude_account = AccountScope::new(Some("a@example.invalid"), None);
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude.json");
+        let signed_in = |account: Value| {
+            let mut config = json!({"cachedUsageUtilization": {
+                "fetchedAtMs": (now - 600.0) * 1000.0,
+                "accountUuid": "uuid-a",
+                "utilization": {"seven_day": {"utilization": 47, "resets_at": "2030-01-05T00:00:00Z"}}
+            }});
+            if !account.is_null() {
+                config["oauthAccount"] = account;
+            }
+            std::fs::write(&file, config.to_string()).unwrap();
+            local_record_from(&file, now + 60.0)
+        };
+        let fail = |local| after_live_failure(RateLimitLiveFailure::ClaudeTimedOut, local, Some(&previous), now + 60.0);
+
+        // Signed in to B now; A's cache is refused, so nothing of A's is shown.
+        let switched = signed_in(json!({"accountUuid": "uuid-b", "emailAddress": "b@example.invalid"}));
+        assert!(switched.cached.is_none());
+        let shown = fail(switched);
+        assert_eq!(shown.status, RateLimitStatus::RetryableError);
+        assert!(shown.five_hour.is_none() && shown.plan_label.is_none());
+
+        // Still A: the newer live numbers stay.
+        let same = fail(signed_in(json!({"accountUuid": "uuid-a", "emailAddress": "a@example.invalid"})));
+        assert_eq!((same.source, same.five_hour.unwrap().utilization), (Some(RateLimitSource::Live), 70.0));
+
+        // Who is signed in is not known: kept, as on macOS.
+        let unknown = fail(signed_in(Value::Null));
+        assert_eq!(unknown.five_hour.unwrap().utilization, 70.0);
+
+        // Whose numbers the card shows is not known: kept too.
+        let mut anonymous = previous.clone();
+        anonymous.claude_account = None;
+        let local = signed_in(json!({"accountUuid": "uuid-b", "emailAddress": "b@example.invalid"}));
+        let kept = after_live_failure(RateLimitLiveFailure::ClaudeTimedOut, local, Some(&anonymous), now + 60.0);
+        assert_eq!(kept.five_hour.unwrap().utilization, 70.0);
+
+        // B's own cache takes over, even though it is older than A's reading.
+        let b_cache = json!({
+            "oauthAccount": {"accountUuid": "uuid-b", "emailAddress": "b@example.invalid"},
+            "cachedUsageUtilization": {
+                "fetchedAtMs": (now - 600.0) * 1000.0,
+                "accountUuid": "uuid-b",
+                "utilization": {"seven_day": {"utilization": 23, "resets_at": "2030-01-05T00:00:00Z"}}
+            }
+        });
+        std::fs::write(&file, b_cache.to_string()).unwrap();
+        let b = fail(local_record_from(&file, now + 60.0));
+        assert_eq!((b.source, b.live_failure), (Some(RateLimitSource::Cache), Some(RateLimitLiveFailure::ClaudeTimedOut)));
+        assert_eq!(b.seven_day.unwrap().utilization, 23.0);
+        assert!(b.five_hour.is_none() && b.plan_label.is_none());
+        assert_eq!(b.claude_account, AccountScope::new(Some("b@example.invalid"), None));
+    }
+
+    /// A kept reading is not parsed again, so a window whose reset passed
+    /// between two failed reads loses its length like a fresh read would.
+    #[test]
+    fn a_kept_reading_loses_window_lengths_once_their_reset_passed() {
+        let now = 1_800_000_000.0;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(".claude.json");
         std::fs::write(
             &file,
             json!({"cachedUsageUtilization": {
                 "fetchedAtMs": (now - 600.0) * 1000.0,
-                "utilization": {"seven_day": {"utilization": 47, "resets_at": "2030-01-05T00:00:00Z"}}
+                "utilization": {
+                    "five_hour": {"utilization": 64, "resets_at": "2027-01-15T09:00:00Z"},
+                    "seven_day": {"utilization": 69, "resets_at": "2027-01-18T08:00:00Z"},
+                    "seven_day_opus": {"utilization": 53, "resets_at": "2027-01-15T09:00:00Z"}
+                }
             }})
             .to_string(),
         )
         .unwrap();
-        let fallback = after_live_failure(
-            RateLimitLiveFailure::ClaudeTimedOut,
-            cached_snapshot_from(&file, now),
-        );
-        cache.store(fallback, generation);
-        let second = shown(&cache);
-        assert_eq!(second.source, Some(RateLimitSource::Cache));
-        assert_eq!(second.live_failure, Some(RateLimitLiveFailure::ClaudeTimedOut));
-        assert!(second.five_hour.is_none(), "the live 5h number must not linger");
-        assert_eq!(second.seven_day.unwrap().utilization, 47.0);
-        assert_eq!(second.plan_label, None);
+        let reset = 1_800_003_600.0; // 2027-01-15T09:00:00Z
+        let shown = cached_snapshot_from(&file, now).unwrap();
+        let read_at = |at: f64| {
+            after_live_failure(RateLimitLiveFailure::ClaudeTimedOut, local_record_from(&file, at), Some(&shown), at)
+        };
 
-        cache.store(live(20.0), generation);
-        let third = shown(&cache);
-        assert_eq!(third.source, Some(RateLimitSource::Live));
-        assert_eq!(third.live_failure, None, "a good read clears the failure");
-        assert_eq!(third.five_hour.unwrap().utilization, 20.0);
-        assert!(third.seven_day.is_none(), "the cached 7d number must not linger");
-        assert_eq!(third.plan_label.as_deref(), Some("Pro"));
+        let before = read_at(reset - 60.0);
+        assert_eq!(before.five_hour.unwrap().window_duration, Some(FIVE_HOURS));
+        let after = read_at(reset + 60.0);
+        let five = after.five_hour.unwrap();
+        assert_eq!((five.utilization, five.window_duration), (64.0, None));
+        assert_eq!(after.seven_day.unwrap().window_duration, Some(SEVEN_DAYS));
+        let opus = &after.model_scoped_meters.unwrap()[0];
+        assert_eq!((opus.id.as_str(), opus.window_duration), ("seven_day_opus", None));
     }
 
     #[test]

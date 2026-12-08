@@ -228,11 +228,14 @@ pub(crate) async fn read_group(
             Ok(snapshot) => snapshot,
             Err(failure) => {
                 log::debug!("Claude live quota unavailable: {failure:?}");
-                let cached = tokio::task::spawn_blocking(claude_usage::cached_snapshot)
+                let local = tokio::task::spawn_blocking(claude_usage::local_record)
                     .await
-                    .ok()
-                    .flatten();
-                claude_usage::after_live_failure(failure, cached)
+                    .unwrap_or_default();
+                let shown = app.ctx().rate_limits.lock().unwrap()
+                    .snapshots
+                    .get(&RateLimitProvider::ClaudeCode)
+                    .map(|(snapshot, _)| snapshot.clone());
+                claude_usage::after_live_failure(failure, local, shown.as_ref(), vibe_core::rate_limit::now_epoch())
             }
         };
         return vec![snapshot];
@@ -317,6 +320,28 @@ pub async fn after_settings_change(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The three egress pauses keep a card's numbers, as macOS keeps them
+    /// (`EgressCheck` pauses read as absent, then `markLiveFailure`): nothing is
+    /// sent, the card names the pause, and the next refresh checks again.
+    #[test]
+    fn an_egress_pause_keeps_the_numbers_and_is_checked_again() {
+        use vibe_core::{EgressRegion, RateLimitWindow};
+        let mut shown = ProviderRateLimit::empty(RateLimitProvider::ClaudeCode, RateLimitStatus::Ok);
+        shown.five_hour = Some(RateLimitWindow { utilization: 70.0, resets_at: None, window_duration: None });
+        shown.data_as_of = Some(100.0);
+        for pause in [
+            RateLimitLiveFailure::EgressRegionUnsupported { region: EgressRegion::CN },
+            RateLimitLiveFailure::EgressUnconfirmed,
+            RateLimitLiveFailure::ProxyNotDetected,
+        ] {
+            let kept = claude_usage::after_live_failure(pause, claude_usage::LocalRecord::default(), Some(&shown), 200.0);
+            assert_eq!(kept.status, RateLimitStatus::Ok);
+            assert_eq!(kept.five_hour.as_ref().unwrap().utilization, 70.0);
+            assert_eq!(kept.live_failure, Some(pause));
+            assert!(recheck_egress(&kept));
+        }
+    }
 
     #[test]
     fn egress_pauses_are_reread_at_the_next_refresh_whatever_their_status() {
