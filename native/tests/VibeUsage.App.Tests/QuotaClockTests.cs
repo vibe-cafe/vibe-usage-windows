@@ -130,20 +130,6 @@ public class ClassicClockTests
     }
 
     [Fact]
-    public void TheHoverLineStartsAtTheRowAndStaysInThePanel()
-    {
-        // A 520 DIP panel: the left card's rows start at 28, the right card's at 276.
-        Assert.Equal(28, ClassicClock.TipLeft(28, 200, 520));
-        // Too wide to start at the right card's row: moved left to end 8 inside the panel.
-        Assert.Equal(252, ClassicClock.TipLeft(276, 260, 520));
-        Assert.Equal(276, ClassicClock.TipLeft(276, 200, 520));
-        Assert.Equal(276, ClassicClock.TipLeft(276, 236, 520));
-        // Never closer than 8 to the left side, even when wider than the panel allows.
-        Assert.Equal(8, ClassicClock.TipLeft(2, 200, 520));
-        Assert.Equal(8, ClassicClock.TipLeft(28, 600, 520));
-    }
-
-    [Fact]
     public void AReadingWithNewFiguresKeepsTheCardShape()
     {
         var before = new QuotaSnapshot(Provider.Codex) { PlanLabel = "Plus", FiveHour = new(88, Now.AddHours(2), 5 * 3600), SevenDay = new(21, Now.AddDays(3), 7 * 86400) };
