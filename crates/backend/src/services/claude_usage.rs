@@ -14,11 +14,11 @@ use std::sync::Mutex;
 use std::time::Instant;
 use vibe_core::claude_code::{ClaudeLaunch, LaunchOrigin, LaunchVia};
 use vibe_core::quota_product::DiscoveryEnvironment;
-use vibe_core::rate_limit::claude_models::{weekly_meters, AccountScope};
+use vibe_core::rate_limit::claude_models::{weekly_meters, AccountScope, SEVEN_DAY_MODELS};
 use vibe_core::rate_limit::now_epoch;
 use vibe_core::{
-    ProviderRateLimit, RateLimitEmptyReason, RateLimitLiveFailure, RateLimitProvider,
-    RateLimitSource, RateLimitStatus, RateLimitWindow,
+    ProviderRateLimit, RateLimitEmptyReason, RateLimitLiveFailure, RateLimitMeter,
+    RateLimitProvider, RateLimitSource, RateLimitStatus, RateLimitWindow,
 };
 
 const CANDIDATE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -152,6 +152,14 @@ pub struct AnswerFields {
     pub rate_limits_available: Option<bool>,
     pub five_hour: bool,
     pub seven_day: bool,
+    // Written only when present: the report shares its contract fixture with
+    // the frozen Tauri app, whose probe does not read these fields.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub seven_day_opus: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub seven_day_sonnet: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub extra_usage: bool,
     pub plan: bool,
     pub error: bool,
 }
@@ -167,6 +175,9 @@ impl AnswerFields {
             rate_limits_available: root.get("rate_limits_available").and_then(Value::as_bool),
             five_hour: window("five_hour"),
             seven_day: window("seven_day"),
+            seven_day_opus: window("seven_day_opus"),
+            seven_day_sonnet: window("seven_day_sonnet"),
+            extra_usage: window("extra_usage"),
             plan: root
                 .get("subscription_type")
                 .and_then(Value::as_str)
@@ -732,8 +743,8 @@ fn parse_payload(
         });
     Some(ProviderRateLimit {
         provider: RateLimitProvider::ClaudeCode,
-        meters: Vec::new(),
-        model_scoped_meters: weekly_meters(limits.get("limits"), now),
+        meters: extra_usage_meter(limits.get("extra_usage")).into_iter().collect(),
+        model_scoped_meters: model_meters(limits, now, parse_window),
         claude_account: None,
         five_hour,
         seven_day,
@@ -763,6 +774,56 @@ fn parse_window(raw: Option<&Value>, duration: f64, now: f64) -> Option<RateLimi
         utilization,
         resets_at,
         window_duration: resets_at.filter(|at| *at > now).map(|_| duration),
+    })
+}
+
+/// The raw `limits` rows, then `seven_day_opus` / `seven_day_sonnet` under
+/// their reserved ids (macOS `sevenDayOpus` / `sevenDaySonnet`, read with the
+/// same window rule as 5h and 7d). They ride in the model list so the shared
+/// snapshot type, and with it the frozen Tauri app, stays as it is.
+fn model_meters(
+    limits: &Value,
+    now: f64,
+    window: fn(Option<&Value>, f64, f64) -> Option<RateLimitWindow>,
+) -> Option<Vec<RateLimitMeter>> {
+    let mut meters = weekly_meters(limits.get("limits"), now);
+    for (key, label) in SEVEN_DAY_MODELS {
+        if let Some(found) = window(limits.get(key), SEVEN_DAYS, now) {
+            meters.get_or_insert_with(Vec::new).push(RateLimitMeter {
+                id: key.into(),
+                label: label.into(),
+                utilization: found.utilization,
+                resets_at: found.resets_at,
+                window_duration: found.window_duration,
+                breakdown: Vec::new(),
+            });
+        }
+    }
+    meters
+}
+
+/// Claude's pay-as-you-go spend (macOS `ExtraUsage`) as the 「额外」 row
+/// Cursor's on-demand meter already draws: spend over the monthly limit, in
+/// percent, the only figure either card shows. Switched off, without a limit,
+/// or not reported, there is no row.
+fn extra_usage_meter(raw: Option<&Value>) -> Option<RateLimitMeter> {
+    let extra = raw?.as_object()?;
+    if !extra.get("is_enabled")?.as_bool()? {
+        return None;
+    }
+    // Both are in minor units of the account currency, so the ratio needs no scaling.
+    let used = extra.get("used_credits").and_then(Value::as_f64).unwrap_or(0.0);
+    let limit = extra.get("monthly_limit").and_then(Value::as_f64).unwrap_or(0.0);
+    if limit <= 0.0 {
+        return None;
+    }
+    Some(RateLimitMeter {
+        id: "on-demand".into(),
+        label: "额外".into(),
+        utilization: used / limit * 100.0,
+        resets_at: None,
+        window_duration: None,
+        breakdown: Vec::new(),
     })
 }
 
@@ -806,7 +867,7 @@ fn cached_snapshot_from(path: &Path, now: f64) -> Option<ProviderRateLimit> {
     Some(ProviderRateLimit {
         provider: RateLimitProvider::ClaudeCode,
         meters: Vec::new(),
-        model_scoped_meters: weekly_meters(limits.get("limits"), now),
+        model_scoped_meters: model_meters(limits, now, parse_cache_window),
         claude_account,
         five_hour,
         seven_day,
@@ -1335,7 +1396,13 @@ mod tests {
         let fields = AnswerFields::of(&json!({
             "rate_limits_available": true,
             "subscription_type": "max",
-            "rate_limits": {"five_hour": null, "seven_day": {"utilization": 47}},
+            "rate_limits": {
+                "five_hour": null,
+                "seven_day": {"utilization": 47},
+                "seven_day_opus": {"utilization": 61},
+                "seven_day_sonnet": null,
+                "extra_usage": {"is_enabled": true, "used_credits": 1234, "monthly_limit": 5678}
+            },
             "error": null
         }));
         assert_eq!(
@@ -1344,11 +1411,143 @@ mod tests {
                 rate_limits_available: Some(true),
                 five_hour: false,
                 seven_day: true,
+                seven_day_opus: true,
+                seven_day_sonnet: false,
+                extra_usage: true,
                 plan: true,
                 error: false,
             }
         );
         let text = serde_json::to_string(&fields).unwrap();
-        assert!(!text.contains("max") && !text.contains("47"));
+        for value in ["max", "47", "61", "1234", "5678"] {
+            assert!(!text.contains(value), "{text}");
+        }
+        assert!(text.contains(r#""sevenDayOpus":true"#) && text.contains(r#""extraUsage":true"#), "{text}");
+        assert!(!text.contains("sevenDaySonnet"), "{text}");
+    }
+
+    /// macOS `ClaudeUsageProbe.extraUsage`: credits over the monthly limit,
+    /// shown as the 「额外」 row only when switched on with a limit.
+    #[test]
+    fn extra_usage_is_a_percent_row_only_when_on_with_a_limit() {
+        let now = 1_800_000_000.0;
+        let read = |extra: Value| {
+            let mut limits = json!({"seven_day": {"utilization": 47, "resets_at": "2030-01-05T00:00:00Z"}});
+            if !extra.is_null() {
+                limits["extra_usage"] = extra;
+            }
+            snapshot_from_payload(&json!({"rate_limits": limits}), now, None).unwrap()
+        };
+        let on = read(json!({"is_enabled": true, "used_credits": 1800, "monthly_limit": 10000}));
+        assert_eq!(
+            on.meters,
+            [RateLimitMeter {
+                id: "on-demand".into(),
+                label: "额外".into(),
+                utilization: 18.0,
+                resets_at: None,
+                window_duration: None,
+                breakdown: Vec::new(),
+            }]
+        );
+        assert_eq!(on.seven_day.as_ref().unwrap().utilization, 47.0);
+        assert_eq!(on.meter_count(), 2);
+        let unspent = read(json!({"is_enabled": true, "used_credits": null, "monthly_limit": 2000}));
+        assert_eq!(unspent.meters[0].utilization, 0.0);
+
+        for (case, extra) in [
+            ("off", json!({"is_enabled": false, "used_credits": 1800, "monthly_limit": 10000})),
+            ("no limit", json!({"is_enabled": true, "used_credits": 1800, "monthly_limit": 0})),
+            ("limit missing", json!({"is_enabled": true, "used_credits": 1800})),
+            ("switch missing", json!({"used_credits": 1800, "monthly_limit": 10000})),
+            ("null", json!(null)),
+            ("not an object", json!("on")),
+        ] {
+            let snapshot = read(extra);
+            assert!(snapshot.meters.is_empty(), "{case}");
+            assert_eq!(snapshot.meter_count(), 1, "{case}");
+        }
+    }
+
+    /// macOS reads `seven_day_opus` / `seven_day_sonnet` like 5h and 7d; here
+    /// they follow the raw `limits` rows under reserved ids.
+    #[test]
+    fn opus_and_sonnet_windows_follow_the_named_weekly_rows() {
+        let now = 1_800_000_000.0;
+        let limits = json!({
+            "five_hour": {"utilization": 3, "resets_at": "2030-01-01T01:00:00Z"},
+            "seven_day": {"utilization": 42, "resets_at": "2030-01-05T00:00:00Z"},
+            "seven_day_opus": {"utilization": 61, "resets_at": "2030-01-05T00:00:00Z"},
+            "seven_day_sonnet": {"utilization": 9, "resets_at": "2020-01-05T00:00:00Z"},
+            "limits": [{"group":"weekly", "scope":{"model":{"display_name":"Fable"}}, "percent":12, "resets_at":now + 60.0}]
+        });
+        let live = snapshot_from_payload(&json!({"rate_limits": limits}), now, None).unwrap();
+        let models = live.model_scoped_meters.clone().unwrap();
+        let rows: Vec<_> = models
+            .iter()
+            .map(|m| (m.id.as_str(), m.label.as_str(), m.utilization, m.window_duration))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Fable", "Fable", 12.0, Some(SEVEN_DAYS)),
+                ("seven_day_opus", "Opus", 61.0, Some(SEVEN_DAYS)),
+                // Past its reset: the percentage stays, the elapsed bar goes (same as 5h / 7d).
+                ("seven_day_sonnet", "Sonnet", 9.0, None),
+            ]
+        );
+        assert!(live.meters.is_empty());
+        assert_eq!(live.meter_count(), 4);
+
+        let mut plain = limits.clone();
+        let plain_limits = plain.as_object_mut().unwrap();
+        plain_limits.remove("seven_day_opus");
+        plain_limits.insert("seven_day_sonnet".into(), Value::Null);
+        let without = snapshot_from_payload(&json!({"rate_limits": plain}), now, None).unwrap();
+        assert_eq!(without.model_scoped_meters.as_ref().unwrap().len(), 1);
+        assert_eq!(without.meter_count(), 2);
+
+        plain_limits_remove(&mut plain, "limits");
+        let neither = snapshot_from_payload(&json!({"rate_limits": plain}), now, None).unwrap();
+        assert_eq!(neither.model_scoped_meters, None);
+
+        let mut opus_only = limits.clone();
+        plain_limits_remove(&mut opus_only, "limits");
+        plain_limits_remove(&mut opus_only, "seven_day_sonnet");
+        let opus = snapshot_from_payload(&json!({"rate_limits": opus_only}), now, None).unwrap();
+        let labels: Vec<_> = opus.model_scoped_meters.unwrap().into_iter().map(|m| m.label).collect();
+        assert_eq!(labels, ["Opus"]);
+    }
+
+    fn plain_limits_remove(limits: &mut Value, key: &str) {
+        limits.as_object_mut().unwrap().remove(key);
+    }
+
+    /// macOS `ClaudeUsageCache` reads the two model windows too, but not the
+    /// spend; a window past its reset is dropped like the cache's 5h and 7d.
+    #[test]
+    fn cache_reads_opus_and_sonnet_but_not_extra_usage() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude.json");
+        let now = 1_800_000_000.0;
+        let value = json!({
+            "oauthAccount": {"accountUuid": "same"},
+            "cachedUsageUtilization": {
+                "fetchedAtMs": (now - 60.0) * 1000.0,
+                "accountUuid": "same",
+                "utilization": {
+                    "seven_day": {"utilization": 47, "resets_at": "2030-01-05T00:00:00Z"},
+                    "seven_day_opus": {"utilization": 61, "resets_at": "2030-01-05T00:00:00Z"},
+                    "seven_day_sonnet": {"utilization": 9, "resets_at": "2020-01-05T00:00:00Z"},
+                    "extra_usage": {"is_enabled": true, "used_credits": 1800, "monthly_limit": 10000}
+                }
+            }
+        });
+        std::fs::write(&file, value.to_string()).unwrap();
+        let snapshot = cached_snapshot_from(&file, now).unwrap();
+        let models = snapshot.model_scoped_meters.unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!((models[0].id.as_str(), models[0].utilization), ("seven_day_opus", 61.0));
+        assert!(snapshot.meters.is_empty());
     }
 }

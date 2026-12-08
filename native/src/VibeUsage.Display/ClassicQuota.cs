@@ -15,9 +15,14 @@ public static class ClassicQuota
     public static string BreakdownText(double used, QuotaDisplayMode mode) =>
         (mode == QuotaDisplayMode.Remaining ? "已使用 " : "") + PercentText(used, QuotaDisplayMode.Used);
 
+    /// <summary>
+    /// The Mac classic card's rows (<c>RateLimitCardView.allRows</c>): a provider's own meters, or
+    /// 5h, 7d, Opus, Sonnet and 「额外」. Pay-as-you-go spend (Claude's extra usage, which reaches
+    /// Windows as an on-demand meter) is no plan window, so on its own it keeps the typed rows.
+    /// </summary>
     public static IEnumerable<QuotaMeter> Meters(QuotaSnapshot s)
     {
-        if (s.Meters.Count > 0)
+        if (s.Meters.Any(m => m.Id != "on-demand"))
         {
             foreach (var (meter, duration) in s.Meters.Select(QuotaPanelMeter.Canonical).OrderBy(p => p.Duration ?? double.PositiveInfinity))
                 yield return meter.Label != "Month" && meter.Window.WindowSeconds == null
@@ -26,6 +31,11 @@ public static class ClassicQuota
         }
         if (s.FiveHour != null) yield return new("5h", "5h", s.FiveHour);
         if (s.SevenDay != null) yield return new("7d", "7d", s.SevenDay);
+        if (s.SevenDayOpus != null) yield return new("opus", "Opus", s.SevenDayOpus);
+        if (s.SevenDaySonnet != null) yield return new("sonnet", "Sonnet", s.SevenDaySonnet);
+        foreach (var spend in s.Meters) yield return spend;
+        if (s.ExtraUsage is { IsEnabled: true, Limit: > 0 } extra)
+            yield return new("extra", "额外", new(extra.Spend / extra.Limit * 100));
     }
 
     public static string? FiveHourPlaceholder(QuotaSnapshot s, bool unenforced)

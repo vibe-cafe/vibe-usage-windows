@@ -6,6 +6,18 @@ use serde_json::Value;
 use std::hash::{BuildHasher, RandomState};
 use std::sync::OnceLock;
 
+/// Claude Code's two older model weekly windows, `rate_limits.seven_day_opus`
+/// and `seven_day_sonnet` (macOS `sevenDayOpus` / `sevenDaySonnet`). The
+/// native readers append them after the raw `limits` rows with these keys as
+/// ids, which no reported model name takes, so the classic card can tell them
+/// apart from the named rows it leaves out.
+pub const SEVEN_DAY_MODELS: [(&str, &str); 2] =
+    [("seven_day_opus", "Opus"), ("seven_day_sonnet", "Sonnet")];
+
+pub fn is_seven_day_model(id: &str) -> bool {
+    SEVEN_DAY_MODELS.iter().any(|(key, _)| *key == id)
+}
+
 pub fn weekly_meters(raw: Option<&Value>, now: f64) -> Option<Vec<RateLimitMeter>> {
     let raw = raw?;
     let rows = raw.as_array().into_iter().flatten().filter_map(|row| {

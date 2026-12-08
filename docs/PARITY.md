@@ -63,7 +63,7 @@
 | `RuntimeDetector` | `crates/core/runtime.rs`（Windows 路径 + 捆绑 node 兜底） |
 | `CodexRateLimitReader` | 原生版的实时读取和日志回退共用同一个 Codex Home。回退从每个会话的文件尾以 256 KiB 分块查找最后一条额度记录，再按事件时间跨文件取最新值。缺少有效事件时间时取文件修改时间，与 Mac 一致。见 `crates/backend/src/services/codex_usage.rs`、`crates/core/src/rate_limit/codex.rs`。 |
 | `CodexUsageAPI` / `RateLimitCoordinator`（Codex 实时额度） | 原生版从第一个 TOML 表头前读取 `chatgpt_base_url`，支持行尾注释。Windows 也支持单引号；配置地址无效时停止本次实时读取，仍读会话日志。与 Mac 一样，按账号 ID 和完整额度接口地址的 SHA-256 摘要复用快照，冷启动可先显示缓存。关闭卡片会丢弃本轮尚未返回的额度，保留上次保存的快照。没有账号 ID 时，实时数字只在本轮逐组发布及结束时显示。每个窗口保留到重置，整份快照最多保留 7 天。实时读取暂时失败时，显示较新的有效日志或匹配快照，并注明来源和失败原因；都没有数字时显示「重试」，点击只刷新 Codex 一轮。 |
-| Claude 模型周额度（macOS #118 的 `modelScopedMeters`） | Windows 的 Rust 层从 Claude Code 实时回复和缓存解析 Fable 等模型周额度。Windows 现有卡片与 macOS 经典卡片一致，只显示账号提供的通用窗口（`5h`、`7d`），只有 `7d` 时就显示一行。macOS 仅在新版面板显示 Fable，Windows 原生版照 Mac 新版显示（`native/src/VibeUsage.App/Panel/QuotaCard.cs`，#95）。 |
+| Claude 模型周额度（macOS #118 的 `modelScopedMeters`）、Opus / Sonnet 周窗口和额外用量 | Windows 的 Rust 层从 Claude Code 实时回复和缓存解析 Fable 等模型周额度，原生版还照 macOS 读 `seven_day_opus`、`seven_day_sonnet` 和 `extra_usage`（映射方式见 [SUBSCRIPTION_QUOTAS.md](SUBSCRIPTION_QUOTAS.md#claude-探测约束与-macos-逐项一致)）。经典卡片照 macOS 经典显示 5h、7d、Opus、Sonnet、「额外」，不显示 Fable；新版面板照 Mac 新版显示 5h、7d、Fable、Opus、Sonnet、「额外」（`native/src/VibeUsage.App/Panel/QuotaCard.cs`，#95）。「额外」是花费占月度上限的百分比，和 Mac 一样不显示金额。冻结的 Tauri 版不读后三项。 |
 | `ClaudeUsageProbe`（Claude Code stdio `get_usage` 探测）+ `ClaudeUsageCache` | `src-tauri/src/services/claude_usage.rs`（探测参数与请求体与 macOS 逐项一致，见 `docs/SUBSCRIPTION_QUOTAS.md`「Claude 探测约束」）+ `crates/core/claude_code.rs`（候选程序：与 `discoverBinaries` 一样查 PATH，npm 的 `claude.cmd` 解析到它调用的 `claude.exe` / `cli.js`，不经 cmd.exe；macOS 最后还会试 Claude Desktop 自带的 Claude Code，Windows 尚无此项）+ `crates/core/rate_limit/claude_desktop.rs`（Desktop 记录；macOS 也读桌面端的 `plan-usage-history.json`，Windows 另要处理多处安装位置：`%APPDATA%\Claude`、MSIX 包的 `Packages\Claude_<后缀>\LocalCache\Roaming\Claude` 和 2026-11 起的 `%LOCALAPPDATA%\Claude-Data\claude_<后缀>`，同一包后缀的新旧目录算一份安装，见 `docs/SUBSCRIPTION_QUOTAS.md`） |
 | 旧 `StatuslineHook` | `crates/core/statusline_hook.rs` 仅用于安全退休本应用可证明归属的旧 hook |
 | 设置「关于」→「诊断信息」：「复制诊断信息」最小本机摘要 + App 本机保留最近 10 次同步摘要（一键诊断 1b；维护者 2026-11-09 在架构审批门批准方案修订二：「可以开工，你派活吧。 1、2、3我都同意。」） | `services/diagnostics.rs`（白名单结构化字段）+ `services/cli_doctor.rs`（并入 CLI 的 `doctor --json`，方案 2′）+ `services/sync_history.rs`（`sync-history.json`）+ `lib/diagnostics.ts`（排版与兜底过滤）；字段、脱敏和存放位置见 `docs/DIAGNOSTICS.md`。macOS 同一功能由 vibe-usage-app 按同一方案实现（并入 `doctor --json` 那一步 macOS 尚未做） |
@@ -181,10 +181,9 @@ Windows CI 的托盘冒烟 M3b–M3d 等待实际的「设置」菜单项可点�
 7. 订阅配额的浮层画在面板最上层，指着一行时挂在图标下面；面板底边太近时挂到图标上面，Mac 只往下挂。
 8. 订阅行可以用键盘聚焦，讲述人读出名字、套餐、每根条的用量和重置时间、要不要留意（例如「Codex，Plus，5h 已用 88%，13:20 重置，7d 已用 21%，4 天后重置，需要留意」），聚焦时也挂出浮层，回车等于点击；Mac 只有悬停。只有一家时这一行读作文本。键盘打开面板时焦点落在第一行。
 9. Claude 读的是桌面端记录时，来源说明下多一行「记录时间」（Windows 原有规则）；组织策略关掉 Claude Code 非必要流量时，Windows 照常显示桌面端记录、不写策略原因，因为 Windows 后端只在没有桌面端记录时报这个原因。
-10. Mac 的 Claude「额外」行来自按量付费的花费，Windows 后端没有这个字段；CI 的 10 场景用按需额度（`on-demand`）的数据形状画出同一行。
-11. 自定义日期两栏是文本框（yyyy-MM-dd，↑ ↓ 逐日调整，不晚于今天），Mac 是系统日期栏。面板平时被点击不拿键盘（免得抢走原窗口的输入法），点日期栏时把面板调到前台，才能输入。
-12. Windows 新版面板在顶栏「设置」右侧提供「×」收起按钮。经典面板从底栏「关闭」退出应用。
-13. 订阅行的出路比 Mac 现在收得紧（Hogan 2026-12-07 定，Mac 将跟进：[vibe-usage-app#287](https://github.com/vibe-cafe/vibe-usage-app/issues/287)）。Mac 目前把所有读取失败都给「重试」、所有要登录的都给「去登录」（打开设置里这一行）。Windows 只在后端允许重试时给「重试」，例如本机没有 Claude Code、登录信息已加密这类重读也没用的失败不给，免得一点就多发一次厂商请求。要在厂商自己的应用里登录的产品，行上直接写去哪里登录（「在 Claude Code 里登录」「在 Kimi Code 里重新登录」「运行 grok login 登录」），不放按钮，因为设置里那一行登录不了；Cursor 和 ZCode 在设置里能登录或填 Key，仍给按钮。
+10. 自定义日期两栏是文本框（yyyy-MM-dd，↑ ↓ 逐日调整，不晚于今天），Mac 是系统日期栏。面板平时被点击不拿键盘（免得抢走原窗口的输入法），点日期栏时把面板调到前台，才能输入。
+11. Windows 新版面板在顶栏「设置」右侧提供「×」收起按钮。经典面板从底栏「关闭」退出应用。
+12. 订阅行的出路比 Mac 现在收得紧（Hogan 2026-12-07 定，Mac 将跟进：[vibe-usage-app#287](https://github.com/vibe-cafe/vibe-usage-app/issues/287)）。Mac 目前把所有读取失败都给「重试」、所有要登录的都给「去登录」（打开设置里这一行）。Windows 只在后端允许重试时给「重试」，例如本机没有 Claude Code、登录信息已加密这类重读也没用的失败不给，免得一点就多发一次厂商请求。要在厂商自己的应用里登录的产品，行上直接写去哪里登录（「在 Claude Code 里登录」「在 Kimi Code 里重新登录」「运行 grok login 登录」），不放按钮，因为设置里那一行登录不了；Cursor 和 ZCode 在设置里能登录或填 Key，仍给按钮。
 
 设置窗口和 Mac 有意不同的地方：
 
