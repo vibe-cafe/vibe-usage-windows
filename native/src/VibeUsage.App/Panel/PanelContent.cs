@@ -220,9 +220,9 @@ internal sealed partial class PanelWindow
         lentFocus is { } lent && (ReferenceEquals(c, lent.Owner) || !lent.Read || ReferenceEquals(c, lent.HandedTo));
 
     /// <summary>
-    /// 「刷新额度」 while quotas read, 「更新数据」 while syncing: the control waits in place,
-    /// disabled as on the Mac. One that had the keyboard (a click, Enter, Narrator's invoke) takes
-    /// it back when it is enabled again, unless the user moved the keyboard meanwhile.
+    /// 「刷新额度」 while quotas read: the control waits in place, disabled as on the Mac. One that
+    /// had the keyboard (a click, Enter, Narrator's invoke) takes it back when it is enabled again,
+    /// unless the user moved the keyboard meanwhile. 「更新数据」 waits otherwise (<see cref="SetSyncWaiting"/>).
     /// </summary>
     private void SetWaiting(Control c, bool waiting)
     {
@@ -250,6 +250,22 @@ internal sealed partial class PanelWindow
         if (now == null || ReferenceEquals(now, back.HandedTo))
             c.Focus(back.State == FocusState.Keyboard && showFocusVisuals ? FocusState.Keyboard : FocusState.Pointer);
     }
+
+    /// <summary>
+    /// 「更新数据」 while syncing, in both panels: it waits in place but stays enabled, so the keyboard
+    /// stays on it. Disabled, XAML hands the keyboard on to the next control, which there is 「退出」
+    /// (classic 「关闭」): a second Enter would quit the app. Meanwhile it takes no click
+    /// (<see cref="SyncBusy"/>), Narrator reads it as 正在更新 (its item status), and the new panel
+    /// dims it as Mac's disabled one (0.48), without lighting under the pointer.
+    /// </summary>
+    private static void SetSyncWaiting(Button button, bool syncing, bool dim)
+    {
+        AutomationProperties.SetItemStatus(button, syncing ? "正在更新" : "");
+        if (dim) button.Opacity = syncing ? 0.48 : 1;
+    }
+
+    /// <summary>A sync is under way: 「更新数据」 waits (<see cref="SetSyncWaiting"/>).</summary>
+    private bool SyncBusy => model.IsConfigured && model.Sync.Status == "syncing";
 
     /// <summary>After a rebuild, the control the user just used or moved to keeps the keyboard, if the panel has it.</summary>
     private void RestoreFocus(string? key, bool keyboard)
@@ -390,9 +406,8 @@ internal sealed partial class PanelWindow
             string title = label is SyncLabel.Failed ? "重试更新" : "更新数据";
             // The whole error also on the button, which the keyboard reaches (the status line is not focusable).
             string? help = label is SyncLabel.Failed { Detail.Length: > 0 } failed ? failed.Detail : null;
-            var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData, help, out var words);
-            update.IsEnabled = !syncing;
-            update.Opacity = syncing ? 0.48 : 1;
+            var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData, help, out var words, () => SyncBusy);
+            SetSyncWaiting(update, syncing, dim: true);
             right.Children.Add(update);
             footerGrid = g;
             footerStatus = status;
@@ -437,14 +452,24 @@ internal sealed partial class PanelWindow
         return true;
     }
 
-    /// <summary>「更新数据」: syncs usage and refreshes every enabled quota (Mac #258).</summary>
-    private void UpdateData() => model.UpdatePanelData();
+    /// <summary>「更新数据」: syncs usage and refreshes every enabled quota (Mac #258); nothing while it waits.</summary>
+    private void UpdateData()
+    {
+        if (SyncBusy)
+        {
+            ShellLog.Write("update data ignored: syncing");
+            return;
+        }
+        model.UpdatePanelData();
+    }
 
     /// <summary>A footer button: a 10 DIP icon in a 12 DIP column, 4 DIP, the 11 DIP title; light grey, white under the pointer.</summary>
     private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip = null) =>
         FooterAction(title, glyph, key, name, action, tooltip, out _);
 
-    private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip, out TextBlock text)
+    /// <param name="waiting">While true the button does not light under the pointer (<see cref="SetSyncWaiting"/>).</param>
+    private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip, out TextBlock text,
+        Func<bool>? waiting = null)
     {
         var icon = Icons.Fluent(glyph, 10, Theme.Strong);
         var iconBox = new Grid { Width = 12, Height = 18 };
@@ -454,7 +479,8 @@ internal sealed partial class PanelWindow
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         content.Children.Add(iconBox);
         content.Children.Add(Theme.AtBaseline(words, Theme.BaselineIn(18, (11, Face.Text))));
-        return Bare(Sized(content, 18), key, name, action, Lights(Theme.Strong, b => words.Foreground = b, b => icon.Foreground = b), tooltip);
+        var light = Lights(Theme.Strong, b => words.Foreground = b, b => icon.Foreground = b);
+        return Bare(Sized(content, 18), key, name, action, on => light(on && waiting?.Invoke() != true), tooltip);
     }
 
     // -- a change reaching one part of the panel (#163) ------------------------------------------
@@ -551,8 +577,7 @@ internal sealed partial class PanelWindow
             tip.Opened += (_, _) => Note("tooltip", "update-data");
             ToolTipService.SetToolTip(update, tip);
         }
-        SetWaiting(update, syncing);
-        update.Opacity = syncing ? 0.48 : 1;
+        SetSyncWaiting(update, syncing, dim: true);
     }
 
     /// <summary>The footer drawn again alone (the account changed under it).</summary>

@@ -349,9 +349,10 @@ Add-Result 'Q12g 经典面板时钟到点只改文字：同步时间换了字，
 # popover, still up, shows the same; no control is replaced (the rows, a row in the open box, 「其余 5
 # 个」, 「刷新额度」, 「更新数据」, 「› 详情」, the periods and 「设置」 keep their runtime ids), the box
 # stays open. One sync and two full quota reads in all. Invoking a button puts the keyboard on it, as a
-# click does; it waits disabled, Windows hands the keyboard on (#164), and once the button takes clicks
-# again the keyboard is back on it: on 「更新数据」 after its round, on 「刷新额度」 at the end. Each step
-# polls for its end state (up to 15 s) rather than reading once after a fixed wait.
+# click does. 「更新数据」 keeps it while it waits (Q12r); 「刷新额度」 waits disabled, Windows hands the
+# keyboard on (#164), and once it takes clicks again the keyboard is back on it. So the keyboard is on
+# 「更新数据」 after its round and on 「刷新额度」 at the end. Each step polls for its end state (up to 15 s)
+# rather than reading once after a fixed wait.
 function Invoke-Named([int]$ProcessId, [string]$Name) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $ProcessId -WindowName 'Vibe Usage' -Name $Name |
         ForEach-Object { Write-Host "uia $Name -> $_" }
@@ -789,6 +790,50 @@ $back = $after | Where-Object { $_.Focused } | Select-Object -First 1
 Add-Result 'Q12k 鼠标点刷新额度：读完键盘回到刷新额度，Claude 那一行不挂浮层' (
     (Any $l 'click refresh') -and (Any $l 'quotas: refreshing=False') -and $back -and $refresh -and $back.Id -eq $refresh.Id -and
     -not (Any $l 'panel popover row-ClaudeCode')) @(@($l) + "while reading: '$($busy.Name)'" + "after: '$($back.Name)' ($($back.Id)), button $($refresh.Id)")
+
+# 「更新数据」 with the keyboard, in both panels: Enter starts the update and the button waits, but the
+# keyboard stays on it (disabled, XAML handed it on to the next control, 「退出」 / 「关闭」, where a second
+# Enter quit the app). While it waits it reads 正在更新; a second Enter right away does nothing (logged as
+# ignored) and quits nothing; once the sync is done the keyboard is still on it.
+function Check-UpdateKeyboard([string]$Step, [string]$Scene) {
+    Move-Cursor 0 0
+    $proc = Start-Scene $Scene
+    $trail = @()
+    $onUpdate = $null
+    for ($try = 1; $try -le 2 -and -not $onUpdate; $try++) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $proc.Id -WindowName 'Vibe Usage' -Name '更新数据' -Focus | ForEach-Object { Write-Host "uia focus: $_" }
+        Pump 500
+        $f = FocusedOn $proc.Id
+        $trail += "try $try after the focus: '$($f.Name)'"
+        if ($f.Name -eq '更新数据') { $onUpdate = $f }
+    }
+    if (-not $onUpdate) {
+        Add-Result $Step $false (@('the keyboard never got onto 更新数据, no key pressed') + $trail)
+        return
+    }
+    New-LogLines | Out-Null
+    Key 0x0D
+    Pump 150
+    Key 0x0D
+    Pump 100
+    $waiting = Elements $proc.Id
+    $focusWaiting = $waiting | Where-Object { $_.Focused } | Select-Object -First 1
+    $updateWaiting = FindButton $waiting '^更新数据$'
+    $done = Wait-Ui $proc.Id { param($ui)
+        $u = FindButton $ui '^更新数据$'
+        $u -and -not $u.Status -and [bool]($ui | Where-Object { $_.Focused -and $_.Name -eq '更新数据' }) }
+    $l = New-LogLines
+    $focusDone = $done | Where-Object { $_.Focused } | Select-Object -First 1
+    Add-Result $Step (
+        -not $proc.HasExited -and -not (Any $l 'click quit') -and @($l | Where-Object { $_ -match 'sync requested' }).Count -eq 1 -and
+        (Any $l 'sync: success') -and $focusWaiting -and $focusWaiting.Id -eq $onUpdate.Id -and $updateWaiting -and $updateWaiting.Status -eq '正在更新' -and
+        $focusDone -and $focusDone.Id -eq $onUpdate.Id) (
+        @($l) + $trail + "app running: $(-not $proc.HasExited)" +
+        "while waiting: focus '$($focusWaiting.Name)' ($($focusWaiting.Id)), 更新数据 status '$($updateWaiting.Status)'" +
+        "after the sync: focus '$($focusDone.Name)' ($($focusDone.Id)), before $($onUpdate.Id)")
+}
+Check-UpdateKeyboard 'Q12r 键盘在新版页脚「更新数据」上连按两下回车：等待时键盘留在更新数据（读作正在更新），第二下不退出，同步一次，完成后键盘还在' '07'
+Check-UpdateKeyboard 'Q12s 键盘在经典页脚「更新数据」上连按两下回车：等待时键盘留在更新数据（读作正在更新），第二下不关闭，同步一次，完成后键盘还在' 'classic'
 
 # --- 05: no numbers → the reason in the bar's place and a way out -----------------------------
 Move-Cursor 0 0
