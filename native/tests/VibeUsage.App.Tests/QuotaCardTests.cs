@@ -42,6 +42,30 @@ public class DisplayMappingTests
         Assert.Equal((D.Failure.EndpointHttpStatus, 502), (http.LiveFailure!.Value, http.HttpStatus!.Value));
     }
 
+    [Fact]
+    public void ClaudeOpusAndSonnetWindowsBecomeTheMacFields()
+    {
+        var s = Map("""
+            {"provider":"claudeCode","status":{"kind":"ok"},"sevenDay":{"utilization":31},
+             "meters":[{"id":"on-demand","label":"额外","utilization":18}],
+             "modelScopedMeters":[{"id":"Fable","label":"Fable","utilization":12},
+               {"id":"seven_day_opus","label":"Opus","utilization":61,"resetsAt":1800600000,"windowDuration":604800},
+               {"id":"seven_day_sonnet","label":"Sonnet","utilization":9}]}
+            """);
+        Assert.Equal(["Fable"], s.ModelScopedMeters.Select(m => m.Label));
+        Assert.Equal((61, 604_800d), (s.SevenDayOpus!.Utilization, s.SevenDayOpus.WindowSeconds!.Value));
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_800_600_000), s.SevenDayOpus.ResetsAt);
+        Assert.Equal(9, s.SevenDaySonnet!.Utilization);
+        Assert.Equal(["on-demand"], s.Meters.Select(m => m.Id));
+        Assert.Null(s.ExtraUsage);
+
+        var plain = Map("""{"provider":"claudeCode","status":{"kind":"ok"},"sevenDay":{"utilization":31},"modelScopedMeters":[]}""");
+        Assert.Null(plain.SevenDayOpus);
+        Assert.Null(plain.SevenDaySonnet);
+        Assert.Empty(plain.ModelScopedMeters);
+        Assert.Empty(plain.Meters);
+    }
+
     [Theory]
     [InlineData("claudeBinaryNotFound", D.Failure.ClaudeBinaryNotFound)]
     [InlineData("desktopMixedOrganizations", D.Failure.DesktopMixedOrganizations)]
@@ -190,6 +214,8 @@ public class DemoSceneTests
         var (b2, claude) = await Load("10");
         using var __ = b2;
         Assert.Equal(["5h", "7d", "Fable", "额外"], claude.Subscriptions[0].Rows.Select(m => m.Label));
+        var claudeRaw = (await b2.GetCachedRateLimitsAsync()).Snapshots.Single(q => q.Provider == B.Provider.ClaudeCode);
+        Assert.Equal(["5h", "7d", "额外"], ClassicQuota.Meters(DisplayMapping.Quota(claudeRaw)).Select(m => m.Label));
         var (b3, eight) = await Load("04");
         using var ___ = b3;
         Assert.Equal([D.Provider.ClaudeCode, D.Provider.Codex, D.Provider.Antigravity], eight.Overview.Rows.Select(r => r.Provider));
@@ -203,6 +229,18 @@ public class DemoSceneTests
         var split = cursor.Subscriptions.Single(s => s.Provider == D.Provider.Cursor);
         Assert.Equal(["自家模型 已用 40%", "第三方模型 已用 20%"], QuotaFormat.BreakdownLines(split.Rows[0]));
         Assert.Equal("额外", split.Rows[^1].Label);
+    }
+
+    [Fact]
+    public async Task ClaudeOpusSonnetAndExtraReadLikeTheMacOnBothCards()
+    {
+        var (backend, display) = await Load("win-claude-models");
+        using var _ = backend;
+        var card = display.Subscriptions.Single(s => s.Provider == D.Provider.ClaudeCode);
+        Assert.Equal(["5h", "7d", "Fable", "Opus", "Sonnet", "额外"], card.Rows.Select(m => m.Label));
+        Assert.Equal([53d, 12, 18], card.Rows.Skip(3).Select(m => Math.Round(m.UsedPercent!.Value)));
+        var raw = (await backend.GetCachedRateLimitsAsync()).Snapshots.Single(q => q.Provider == B.Provider.ClaudeCode);
+        Assert.Equal(["5h", "7d", "Opus", "Sonnet", "额外"], ClassicQuota.Meters(DisplayMapping.Quota(raw)).Select(m => m.Label));
     }
 
     [Fact]

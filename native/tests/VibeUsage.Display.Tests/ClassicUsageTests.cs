@@ -20,6 +20,43 @@ public class ClassicUsageTests
     }
 
     [Fact]
+    public void ClassicRowsAreTheMacsWithOpusSonnetAndExtraAfterTheWeek()
+    {
+        var week = new QuotaWindow(31, Now.AddDays(3), 7 * 86400);
+        var claude = new QuotaSnapshot(Provider.ClaudeCode)
+        {
+            FiveHour = new(36, Now.AddHours(2), 5 * 3600),
+            SevenDay = week,
+            SevenDayOpus = week with { Utilization = 61 },
+            SevenDaySonnet = week with { Utilization = 9 },
+            // Claude's extra usage as the backend sends it: the on-demand meter the new panel draws as 「额外」.
+            Meters = [new("on-demand", "额外", new(18))],
+            // Named model rows stay off the classic card (maintainer decision).
+            ModelScopedMeters = [new("Fable", "Fable", week)],
+        };
+        var rows = ClassicQuota.Meters(claude).ToArray();
+        Assert.Equal(["5h", "7d", "Opus", "Sonnet", "额外"], rows.Select(m => m.Label));
+        Assert.Equal([36d, 31, 61, 9, 18], rows.Select(m => m.Window.Utilization));
+
+        var plain = claude with { SevenDayOpus = null, SevenDaySonnet = null, Meters = [] };
+        Assert.Equal(["5h", "7d"], ClassicQuota.Meters(plain).Select(m => m.Label));
+        // The Mac's own spend fields read the same: a row only when switched on with a limit.
+        var spend = ClassicQuota.Meters(plain with { ExtraUsage = new(true, 18, 100) }).Last();
+        Assert.Equal(("额外", 18d), (spend.Label, spend.Window.Utilization));
+        Assert.Equal(2, ClassicQuota.Meters(plain with { ExtraUsage = new(false, 18, 100) }).Count());
+        Assert.Equal(2, ClassicQuota.Meters(plain with { ExtraUsage = new(true, 18, 0) }).Count());
+
+        // A provider's own meters still replace the typed rows, spend last (Cursor).
+        var cursor = new QuotaSnapshot(Provider.Cursor)
+        {
+            Meters = [new("on-demand", "额外", new(12)), new("plan", "Month", new(40, Now.AddDays(20), 30 * 86400))],
+        };
+        Assert.Equal(["Month", "额外"], ClassicQuota.Meters(cursor).Select(m => m.Label));
+        var kimi = new QuotaSnapshot(Provider.KimiCode) { Meters = [new("on-demand", "On-demand", new(10))] };
+        Assert.Equal(["On-demand"], ClassicQuota.Meters(kimi).Select(m => m.Label));
+    }
+
+    [Fact]
     public void ModelSelectionUsesDisplayNameAndLeavesMatchingSessionsInTheChart()
     {
         var names = new UsageNames { Models = new Dictionary<string, string> { ["id1"] = "M", ["id2"] = "M" } };

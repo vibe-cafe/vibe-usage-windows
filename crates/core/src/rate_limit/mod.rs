@@ -304,11 +304,18 @@ pub struct ProviderRateLimit {
 
 impl ProviderRateLimit {
     /// Windows the card shows (diagnostics count these). Model-scoped weekly
-    /// meters are parsed but not drawn on the classic card, so not counted.
+    /// meters are parsed but not drawn on the classic card, so not counted,
+    /// except Claude's Opus and Sonnet windows, which it draws like macOS.
     pub fn meter_count(&self) -> usize {
         self.meters.len()
             + usize::from(self.five_hour.is_some())
             + usize::from(self.seven_day.is_some())
+            + self
+                .model_scoped_meters
+                .iter()
+                .flatten()
+                .filter(|meter| claude_models::is_seven_day_model(&meter.id))
+                .count()
     }
 
     pub fn empty(provider: RateLimitProvider, status: RateLimitStatus) -> Self {
