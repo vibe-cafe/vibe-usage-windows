@@ -123,15 +123,22 @@ public static class DismissPolicy
     }
 
     /// <summary>
-    /// Why a tray open closes before it shows, or null. The window in front changed while the open was
-    /// set up, to anything but the taskbar, the 「^」 overflow or our own windows: the user clicked
-    /// elsewhere. Unchanged, it is the tray's host (Explorer's taskbar, or another shell's), however long
-    /// the open took; there is no grace to run out.
+    /// Why a tray open closes before it shows, or null: the window in front is not the tray the user
+    /// clicked, but something they clicked after it. The taskbar, the 「^」 overflow and our own windows
+    /// never count. Otherwise, when the window under the click is known, the window in front must be
+    /// that one (Explorer's taskbar, or another shell's tray): a click elsewhere landing even before the
+    /// open began (the UI thread busy when the tray's click came) is caught too. Not known, only a
+    /// change since the open began counts. No time goes in: there is no grace to run out.
     /// </summary>
     /// <param name="foregroundChanged">The window in front is not the one in front when the open began.</param>
     /// <param name="ours">The panel itself or one of its popups.</param>
-    public static string? ClickedAwayBeforeShow(bool foregroundChanged, string windowClass, bool ours) =>
-        !foregroundChanged || ours || IsTaskbarOrOverflow(windowClass) ? null : $"foreground-changed fg={windowClass}";
+    /// <param name="clickedWindowInFront">The window in front is the one under the tray click (its root); null when the click's place is unknown.</param>
+    public static string? ClickedAwayBeforeShow(bool foregroundChanged, string windowClass, bool ours, bool? clickedWindowInFront = null)
+    {
+        if (ours || IsTaskbarOrOverflow(windowClass)) return null;
+        bool away = clickedWindowInFront is bool inFront ? !inFront : foregroundChanged;
+        return away ? $"foreground-changed fg={windowClass}" : null;
+    }
 }
 
 /// <summary>

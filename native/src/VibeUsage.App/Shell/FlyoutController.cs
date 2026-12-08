@@ -323,14 +323,28 @@ internal sealed partial class FlyoutController : IDisposable
     /// </summary>
     private void CloseIfClickedAway()
     {
-        if (!visible || options.Pin) return;
-        var fg = Win32.GetForegroundWindow();
-        if (fg == IntPtr.Zero) return;
-        string cls = Win32.ClassName(fg);
-        var reason = DismissPolicy.ClickedAwayBeforeShow(fg != openedWith, cls, fg == panel.Hwnd || IsOwnTransient(fg));
-        if (reason == null) return;
+        if (!visible || options.Pin || ClickedAwayReason(out string cls) is not string reason) return;
         ShellLog.Write($"foreground went to {cls} before the panel showed");
         Hide(reason, cls);
+    }
+
+    /// <summary>
+    /// <see cref="DismissPolicy.ClickedAwayBeforeShow"/> for this tray open, now: the window in front
+    /// against the one in front when the open began and the one under the click (the tray icon's place,
+    /// on the taskbar or another shell's tray). A click elsewhere can land before the open even began
+    /// (the UI thread busy when the tray's click arrived), leaving that window both in front at the start
+    /// and unchanged since (#183's 35 ms try on CI).
+    /// </summary>
+    private string? ClickedAwayReason(out string cls)
+    {
+        cls = "";
+        var fg = Win32.GetForegroundWindow();
+        if (fg == IntPtr.Zero) return null;
+        cls = Win32.ClassName(fg);
+        bool? clickedInFront = anchor is Win32.POINT at
+            ? Win32.GetAncestor(Win32.WindowFromPoint(at), Win32.GA_ROOT) == Win32.GetAncestor(fg, Win32.GA_ROOT)
+            : null;
+        return DismissPolicy.ClickedAwayBeforeShow(fg != openedWith, cls, fg == panel.Hwnd || IsOwnTransient(fg), clickedInFront);
     }
 
     /// <summary>
@@ -416,6 +430,14 @@ internal sealed partial class FlyoutController : IDisposable
     private void RevealPanel(double presentWaitMs, int presentAttempts, bool timedOut, RevealCause cause)
     {
         if (pendingReveal is not { } pending) return;
+        // The same look as at the end of the open, now that it shows: a tray open revealed with another
+        // program in front closes still cloaked rather than showing over it.
+        if (pending.Source == OpenSource.TrayMouse && !options.Pin && ClickedAwayReason(out string awayClass) is string away)
+        {
+            ShellLog.Write($"foreground went to {awayClass} before the panel showed (at the reveal)");
+            Hide(away, awayClass);
+            return;
+        }
         CancelPendingReveal();
         openPhase = "open";
         bool animations = Win32.AnimationsEnabled;

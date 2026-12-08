@@ -303,9 +303,12 @@ New-LogLines | Out-Null
 
 # B3: the click away lands before the panel shows (found in the VM at 40-70 ms: the panel came up over
 # the other window, in front by then, and nothing closed it). A press on the icon, then on the form a few
-# ms later, with no waits between (the hooks are up 45-60 ms into the open, so a press after them is the
-# old foreground hook's): each try ends closed, its window not shown, and at least one closes through the
-# open's own check ("foreground went to ... before the panel showed"). Each try prints which path closed it.
+# ms later, with no waits between. The hooks are up 45-60 ms into the open, so a press after them is the
+# old foreground hook's; one landing before the open even begins (the UI thread busy when the tray's
+# click comes, 35 ms once on CI) is the window the open finds in front from the start, no tray of
+# Explorer's or another shell's, and closes through the open's own check too. The gaps run from 5 to
+# 50 ms so each side is crossed. Each try ends closed, its window not shown, and at least one closes
+# through the open's own check ("foreground went to ... before the panel showed"); each prints which.
 # A move and a press in one real input event, then the release: no wait between (Move-Cursor waits 30 ms).
 function Press-Now([int]$X, [int]$Y) {
     $v = [System.Windows.Forms.SystemInformation]::VirtualScreen
@@ -316,7 +319,7 @@ function Press-Now([int]$X, [int]$Y) {
     [VuNative]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
 }
 $clickAway = @()
-foreach ($gap in 15, 25, 35) {
+foreach ($gap in 5, 15, 25, 35, 50) {
     Press-Now $ix $iy
     $gapTimer = [System.Diagnostics.Stopwatch]::StartNew()
     while ($gapTimer.ElapsedMilliseconds -lt $gap) { }

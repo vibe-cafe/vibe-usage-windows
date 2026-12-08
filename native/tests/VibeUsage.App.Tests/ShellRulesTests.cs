@@ -98,6 +98,22 @@ public class DismissPolicyTests
     }
 
     [Fact]
+    public void ATrayOpenComparesTheWindowInFrontWithTheOneClickedWhenKnown()
+    {
+        // The click went elsewhere before the open even began: in front at the start and since, yet not
+        // the tray under the click. Closes.
+        Assert.Equal("foreground-changed fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, clickedWindowInFront: false));
+        Assert.Equal("foreground-changed fg=Progman", DismissPolicy.ClickedAwayBeforeShow(true, "Progman", false, clickedWindowInFront: false));
+        // Another shell's tray is the window clicked: stays, however long the open took, even if it changed.
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "RetroBar.Taskbar", false, clickedWindowInFront: true));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "RetroBar.Taskbar", false, clickedWindowInFront: true));
+        // Explorer's taskbar, the overflow and our own windows never count, whatever is under the click.
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Shell_TrayWnd", false, clickedWindowInFront: false));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "TopLevelWindowForOverflowXamlIsland", false, clickedWindowInFront: false));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", true, clickedWindowInFront: false));
+    }
+
+    [Fact]
     public void APressBackInTheWindowThatKeptTheForegroundCloses()
     {
         // The panel shows with that program in front (a refused start, or an open that takes no foreground),
