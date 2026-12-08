@@ -219,7 +219,7 @@ internal sealed partial class PanelWindow
             if (ClassicQuota.FiveHourPlaceholder(q, raw.FiveHourNotEnforced) is string info)
                 rows.Children.Add(Across(6, ClassicMono("5h", 11, Classic.EmptyWindowLabel), ClassicText(info, 11, Classic.EmptyWindowMessage)));
             bool expanded = classicExpanded.Contains(raw.Provider);
-            foreach (var m in meters.Take(expanded ? meters.Length : 3)) rows.Children.Add(ClassicMeter(m, meterParts));
+            foreach (var m in meters.Take(expanded ? meters.Length : 3)) rows.Children.Add(ClassicMeter(m, raw.Provider, meterParts));
             if (rows.Children.Count == 0) rows.Children.Add(ClassicText("暂无订阅配额数据", 11, Classic.Hint));
             stack.Children.Add(rows);
             if (meters.Length > 3) stack.Children.Add(ClassicButton(expanded ? "收起" : $"另有 {meters.Length - 3} 项",
@@ -289,7 +289,7 @@ internal sealed partial class PanelWindow
         if (track.ActualWidth > 0) fill.Width = track.ActualWidth * Math.Clamp(pct, 0, 100) / 100;
     }
 
-    private Grid ClassicMeter(QuotaMeter meter, List<ClassicMeterDrawn> drawn)
+    private Grid ClassicMeter(QuotaMeter meter, B.Provider provider, List<ClassicMeterDrawn> drawn)
     {
         var w = meter.Window;
         var mode = model.QuotaMode;
@@ -323,8 +323,9 @@ internal sealed partial class PanelWindow
         row.Children.Add(label);
         row.Height = 16;
         var tip = new ToolTip { Content = ClassicClock.Tip(meter, mode, now) };
-        // The first hover line up and the first to close in each open, for the CI's hover checks.
-        string key = $"classic-meter-{meter.Label}";
+        // The first hover line up and the first to close in each open, for the CI's hover checks;
+        // keyed by the card and the meter's place on it, not by the reading's own label.
+        string key = $"classic-meter-{provider}-{drawn.Count}";
         tip.Opened += (_, _) => Note("tooltip", key);
         tip.Closed += (_, _) => Note("tooltip-closed", key);
         ToolTipService.SetToolTip(row, tip);
