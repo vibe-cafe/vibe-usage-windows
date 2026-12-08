@@ -77,7 +77,7 @@ internal sealed partial class FlyoutController : IDisposable
     private uint shownAtTick;
     private Win32.POINT? anchor;
     private bool openedFromOverflow;
-    /// <summary>The window in front when this open began (for a tray click, the tray's host).</summary>
+    /// <summary>The window in front when this open began: for a tray click usually the taskbar or the overflow, but a click elsewhere before the open began (a busy UI thread) leaves that window here.</summary>
     private IntPtr openedWith;
     /// <summary>A tray click's: the class of the root window under it when this open began (the taskbar, the open overflow, another shell's tray); null otherwise.</summary>
     private string? clickedClass;
@@ -326,8 +326,9 @@ internal sealed partial class FlyoutController : IDisposable
     /// (InstallHooks, during the open), so a click before them, during the open's first steps or even
     /// before the open began (a busy UI thread), would leave the panel up over that window with no
     /// foreground change left to close it; it closes now, still cloaked, so it never shows. It is looked
-    /// at again as the panel is about to show (<see cref="RevealPanel"/>). The taskbar, the overflow and
-    /// another shell's tray in front stay fine however long the open took (<see cref="DismissPolicy.ClickedAwayBeforeShow"/>).
+    /// at again as the panel is about to show (<see cref="RevealPanel"/>). The taskbar or the overflow in
+    /// front, and another shell's tray in front since the open began, stay fine however long the open took
+    /// (<see cref="DismissPolicy.ClickedAwayBeforeShow"/>).
     /// </summary>
     private void CloseIfClickedAway()
     {

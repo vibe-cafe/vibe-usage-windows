@@ -108,7 +108,7 @@ public class DismissPolicyTests
         Assert.Equal("clicked-away fg=Progman", DismissPolicy.ClickedAwayBeforeShow(true, "Progman", false, "Shell_TrayWnd"));
         Assert.Equal("clicked-away fg=CabinetWClass", DismissPolicy.ClickedAwayBeforeShow(true, "CabinetWClass", false, "TopLevelWindowForOverflowXamlIsland"));
         Assert.Equal("clicked-away fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, "NotifyIconOverflowWindow"));
-        // The taskbar, the overflow and our own windows in front never count.
+        // The taskbar, the overflow, the panel and its popups (ours) in front never count.
         Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Shell_TrayWnd", false, "Shell_TrayWnd"));
         Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "TopLevelWindowForOverflowXamlIsland", false, "Shell_TrayWnd"));
         Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "Shell_TrayWnd", false, "TopLevelWindowForOverflowXamlIsland"));
@@ -126,7 +126,7 @@ public class DismissPolicyTests
         // Nothing found under the click: the same.
         Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, null));
         Assert.Equal("foreground-changed fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(true, "Notepad", false, null));
-        // Our own windows, the taskbar and the overflow in front still never count.
+        // The panel and its popups (ours), the taskbar and the overflow in front still never count.
         Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "Shell_TrayWnd", false, "RetroBar.Taskbar"));
         Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "Notepad", true, null));
     }
@@ -252,6 +252,13 @@ public class LaunchOptionsTests
         Assert.False(o.Autostart);
         Assert.Equal(DemoScenario.Subscriptions, o.Demo);
         Assert.Null(o.LogDir);
+    }
+
+    [Fact]
+    public void TheTraySelectDelayIsForTheFakeBackendOnly()
+    {
+        Assert.Equal(0, LaunchOptions.Parse(["--test-tray-select-delay=150"]).TraySelectDelayMs);
+        Assert.Equal(150, LaunchOptions.Parse(["--test-tray-select-delay=150", "--fake-backend"]).TraySelectDelayMs);
     }
 
     [Fact]

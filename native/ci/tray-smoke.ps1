@@ -122,6 +122,18 @@ function Focus-Form {
     Pump 400
 }
 function Close-Panel { Click $fx $fy; Pump 1000; New-LogLines | Out-Null }
+# Waits for this tray open's reveal and returns the lines read meanwhile, so the next step does not act on a
+# slow open before it shows (the reveal's own check would then close it on that step, for another reason).
+function Wait-Shown([int]$TimeoutMs = 5000) {
+    $seen = @()
+    $end = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    do {
+        Pump 100
+        $seen += @(New-LogLines)
+        if (Any $seen 'show source=TrayMouse') { break }
+    } while ([DateTime]::UtcNow -lt $end)
+    return $seen
+}
 
 function Select-TraySettings([string]$Step) {
     Write-Host "${Step}: right-click tray at ($ix,$iy), foreground=$([VuNative]::GetForegroundWindow())"
@@ -291,7 +303,8 @@ Click $fx $fy
 Pump 1200
 Check 'B 点别的程序窗口：面板收起' (New-LogLines) 'hide reason=(deactivated|foreground-changed)'
 Click $ix $iy
-Pump 1500
+Wait-Shown | Out-Null
+Pump 300
 New-LogLines | Out-Null
 Key 0x44 @(0x5B)
 Pump 1500
@@ -311,19 +324,21 @@ function Open-Kept([string]$Step) {
     $kept = @()
     for ($try = 1; $try -le 3; $try++) {
         Focus-Form
+        # The control holds only with the form in front before the click.
+        $formInFront = [VuNative]::GetForegroundWindow() -eq $form.Handle
         New-LogLines | Out-Null
         Click $ix $iy
         Pump 1500
         $up = Panel-Up
         Pump 1500
         $l = New-LogLines
-        $kept += [pscustomobject]@{ Try = $try; Pass = ((Any $l 'show source=TrayMouse') -and -not (Any $l 'hide reason=') -and $up -and (Panel-Up)); Lines = $l }
+        $kept += [pscustomobject]@{ Try = $try; Form = $formInFront; Pass = ($formInFront -and (Any $l 'show source=TrayMouse') -and -not (Any $l 'hide reason=') -and $up -and (Panel-Up)); Lines = $l }
         if (Panel-Up) { Click $ix $iy; Pump 1000 }
     }
     Focus-Form
     New-LogLines | Out-Null
     Add-Result $Step (@($kept | Where-Object { -not $_.Pass }).Count -eq 0) (
-        @($kept | ForEach-Object { "try $($_.Try): $(if ($_.Pass) { 'shown and kept' } else { 'not kept' })" }) + @($kept | ForEach-Object { $_.Lines }))
+        @($kept | ForEach-Object { "try $($_.Try): form in front before the click=$($_.Form), $(if ($_.Pass) { 'shown and kept' } else { 'not kept' })" }) + @($kept | ForEach-Object { $_.Lines }))
 }
 Open-Kept 'B0 别的程序窗口在前台时只点托盘图标：三次都弹出并留住'
 
@@ -332,8 +347,9 @@ Open-Kept 'B0 别的程序窗口在前台时只点托盘图标：三次都弹出
 # ms later, with no waits between. The hooks are up 45-60 ms into the open, so a press after them is the
 # old foreground hook's; one landing before the open even begins (the UI thread busy when the tray's
 # click comes, 35 ms once on CI) is the window the open finds in front from the start; Explorer's taskbar
-# was under the click, so it closes through the open's own check too. The gaps run from 5 to
-# 50 ms so each side is crossed. Each try ends closed, its window not shown, and at least one closes
+# was under the click, so it closes through the open's own check too. The gaps run from 15 to
+# 50 ms, within the open and after the hooks; a click surely before the open is B4's (a gap of a few ms
+# could reach the form before Explorer took the icon's press). Each try ends closed, its window not shown, and at least one closes
 # through the open's own check ("... before the panel showed"); each prints which.
 # A move and a press in one real input event, then the release: no wait between (Move-Cursor waits 30 ms).
 function Press-Now([int]$X, [int]$Y) {
@@ -345,7 +361,7 @@ function Press-Now([int]$X, [int]$Y) {
     [VuNative]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
 }
 $clickAway = @()
-foreach ($gap in 5, 15, 25, 35, 50) {
+foreach ($gap in 15, 25, 35, 50) {
     Press-Now $ix $iy
     $gapTimer = [System.Diagnostics.Stopwatch]::StartNew()
     while ($gapTimer.ElapsedMilliseconds -lt $gap) { }
@@ -540,7 +556,8 @@ Add-Result 'M3 菜单「设置」：通用设置到最前面' ((Any $l 'settings
 # M3': settings stays open, the panel is opened from the tray, then the settings window is clicked.
 # The tray open never activated the panel, so only the foreground hook can notice.
 Click $ix $iy
-Pump 1500
+Wait-Shown | Out-Null
+Pump 300
 New-LogLines | Out-Null
 Click ([int]($work.Left + $work.Width / 2)) ([int]($work.Top + $work.Height / 2))
 Pump 1200
@@ -731,7 +748,8 @@ for ($try = 1; $try -le 3; $try++) {
     Pump 2500
     $l = New-LogLines
     $up = Panel-Up
-    $early += [pscustomobject]@{ Try = $try; Pass = ((Any $l 'tray select .*-> Open') -and (Any $l 'before the panel showed') -and
+    # Closed by the rule for Explorer's tray, not #183's (which never closes this one): the switch or the rule gone shows here.
+    $early += [pscustomobject]@{ Try = $try; Pass = ((Any $l 'tray select .*-> Open') -and (Any $l 'hide reason=clicked-away') -and
         -not (Any $l 'show source=TrayMouse') -and -not $up); Lines = $l }
     if ($up) { Click $ix $iy; Pump 1000 }
 }

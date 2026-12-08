@@ -124,7 +124,8 @@ public static class DismissPolicy
 
     /// <summary>
     /// Why a tray open closes before it shows, or null: something the user clicked after the tray is in
-    /// front. The taskbar, the 「^」 overflow and our own windows in front never count. When the window
+    /// front. The taskbar, the 「^」 overflow, the panel and its popups in front never count (the settings
+    /// window does, as for the hooks). When the window
     /// under the click, as the open began, was Explorer's own taskbar or overflow, the click gave it the
     /// foreground, so anything else in front came after it: closes whether that click landed before the
     /// open began (the UI thread busy when the tray's click came) or during it, and also for a click back

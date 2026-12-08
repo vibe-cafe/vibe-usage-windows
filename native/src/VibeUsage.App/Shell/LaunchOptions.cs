@@ -90,7 +90,7 @@ public sealed class LaunchOptions
     /// <summary>Pretend the first N tray icon adds failed, to exercise the retry.</summary>
     public int TrayAddFailures { get; private set; }
 
-    /// <summary>Hold each tray click this many ms on the UI thread before it opens or closes, as a busy UI thread would (CI).</summary>
+    /// <summary>Hold each tray click this many ms on the UI thread before it opens or closes, as a busy UI thread would (CI; on the fake backend only).</summary>
     public int TraySelectDelayMs { get; private set; }
 
     // Stretch only the panel's animation clock for desktop frame sampling on the CI VM.
@@ -151,6 +151,7 @@ public sealed class LaunchOptions
                      && int.TryParse(delay, NumberStyles.None, CultureInfo.InvariantCulture, out var ms))
                 o.TraySelectDelayMs = ms;
         }
+        if (!o.FakeBackend) o.TraySelectDelayMs = 0;
         return o;
     }
 
