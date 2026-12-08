@@ -1556,6 +1556,29 @@ mod tests {
         // Who is signed in is not known: kept, as on macOS.
         let unknown = fail(signed_in(Value::Null));
         assert_eq!(unknown.five_hour.unwrap().utilization, 70.0);
+
+        // Whose numbers the card shows is not known: kept too.
+        let mut anonymous = previous.clone();
+        anonymous.claude_account = None;
+        let local = signed_in(json!({"accountUuid": "uuid-b", "emailAddress": "b@example.invalid"}));
+        let kept = after_live_failure(RateLimitLiveFailure::ClaudeTimedOut, local, Some(&anonymous), now + 60.0);
+        assert_eq!(kept.five_hour.unwrap().utilization, 70.0);
+
+        // B's own cache takes over, even though it is older than A's reading.
+        let b_cache = json!({
+            "oauthAccount": {"accountUuid": "uuid-b", "emailAddress": "b@example.invalid"},
+            "cachedUsageUtilization": {
+                "fetchedAtMs": (now - 600.0) * 1000.0,
+                "accountUuid": "uuid-b",
+                "utilization": {"seven_day": {"utilization": 23, "resets_at": "2030-01-05T00:00:00Z"}}
+            }
+        });
+        std::fs::write(&file, b_cache.to_string()).unwrap();
+        let b = fail(local_record_from(&file, now + 60.0));
+        assert_eq!((b.source, b.live_failure), (Some(RateLimitSource::Cache), Some(RateLimitLiveFailure::ClaudeTimedOut)));
+        assert_eq!(b.seven_day.unwrap().utilization, 23.0);
+        assert!(b.five_hour.is_none() && b.plan_label.is_none());
+        assert_eq!(b.claude_account, AccountScope::new(Some("b@example.invalid"), None));
     }
 
     /// A kept reading is not parsed again, so a window whose reset passed
