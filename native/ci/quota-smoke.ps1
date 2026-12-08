@@ -337,7 +337,7 @@ $kept = @($watch | Where-Object {
 $syncBefore = $before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^上次同步: ' } | Select-Object -First 1
 $syncAfter = if ($syncBefore) { $after | Where-Object { $_.Id -eq $syncBefore.Id } | Select-Object -First 1 }
 Add-Result 'Q12g 经典面板时钟到点只改文字：同步时间换了字，更新数据、设置、关闭都没换' (
-    $kept.Count -eq $watch.Count -and $syncAfter -and $syncAfter.Name -ne $syncBefore.Name -and -not (Any $l 'panel clock: .* drawing again')) @(
+    $kept.Count -eq $watch.Count -and $syncAfter -and $syncAfter.Name -ne $syncBefore.Name -and -not (Any $l 'panel clock: .*drawing')) @(
     @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))")
 
 # Backend events (#163; Mac: only the views that read what changed). Scene 07 with the keyboard on
@@ -478,6 +478,8 @@ $tipShown = Wait-LogLine 'panel tooltip classic-meter-Codex-0' 5000
 Pump 300
 $tipWindows = @([VuNative]::VisibleWindows($proc.Id) | Where-Object { $_ -notin $tipBefore })
 $tipTextBefore = if ($tipWindows.Count -eq 1) { TipText $tipWindows[0] } else { '' }
+# Where the hover line hangs: under its row, as on Mac (WinUI would put it over the card's title).
+$tipRect = if ($tipWindows.Count -eq 1) { [VuNative]::Rect([IntPtr]$tipWindows[0]) } else { $null }
 $hoverLines = New-LogLines
 Invoke-Named $proc.Id '更新数据'
 $after = Wait-Ui $proc.Id { param($ui) [bool]($figure -and ($ui | Where-Object { $_.Id -eq $figure.Id -and $_.Name -eq '93%' })) }
@@ -500,24 +502,27 @@ Add-Result 'Q12l 经典面板指着 Codex 的 5h 时读到新额度（88% → 93
     "tooltip windows: $($tipWindows.Count), still up after the reading: $($stillUp.Count)" +
     "hover line before: '$tipTextBefore'" + "hover line after: '$tipTextAfter'" +
     "figure: '$($figure.Name)' ($($figure.Id)) -> '$($figureAfter.Name)'")
+Add-Result 'Q12p 经典进度条的悬停提示挂在这一行下方，不挡卡片标题和标签' (
+    [bool]($tipRect -and $meterLabel -and $tipRect[1] -ge $meterLabel.Y + $meterLabel.H)) @(
+    "meter label: $(if ($meterLabel) { "y $($meterLabel.Y)..$($meterLabel.Y + $meterLabel.H)" } else { 'not found' })" +
+    "hover line window: $(if ($tipRect) { "($($tipRect -join ','))" } else { 'none' })")
 Move-Cursor 0 0
 
 # A reading that changes a card's or a tab's words draws that one again alone, as every start does
 # (reading, then figures): scene 05 in the classic style has Claude unauthorized, Cursor unreadable
 # and Kimi without plan limits, whose tabs drop their warning dot while reading and whose Kimi card
-# says 「正在读取订阅配额…」. Cursor's card goes to the front first, through its tab: the strip shows two
-# cards, Cursor's and Kimi's then (Kimi's own tab would ask for more than the strip can scroll, and
-# the strip would settle on Cursor's), and UI Automation reads only the cards in view. Then 「更新数据」
+# says 「正在读取订阅配额…」. Cursor's card goes to the front first, through its tab: the strip then
+# shows Cursor's and Kimi's cards, and UI Automation reads only the cards in view. Then 「更新数据」
 # through UI Automation: the log names what was drawn again alone, Kimi's card among them; nothing
 # drew the quotas again as a whole or failed; once read every tab is back as it was and the two cards
 # in view read as before (their titles and words, no 「正在读取」 left).
 Move-Cursor 0 0
 $proc = Start-Scene '05' @('--test-style=classic')
 Invoke-Named $proc.Id 'Cursor · 数据异常'
-# The new front tab is a settings change, which draws the quotas again: wait for it to be done.
+# The new front tab is a settings change, which moves the highlight: wait for it to be done.
 $frontLines = @()
 $end = [DateTime]::UtcNow.AddSeconds(8)
-do { Pump 200; $frontLines += @(New-LogLines) } while (-not (Any $frontLines 'classic quotas: drawn again$') -and [DateTime]::UtcNow -lt $end)
+do { Pump 200; $frontLines += @(New-LogLines) } while (-not (Any $frontLines 'classic quotas: front Cursor$') -and [DateTime]::UtcNow -lt $end)
 $panelBox = Read-Numbers $rectFile
 $tabPattern = '^(Codex|Claude|Cursor|Kimi Code|Grok|OpenCode Go|ZCode|Antigravity / AGY)( · .+)?$'
 # The words of the cards in view: every text in the panel from the cards' title row down to their foot.
@@ -543,7 +548,7 @@ $after = Elements $proc.Id
 $tabsAfter = @($after | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern } | ForEach-Object { $_.Name } | Sort-Object)
 $cardsAfter = CardTexts $after
 Add-Result 'Q12m 经典面板读额度时有卡片和标签变字：只单独重画变了的（含 Kimi 那张卡），额度区没有整块重画，读完标签和视口里的卡片都和读之前一样' (
-    (Any $frontLines 'classic quotas: drawn again$') -and (Any $l 'quotas: refreshing=False') -and (Any $l 'classic quotas: drawn again alone .*card KimiCode') -and
+    (Any $frontLines 'classic quotas: front Cursor$') -and (Any $l 'quotas: refreshing=False') -and (Any $l 'classic quotas: drawn again alone .*card KimiCode') -and
     -not (Any $l 'classic quotas: drawn again$') -and -not (Any $l 'unhandled') -and
     $tabsAfter.Count -eq 8 -and ($tabsAfter -join '|') -eq ($tabsBefore -join '|') -and
     ($cardsAfter -contains 'Cursor') -and ($cardsAfter -contains 'Kimi Code') -and ($cardsAfter -join '|') -eq ($cardsBefore -join '|') -and
@@ -551,6 +556,66 @@ Add-Result 'Q12m 经典面板读额度时有卡片和标签变字：只单独重
     @($frontLines | Select-Object -Last 3) + @($l) + "tabs before: $($tabsBefore -join ', ')" + "tabs after: $($tabsAfter -join ', ')" +
     "cards in view before: $($cardsBefore -join ' | ')" + "cards in view after: $($cardsAfter -join ' | ')")
 Shot 'classic-05-after-reading'
+Move-Cursor 0 0
+
+# The front tab (Mac and the frozen Tauri panel): a tab clicked or the strip scrolled moves the
+# highlight, and the strip scrolls; nothing is drawn again. Scene 05 in the classic style has four
+# cards, two in view. Kimi's tab (the last card, which the strip cannot bring to its leading edge,
+# stopping where Cursor's would): Kimi is in front, not Cursor. Codex's tab: Codex. Then the wheel over
+# the strip until it reaches its right edge: the last card, Kimi, is in front (Mac picks the last card
+# at the right edge). The tabs keep their controls throughout.
+Move-Cursor 0 0
+$proc = Start-Scene '05' @('--test-style=classic')
+$panelBox = Read-Numbers $rectFile
+$tabsBefore = @(Elements $proc.Id | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern })
+New-LogLines | Out-Null
+Invoke-Named $proc.Id 'Kimi Code · 数据异常'
+$kimiFront = Wait-Ui $proc.Id { param($ui) [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InPanel $_) }) } 10
+Pump 1500
+$clickLines = @(New-LogLines)
+Invoke-Named $proc.Id 'Codex'
+$codexFront = Wait-Ui $proc.Id { param($ui) [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Codex' -and (InPanel $_) }) } 10
+Pump 1500
+$codexLines = @(New-LogLines)
+$codexTitle = $codexFront | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Codex' -and (InPanel $_) } | Select-Object -First 1
+if ($codexTitle) { $c = Center $codexTitle; Move-Cursor $c[0] $c[1] }
+Pump 300
+Wheel -15
+Pump 2500
+$wheelLines = @(New-LogLines)
+$tabsAfter = @(Elements $proc.Id | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern })
+$keptTabs = @($tabsBefore | Where-Object { $b = $_; $tabsAfter | Where-Object { $_.Name -eq $b.Name -and $_.Id -eq $b.Id } })
+$lastFront = @($wheelLines | Where-Object { $_ -match 'classic quotas: front ' }) | Select-Object -Last 1
+$frontLines = @($clickLines) + @($codexLines) + @($wheelLines)
+Add-Result 'Q12n 经典面板换前排只换高亮不重画：点最后一张 Kimi 前排就是 Kimi（不是 Cursor），点 Codex 回到 Codex，滚轮滚到最右边前排是最后一张 Kimi，标签控件都没换' (
+    (Any $clickLines 'classic quotas: front KimiCode$') -and -not (Any $clickLines 'classic quotas: front Cursor') -and
+    (Any $codexLines 'classic quotas: front Codex$') -and $lastFront -and $lastFront -match 'classic quotas: front KimiCode$' -and
+    -not (Any $frontLines 'classic quotas: drawn again') -and $tabsBefore.Count -eq 8 -and $keptTabs.Count -eq 8) @(
+    @($frontLines) + "tabs kept $($keptTabs.Count)/$($tabsBefore.Count)" + "Codex title: $(if ($codexTitle) { "($($codexTitle.X),$($codexTitle.Y))" } else { 'not found' })")
+Move-Cursor 0 0
+
+# A new hour on the panel's clock (the classic fixture at 60 times the clock: the first tick, 30 s
+# after the open, is half an hour on, past 16:00): the 24H trend moves on, so the usage part alone is
+# drawn again; the header, the quota tabs and figures and the footer keep their controls, so a hover
+# line up on a meter stays.
+Move-Cursor 0 0
+$proc = Start-Scene 'classic' @('--test-clock-rate=60')
+$opened = [DateTime]::UtcNow
+$before = Elements $proc.Id
+New-LogLines | Out-Null
+$periodRow = Find $before '^24H$'
+$quotaParts = @($before | Where-Object { $periodRow -and $_.Y -lt $periodRow.Y -and (($_.Type -eq 'Button' -and $_.Name -match $tabPattern) -or ($_.Type -eq 'Text' -and $_.Name -match '%$')) })
+$fixed = @($before | Where-Object { $_.Type -eq 'Button' -and $_.Name -match '^(设置|更新数据|关闭)$' })
+$wait = 34000 - ([DateTime]::UtcNow - $opened).TotalMilliseconds
+if ($wait -gt 0) { Pump ([int]$wait) }
+$after = Elements $proc.Id
+$l = New-LogLines
+$keptParts = @(@($quotaParts) + @($fixed) | Where-Object { $b = $_; $after | Where-Object { $_.Id -eq $b.Id -and $_.Name -eq $b.Name } })
+Add-Result 'Q12o 经典面板跨整点只重画用量区：页头、额度标签和数字、页脚的控件都没换' (
+    (Any $l 'panel clock: classic usage moved on, drawing the usage part again') -and (Any $l 'classic usage: drawn again alone') -and
+    -not (Any $l 'classic quotas: drawn again') -and $quotaParts.Count -gt 0 -and $fixed.Count -eq 3 -and
+    $keptParts.Count -eq ($quotaParts.Count + $fixed.Count)) @(
+    @($l) + "kept $($keptParts.Count)/$($quotaParts.Count + $fixed.Count): $(@(@($quotaParts) + @($fixed) | ForEach-Object { $_.Name }) -join ', ')")
 Move-Cursor 0 0
 
 # 「刷新额度」 used with the keyboard and with the mouse (#164): the button waits disabled while quotas

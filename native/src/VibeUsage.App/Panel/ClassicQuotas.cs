@@ -37,12 +37,13 @@ internal sealed partial class PanelWindow
     }
 
     /// <summary>
-    /// The classic quotas' frame: the tabs in their order, the cards shown, the front tab, the
-    /// display mode, the error line. Equal across a reading, tabs and cards change in place or
-    /// one at a time (<see cref="RefreshClassicQuotasInPlace"/>); different, the quotas are drawn again.
+    /// The classic quotas' frame: the tabs in their order, the cards shown, the display mode, the
+    /// error line. Equal across a reading, tabs and cards change in place or one at a time
+    /// (<see cref="RefreshClassicQuotasInPlace"/>); different, the quotas are drawn again. A new
+    /// front tab only moves the highlight (Mac and the frozen Tauri panel: the strip is not drawn again).
     /// </summary>
     private string ClassicSectionShape(ClassicQuotaView view) =>
-        $"{string.Join(",", view.Order)}|{string.Join(",", view.Visible)}|{view.Active}|{model.QuotaMode}|{model.ClassicQuotaError}";
+        $"{string.Join(",", view.Order)}|{string.Join(",", view.Visible)}|{model.QuotaMode}|{model.ClassicQuotaError}";
 
     /// <summary>A tab's words (its name, then 未启用, 读取已暂停 or 数据异常) and whether it shows the warning dot.</summary>
     private (string Tip, bool On, bool Warning) ClassicTabState(ClassicQuotaView view, B.Provider p)
@@ -79,7 +80,7 @@ internal sealed partial class PanelWindow
         var tab = Bare(ClassicBox(mark, new Thickness(0), p == view.Active ? Classic.SelectedTab : Classic.Panel, 7,
             p == view.Active ? Classic.SelectedTabBorder : Classic.Panel), "classic-tab-" + p, tip, () => {
             if (!on) { SettingsRequested?.Invoke(new SettingsDestination.Quotas(p)); return; }
-            quotaStrip?.ChangeView(Array.IndexOf(view.Visible, p) * QuotaStep, null, null, true);
+            if (quotaStrip is { } strip) ScrollClassicStrip(strip, Array.IndexOf(view.Visible, p));
             PersistLeadingTab(p);
         }, tooltip: tip);
         tab.CanDrag = true;
@@ -94,16 +95,19 @@ internal sealed partial class PanelWindow
         var view = ClassicView();
         var (order, visible, reading) = (view.Order, view.Visible, view.Reading);
         var tabs = Across(6);
+        foreach (var drawn in classicCards) FocusKeys.Forget(focusables, drawn.Focus);
         classicTabs.Clear();
         classicCards.Clear();
         classicSectionShape = ClassicSectionShape(view);
+        classicFront = view.Active;
+        classicCodeScroll = null;
         classicTabRow = tabs;
         classicCardRow = null;
         foreach (var p in order)
         {
             var state = ClassicTabState(view, p);
             var tab = ClassicTab(view, p, state);
-            classicTabs.Add(new(state.Tip, tab));
+            classicTabs.Add(new(state.Tip, tab, (Border)tab.Content));
             tabs.Children.Add(tab);
         }
         var space = new Grid { Background = Theme.Transparent };
@@ -130,13 +134,26 @@ internal sealed partial class PanelWindow
             VerticalScrollBarVisibility = ScrollBarVisibility.Disabled };
         quotaStrip = scroll;
         var initial = Array.IndexOf(visible, view.Active!.Value);
-        scroll.Loaded += (_, _) => scroll.ChangeView(initial * QuotaStep, null, null, true);
+        scroll.Loaded += (_, _) => ScrollClassicStrip(scroll, initial);
+        // Mac picks the front tab after the user's own scroll only (AppKit's didLiveScroll): a
+        // scroll this code asked for (a tab clicked, the strip drawn) keeps the tab it was for.
         scroll.ViewChanged += (_, e) => {
-            if (quotaStrip != scroll || e.IsIntermediate || scroll.ScrollableWidth == 0 || classicPan != null) return;
-            var index = Math.Clamp((int)Math.Round(scroll.HorizontalOffset / QuotaStep), 0, visible.Length - 1);
-            PersistLeadingTab(visible[index]);
+            if (quotaStrip != scroll) return;
+            if (e.IsIntermediate)
+            {
+                classicCodeScroll = null; // a touchpad or touch pan is the user's
+                return;
+            }
+            if (scroll.ScrollableWidth == 0 || classicPan != null) return;
+            if (classicCodeScroll is double asked)
+            {
+                classicCodeScroll = null;
+                if (Math.Abs(scroll.HorizontalOffset - Math.Min(asked, scroll.ScrollableWidth)) < 0.5) return;
+            }
+            PersistLeadingTab(visible[ClassicClock.FrontCard(scroll.HorizontalOffset, scroll.ScrollableWidth, visible.Length, QuotaStep)]);
         };
         scroll.PointerWheelChanged += (_, e) => {
+            classicCodeScroll = null;
             var delta = e.GetCurrentPoint(scroll).Properties.MouseWheelDelta;
             double next = Math.Clamp(scroll.HorizontalOffset - Math.Sign(delta) * QuotaStep, 0, scroll.ScrollableWidth);
             if (next == scroll.HorizontalOffset) return;
@@ -145,6 +162,7 @@ internal sealed partial class PanelWindow
         };
         scroll.PointerPressed += (_, e) => {
             if (scroll.ScrollableWidth <= 0 || !e.GetCurrentPoint(scroll).Properties.IsLeftButtonPressed) return;
+            classicCodeScroll = null;
             classicPan = (e.GetCurrentPoint(scroll).Position.X, scroll.HorizontalOffset);
         };
         scroll.PointerMoved += (_, e) => {
@@ -161,7 +179,8 @@ internal sealed partial class PanelWindow
             scroll.ReleasePointerCapture(e.Pointer);
             var index = Math.Clamp((int)Math.Round(scroll.HorizontalOffset / QuotaStep), 0, visible.Length - 1);
             scroll.ChangeView(index * QuotaStep, null, null, true);
-            PersistLeadingTab(visible[index]);
+            // Snapped to the right edge, the last card is in front (Mac).
+            PersistLeadingTab(visible[ClassicClock.FrontCard(Math.Min(index * QuotaStep, scroll.ScrollableWidth), scroll.ScrollableWidth, visible.Length, QuotaStep)]);
         };
         scroll.PointerCaptureLost += (_, _) => classicPan = null;
         section.Children.Add(scroll);
@@ -170,6 +189,20 @@ internal sealed partial class PanelWindow
     }
 
     private (double X, double Offset)? classicPan;
+
+    /// <summary>Where a scroll this code asked for is going (before the strip's end clamps it), until the strip gets there.</summary>
+    private double? classicCodeScroll;
+
+    /// <summary>Brings card <paramref name="index"/> to the strip's leading edge, or as far as the strip scrolls.</summary>
+    private void ScrollClassicStrip(ScrollViewer scroll, int index)
+    {
+        double target = Math.Max(0, index) * QuotaStep;
+        // Laid out, a scroll that would not move raises nothing to wait for.
+        if (scroll.ScrollableWidth == 0 ? target > 0 : Math.Abs(Math.Min(target, scroll.ScrollableWidth) - scroll.HorizontalOffset) >= 0.5)
+            classicCodeScroll = target;
+        scroll.ChangeView(target, null, null, true);
+    }
+
     private void PersistLeadingTab(B.Provider p)
     {
         if (model.Settings?.QuotaSelectedTabId != p)
@@ -195,6 +228,7 @@ internal sealed partial class PanelWindow
 
     private ClassicCardDrawn ClassicProvider(B.Quota raw, string name, bool reading)
     {
+        var focusBefore = new Dictionary<string, Control>(focusables);
         var q = DisplayMapping.Quota(raw);
         var title = Across(6, Icons.Mark(q.Provider, 18, ClassicBrush(Classic.ProviderIcon)), ClassicText(name, 13, Classic.Text, true));
         if (q.ResetCreditsCount > 0) title.Children.Add(ClassicText($"重置券 ×{q.ResetCreditsCount}", 9, Classic.ResetCredit));
@@ -245,7 +279,8 @@ internal sealed partial class PanelWindow
         FrameworkElement card = signIn ? Bare(face, "cursor-signin", q.SignIn == CursorSignIn.Required ? "需要登录 Cursor" : "Cursor 登录已失效",
             () => SettingsRequested?.Invoke(new SettingsDestination.Quotas(B.Provider.Cursor, SignIn: true))) : face;
         card.Width = QuotaStep - 8;
-        return new(ClassicCardShape(raw, name, reading), card, badges, recordTime, meterParts.ToArray()) { Spinner = spinner };
+        return new(ClassicCardShape(raw, name, reading), card, badges, recordTime, meterParts.ToArray(), FocusKeys.Added(focusBefore, focusables))
+            { Spinner = spinner };
     }
 
     private static string RecordTimeText(DateTimeOffset at) => "记录时间 " + at.LocalDateTime.ToString("G");
@@ -268,16 +303,19 @@ internal sealed partial class PanelWindow
     private readonly List<ClassicMeterDrawn> classicClockMeters = [];
 
     /// <summary>A drawn card: its shape (<see cref="ClassicCardShape"/>), the element, its badges and reading spinner, its record time, its meters.</summary>
-    private sealed record ClassicCardDrawn(string Shape, FrameworkElement Card, StackPanel Badges, TextBlock? RecordTime, ClassicMeterDrawn[] Meters)
+    private sealed record ClassicCardDrawn(string Shape, FrameworkElement Card, StackPanel Badges, TextBlock? RecordTime, ClassicMeterDrawn[] Meters,
+        KeyValuePair<string, Control>[] Focus)
     {
         public FrameworkElement? Spinner { get; set; }
     }
 
-    /// <summary>A drawn tab: its words, which carry its state (<see cref="ClassicTabState"/>), and the button.</summary>
-    private sealed record ClassicTabDrawn(string Shape, Button Tab);
+    /// <summary>A drawn tab: its words, which carry its state (<see cref="ClassicTabState"/>), the button and its box (the front tab's highlight).</summary>
+    private sealed record ClassicTabDrawn(string Shape, Button Tab, Border Box);
 
     /// <summary>The classic quotas as drawn, for a reading to change in place: the frame, the tab row and its tabs, the card row and its cards.</summary>
     private string? classicSectionShape;
+    /// <summary>The tab drawn as the front one.</summary>
+    private B.Provider? classicFront;
     private StackPanel? classicTabRow, classicCardRow;
     private readonly List<ClassicTabDrawn> classicTabs = [];
     private readonly List<ClassicCardDrawn> classicCards = [];
@@ -322,7 +360,8 @@ internal sealed partial class PanelWindow
         Grid.SetColumn((FrameworkElement)row.Children[1], 2);
         row.Children.Add(label);
         row.Height = 16;
-        var tip = new ToolTip { Content = ClassicClock.Tip(meter, mode, now) };
+        // Under the row, as Mac's classic tooltip hangs below it, rather than over the card's title and the tabs.
+        var tip = new ToolTip { Content = ClassicClock.Tip(meter, mode, now), Placement = Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Bottom };
         // The first hover line up and the first to close in each open, for the CI's hover checks;
         // keyed by the card and the meter's place on it, not by the reading's own label.
         string key = $"classic-meter-{provider}-{drawn.Count}";
@@ -381,6 +420,18 @@ internal sealed partial class PanelWindow
             || (view.Visible.Length > 0) != (classicCardRow != null)) return null;
         var redrawn = new List<string>();
         bool hadFocus = false;
+        if (view.Active != classicFront)
+        {
+            // A new front tab (clicked, or the strip scrolled): the highlight moves, nothing is drawn again.
+            classicFront = view.Active;
+            for (int i = 0; i < view.Order.Length; i++)
+            {
+                bool front = view.Order[i] == view.Active;
+                classicTabs[i].Box.Background = ClassicBrush(front ? Classic.SelectedTab : Classic.Panel);
+                classicTabs[i].Box.BorderBrush = ClassicBrush(front ? Classic.SelectedTabBorder : Classic.Panel);
+            }
+            ShellLog.Write($"classic quotas: front {view.Active}");
+        }
         for (int i = 0; i < view.Order.Length; i++)
         {
             var p = view.Order[i];
@@ -390,7 +441,7 @@ internal sealed partial class PanelWindow
             var tab = ClassicTab(view, p, state);
             tabRow.Children.RemoveAt(i);
             tabRow.Children.Insert(i, tab);
-            classicTabs[i] = new(state.Tip, tab);
+            classicTabs[i] = new(state.Tip, tab, (Border)tab.Content);
             redrawn.Add("tab " + p);
         }
         var now = model.Now;
@@ -408,6 +459,8 @@ internal sealed partial class PanelWindow
             }
             hadFocus |= HasFocusWithin(drawn.Card);
             foreach (var meter in drawn.Meters) classicClockMeters.Remove(meter);
+            // Its buttons leave with it: a key the new card does not register again is not found later.
+            FocusKeys.Forget(focusables, drawn.Focus);
             var card = ClassicProvider(raw, name, reading);
             classicCardRow!.Children.RemoveAt(i);
             classicCardRow.Children.Insert(i, card.Card);

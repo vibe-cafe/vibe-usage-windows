@@ -291,8 +291,9 @@ internal sealed partial class PanelWindow : Window
     /// filter menu, whose date fields keep what is being typed (the next tick
     /// tries again).
     /// The classic panel changes its words and bars in place the same way
-    /// (<see cref="ClassicClockTick"/>) and is drawn again only when its usage
-    /// part moved on to a new hour or day.
+    /// (<see cref="ClassicClockTick"/>); when its usage part moved on to a new hour
+    /// or day, that part alone is drawn again (the header, quotas and footer stay,
+    /// with a hover line up on a meter).
     /// </summary>
     private void MoveWithClock()
     {
@@ -301,8 +302,8 @@ internal sealed partial class PanelWindow : Window
         {
             // Keep date controls mounted while the user is editing them (the next tick tries again).
             if (ClassicClockTick(now) || model.Panel.FilterMenuOpen || editingClassicDates) return;
-            ShellLog.Write("panel clock: classic usage moved on, drawing again");
-            Render();
+            ShellLog.Write("panel clock: classic usage moved on, drawing the usage part again");
+            RefreshClassicUsage();
             return;
         }
         // A new sync state between ticks, which its own event redraws anyway: the footer takes it in place.

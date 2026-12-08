@@ -358,7 +358,7 @@ internal sealed partial class PanelWindow
     /// panel's React re-render did it: 「上次同步: N 分钟前」 and each quota
     /// meter's elapsed bar and hover lines change in place. False when the
     /// usage part's slots or totals moved on (a new hour, the 24 hours sliding,
-    /// a new day) or the sync state itself changed: the panel needs drawing again.
+    /// a new day): that part needs drawing again.
     /// </summary>
     private bool ClassicClockTick(DateTimeOffset now)
     {
