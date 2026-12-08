@@ -469,8 +469,8 @@ pub fn after_live_failure(
     // it was produced later (`isNewerSnapshot`); otherwise the card keeps its
     // numbers, source and plan and takes the reason (`markLiveFailure`), so a
     // timeout cannot turn a reading from a minute ago into an older cached one.
-    // Stricter than macOS: numbers known to be another account's (Claude Code
-    // now signed in to someone else) are not kept.
+    // As on macOS (vibe-usage-app#294): numbers known to be another account's
+    // (Claude Code now signed in to someone else) are not kept.
     let keep = shown.filter(|shown| {
         shown.status == RateLimitStatus::Ok
             && !matches!((shown.claude_account, signed_in), (Some(was), Some(is)) if was != is)
@@ -1510,8 +1510,8 @@ mod tests {
         assert_eq!(none.status, RateLimitStatus::RetryableError);
     }
 
-    /// Stricter than macOS: after Claude Code switched to another account, a
-    /// failed first read does not keep the previous account's numbers or plan.
+    /// As on macOS (vibe-usage-app#294): after Claude Code switched to another
+    /// account, a failed first read does not keep the previous account's numbers or plan.
     /// Only clear evidence counts: both accounts known and different.
     #[test]
     fn another_accounts_numbers_are_not_kept() {
