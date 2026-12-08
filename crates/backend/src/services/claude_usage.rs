@@ -800,16 +800,18 @@ fn extra_usage_meter(raw: Option<&Value>) -> Option<RateLimitMeter> {
     if !extra.get("is_enabled")?.as_bool()? {
         return None;
     }
-    // Both are in minor units of the account currency, so the ratio needs no scaling.
-    let used = extra.get("used_credits").and_then(Value::as_f64).unwrap_or(0.0);
-    let limit = extra.get("monthly_limit").and_then(Value::as_f64).unwrap_or(0.0);
+    // Minor units of the account currency. Same steps as macOS (each over 100
+    // in `ClaudeUsageProbe.extraUsage`, then spend / limit * 100 in
+    // `QuotaPanelDisplay`), so a reading on a rounding edge shows the same percent.
+    let spend = extra.get("used_credits").and_then(Value::as_f64).unwrap_or(0.0) / 100.0;
+    let limit = extra.get("monthly_limit").and_then(Value::as_f64).unwrap_or(0.0) / 100.0;
     if limit <= 0.0 {
         return None;
     }
     Some(RateLimitMeter {
         id: "on-demand".into(),
         label: "额外".into(),
-        utilization: used / limit * 100.0,
+        utilization: spend / limit * 100.0,
         resets_at: None,
         window_duration: None,
         breakdown: Vec::new(),
@@ -1430,6 +1432,11 @@ mod tests {
         assert_eq!(on.meter_count(), 2);
         let unspent = read(json!({"is_enabled": true, "used_credits": null, "monthly_limit": 2000}));
         assert_eq!(unspent.meters[0].utilization, 0.0);
+        // 570 of 2000 is 28.5 %: in macOS's order it lands just above, so both show 29 %.
+        let edge = read(json!({"is_enabled": true, "used_credits": 570, "monthly_limit": 2000}));
+        let percent = edge.meters[0].utilization;
+        assert!((28.5..28.51).contains(&percent), "{percent}");
+        assert_eq!(percent.round(), 29.0);
 
         for (case, extra) in [
             ("off", json!({"is_enabled": false, "used_credits": 1800, "monthly_limit": 10000})),
