@@ -242,8 +242,10 @@ internal sealed partial class PanelWindow
 
     /// <summary>
     /// A reading reached the panel with the menu open (#163, #168): when what it shows
-    /// changed, it is drawn again in its place, the keyboard on the same row (rows are
-    /// keyed by what they name) and the submenu's list where it was scrolled. Not with
+    /// changed, it is drawn again in its place, the keyboard on the same row (most rows are
+    /// keyed by what they name; a terminal or model row by its place in the list, so when
+    /// that list gains or loses a row the keyboard stays at the same place) and the
+    /// submenu's list where it was scrolled. Not with
     /// 时间 open: its list reads no figures, and taking a date field away commits what is
     /// half typed (its LostFocus), so the menu waits for the next redraw.
     /// </summary>
@@ -417,8 +419,9 @@ internal sealed partial class PanelWindow
                 foreach (var host in buckets.Select(b => b.Hostname).Distinct().OrderBy(h => h, Reading))
                 {
                     var value = host;
+                    // Host names can be personal: the key is the row's place in the list, keeping them out of shell.log.
                     var row = LampRow(host.Length == 0 ? "未知" : host, filters.Hostnames.Contains(host) ? FamilySelection.On : FamilySelection.Off, false, 8,
-                        "lamp-terminal-" + host, () => SetFilters(new(filters.Sources, filters.Models, Toggle(filters.Hostnames, value))));
+                        $"lamp-terminal-{stack.Children.Count}", () => SetFilters(new(filters.Sources, filters.Models, Toggle(filters.Hostnames, value))));
                     ToolTipService.SetToolTip(row, host.Length == 0 ? "未知" : host);
                     stack.Children.Add(row);
                 }
@@ -607,8 +610,9 @@ internal sealed partial class PanelWindow
             foreach (var name in group.Models)
             {
                 var value = name;
+                // Model names come from the user's data: the key is the row's place in the list, keeping them out of shell.log.
                 var item = LampRow(name.Length == 0 ? "未知" : name, filters.Models.Contains(name) ? FamilySelection.On : FamilySelection.Off, false, 28,
-                    "lamp-model-" + name, () => SetFilters(new(filters.Sources, Toggle(filters.Models, value), filters.Hostnames)));
+                    $"lamp-model-{stack.Children.Count}", () => SetFilters(new(filters.Sources, Toggle(filters.Models, value), filters.Hostnames)));
                 ToolTipService.SetToolTip(item, name);
                 stack.Children.Add(item);
             }
