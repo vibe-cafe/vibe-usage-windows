@@ -451,6 +451,44 @@ Add-Result 'Q12i 经典面板点更新数据：页脚原地换成新的同步时
     (Any $l 'sync: success') -and $kept.Count -eq $watch.Count -and $syncAfter -and $syncAfter.Name -eq '上次同步: 刚刚') @(
     @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))")
 
+# The classic panel takes a reading in place (Mac's classic panel; until now its quotas were drawn
+# again, closing a hover line that was up). Scene 07 in the classic style: Codex's card to the front
+# (its tab), the real pointer on its 5h meter until the hover line is up, then 「更新数据」 through UI
+# Automation so the pointer stays. The quotas read (Codex's 5h answers 93% instead of 88%): the hover
+# line stays up (its window still shown, never closed), the figure reads 93% on the same element, and
+# the quotas are not drawn again as a whole (a card or tab whose words change may be, alone).
+Move-Cursor 0 0
+$proc = Start-Scene '07' @('--test-style=classic')
+Invoke-Named $proc.Id 'Codex'
+$panelBox = Read-Numbers $rectFile
+function InPanel($E) { return [bool]($panelBox -and $E.X -ge $panelBox[1] -and $E.X + $E.W -le $panelBox[1] + $panelBox[3]) }
+$front = Wait-Ui $proc.Id { param($ui) [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '88%' -and (InPanel $_) }) } 10
+$figure = $front | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '88%' -and (InPanel $_) } | Select-Object -First 1
+$meterLabel = $front | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '5h' -and (InPanel $_) } | Select-Object -First 1
+$tipBefore = [VuNative]::VisibleWindows($proc.Id)
+New-LogLines | Out-Null
+if ($meterLabel) { $c = Center $meterLabel; Move-Cursor $c[0] $c[1] }
+$tipShown = Wait-LogLine 'panel tooltip classic-meter-5h' 5000
+Pump 300
+$tipWindows = @([VuNative]::VisibleWindows($proc.Id) | Where-Object { $_ -notin $tipBefore })
+$hoverLines = New-LogLines
+Invoke-Named $proc.Id '更新数据'
+$after = Wait-Ui $proc.Id { param($ui) [bool]($figure -and ($ui | Where-Object { $_.Id -eq $figure.Id -and $_.Name -eq '93%' })) }
+Pump 500
+$l = New-LogLines
+$stillUp = @($tipWindows | Where-Object { $_ -in [VuNative]::VisibleWindows($proc.Id) })
+$figureAfter = if ($figure) { $after | Where-Object { $_.Id -eq $figure.Id } | Select-Object -First 1 }
+$n = Read-Numbers $rectFile
+if ($n -and $stillUp.Count -eq 1) { Save-Window $n[0] @([int]$n[1], [int]$n[2], [int]$n[3], [int]$n[4]) (Join-Path $shots 'classic-hover-after-reading.png') -Popup $stillUp[0] | Out-Null }
+Add-Result 'Q12l 经典面板指着 Codex 的 5h 时读到新额度（88% → 93%）：悬停提示一直开着，数字在同一个元素上换成 93%，额度区没有整块重画' (
+    $tipShown -and $tipWindows.Count -eq 1 -and $stillUp.Count -eq 1 -and (Any $l 'quotas: refreshing=False') -and
+    -not (Any (@($hoverLines) + @($l)) 'panel tooltip-closed') -and -not (Any $l 'classic quotas: drawn again$') -and
+    $figureAfter -and $figureAfter.Name -eq '93%') @(
+    @($hoverLines) + @($l) + "meter label: $(if ($meterLabel) { "($($meterLabel.X),$($meterLabel.Y))" } else { 'not found' })" +
+    "tooltip windows: $($tipWindows.Count), still up after the reading: $($stillUp.Count)" +
+    "figure: '$($figure.Name)' ($($figure.Id)) -> '$($figureAfter.Name)'")
+Move-Cursor 0 0
+
 # 「刷新额度」 used with the keyboard and with the mouse (#164): the button waits disabled while quotas
 # read, so Windows hands the keyboard on to the next control (Claude's row); once it takes clicks again
 # it gets the keyboard back. Claude's row, only passed the keyboard, neither lights nor hangs its popover.

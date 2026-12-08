@@ -119,6 +119,7 @@ internal sealed partial class PanelWindow
         classicSyncLine = null;
         classicFooterRefresh = null;
         classicQuotaSection = null;
+        classicSectionShape = null;
         classicBanner = null;
         classicAnchor = null;
         menuLayer.Children.Clear();
@@ -389,17 +390,24 @@ internal sealed partial class PanelWindow
                 return;
             }
             var old = classicQuotaSection!;
-            bool had = HasFocusWithin(old);
             double height = old.ActualHeight;
-            classicClockMeters.Clear();
-            var section = ClassicQuotas();
-            classicQuotaSection = section;
-            cards.Children.RemoveAt(at);
-            cards.Children.Insert(at, section);
-            if (had) RestoreFocus(previousKey, previousKeyboard);
+            // A reading changes the quotas in place where it can, so a hover line that is up stays up.
+            int? redrawn = RefreshClassicQuotasInPlace(previousKey, previousKeyboard);
+            if (redrawn == null)
+            {
+                bool had = HasFocusWithin(old);
+                ShellLog.Write("classic quotas: drawn again");
+                classicClockMeters.Clear();
+                var fresh = ClassicQuotas();
+                classicQuotaSection = fresh;
+                cards.Children.RemoveAt(at);
+                cards.Children.Insert(at, fresh);
+                if (had) RestoreFocus(previousKey, previousKeyboard);
+            }
+            var section = classicQuotaSection!;
             // An open filter list hangs from its button: once layout has placed the new quotas, if they
             // changed height (the button below moved), the list follows.
-            if (classicAnchor != null)
+            if (classicAnchor != null && redrawn != 0)
             {
                 void Placed(object sender, SizeChangedEventArgs args)
                 {
