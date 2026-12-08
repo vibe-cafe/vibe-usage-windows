@@ -98,26 +98,37 @@ public class DismissPolicyTests
     }
 
     [Fact]
-    public void ATrayOpenComparesTheWindowInFrontWithTheOneUnderTheClickAsTheOpenBegan()
+    public void ExplorersTrayClickedAnythingElseInFrontCameAfterIt()
     {
-        const nint taskbar = 0x10, overflow = 0x20, notepad = 0x30, folder = 0x40, retroBar = 0x50, desktop = 0x60;
-        // The click went elsewhere before the open even began: in front at the start and since, yet not
-        // the taskbar under the click. Closes.
-        Assert.Equal("foreground-changed fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, notepad, taskbar));
-        Assert.Equal("foreground-changed fg=Progman", DismissPolicy.ClickedAwayBeforeShow(true, "Progman", false, desktop, taskbar));
-        // Opened from the overflow, then a click back into the maximized folder behind it: the overflow
-        // closes and the folder is under the click by now, but the overflow was as the open began. Closes.
-        Assert.Equal("foreground-changed fg=CabinetWClass", DismissPolicy.ClickedAwayBeforeShow(true, "CabinetWClass", false, folder, overflow));
-        // Another shell's tray is the window clicked: stays, however long the open took, even if it changed.
-        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "RetroBar.Taskbar", false, retroBar, retroBar));
-        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "RetroBar.Taskbar", false, retroBar, retroBar));
-        // Explorer's taskbar, the overflow and our own windows never count, whatever was under the click.
-        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Shell_TrayWnd", false, taskbar, overflow));
-        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "TopLevelWindowForOverflowXamlIsland", false, overflow, taskbar));
-        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", true, notepad, taskbar));
-        // Nothing found under the click: only a change since the open began counts.
-        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, notepad, 0));
-        Assert.Equal("foreground-changed fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(true, "Notepad", false, notepad, 0));
+        // Explorer's taskbar or overflow under the click as the open began: that click gave it the
+        // foreground, so anything else in front was clicked after it. Closes whether the foreground
+        // changed since the open began (a click during the open) or not (one before the open began,
+        // #183's 35 ms try), and for a click back into the folder behind the overflow.
+        Assert.Equal("clicked-away fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, "Shell_TrayWnd"));
+        Assert.Equal("clicked-away fg=Progman", DismissPolicy.ClickedAwayBeforeShow(true, "Progman", false, "Shell_TrayWnd"));
+        Assert.Equal("clicked-away fg=CabinetWClass", DismissPolicy.ClickedAwayBeforeShow(true, "CabinetWClass", false, "TopLevelWindowForOverflowXamlIsland"));
+        Assert.Equal("clicked-away fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, "NotifyIconOverflowWindow"));
+        // The taskbar, the overflow and our own windows in front never count.
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Shell_TrayWnd", false, "Shell_TrayWnd"));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "TopLevelWindowForOverflowXamlIsland", false, "Shell_TrayWnd"));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "Shell_TrayWnd", false, "TopLevelWindowForOverflowXamlIsland"));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", true, "Shell_TrayWnd"));
+    }
+
+    [Fact]
+    public void AnotherShellsTrayOrNoneFoundIsJudgedAsIn183()
+    {
+        // Another shell's tray may never take the foreground: only a change since the open began closes.
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "RetroBar.Taskbar", false, "RetroBar.Taskbar"));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, "RetroBar.Taskbar"));
+        Assert.Equal("foreground-changed fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(true, "Notepad", false, "RetroBar.Taskbar"));
+        Assert.Equal("foreground-changed fg=RetroBar.Taskbar", DismissPolicy.ClickedAwayBeforeShow(true, "RetroBar.Taskbar", false, "SeelenUI.Popup"));
+        // Nothing found under the click: the same.
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, null));
+        Assert.Equal("foreground-changed fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(true, "Notepad", false, null));
+        // Our own windows, the taskbar and the overflow in front still never count.
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "Shell_TrayWnd", false, "RetroBar.Taskbar"));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "Notepad", true, null));
     }
 
     [Fact]

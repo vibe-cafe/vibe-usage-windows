@@ -123,24 +123,23 @@ public static class DismissPolicy
     }
 
     /// <summary>
-    /// Why a tray open closes before it shows, or null: the window in front is not the tray the user
-    /// clicked, but something they clicked after it. The taskbar, the 「^」 overflow and our own windows
-    /// never count. Otherwise, when the window under the click was found as the open began (the taskbar,
-    /// the open overflow or another shell's tray, all still in place then), the window in front must be
-    /// that one: a click elsewhere is caught whether it landed before the open began (the UI thread busy
-    /// when the tray's click came) or during it, and so is one back into the window behind the overflow,
-    /// which the overflow's closing uncovers under the click. Not found, only a change since the open
-    /// began counts. No time goes in: there is no grace to run out.
+    /// Why a tray open closes before it shows, or null: something the user clicked after the tray is in
+    /// front. The taskbar, the 「^」 overflow and our own windows in front never count. When the window
+    /// under the click, as the open began, was Explorer's own taskbar or overflow, the click gave it the
+    /// foreground, so anything else in front came after it: closes whether that click landed before the
+    /// open began (the UI thread busy when the tray's click came) or during it, and also for a click back
+    /// into the window behind the overflow. Another shell's tray may never take the foreground, and the
+    /// window under the click may not be found: then, as in #183, only a change since the open began
+    /// counts. No time goes in: there is no grace to run out.
     /// </summary>
     /// <param name="foregroundChanged">The window in front is not the one in front when the open began.</param>
     /// <param name="ours">The panel itself or one of its popups.</param>
-    /// <param name="foregroundRoot">The root of the window in front.</param>
-    /// <param name="clickedRoot">The root of the window under the tray click as the open began; 0 when not known.</param>
-    public static string? ClickedAwayBeforeShow(bool foregroundChanged, string windowClass, bool ours, nint foregroundRoot = 0, nint clickedRoot = 0)
+    /// <param name="clickedClass">The class of the root window under the tray click as the open began; null when not found.</param>
+    public static string? ClickedAwayBeforeShow(bool foregroundChanged, string windowClass, bool ours, string? clickedClass = null)
     {
         if (ours || IsTaskbarOrOverflow(windowClass)) return null;
-        bool away = clickedRoot != 0 ? foregroundRoot != clickedRoot : foregroundChanged;
-        return away ? $"foreground-changed fg={windowClass}" : null;
+        if (clickedClass != null && IsTaskbarOrOverflow(clickedClass)) return $"clicked-away fg={windowClass}";
+        return foregroundChanged ? $"foreground-changed fg={windowClass}" : null;
     }
 }
 
