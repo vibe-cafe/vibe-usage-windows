@@ -474,7 +474,7 @@ $tipBefore = [VuNative]::VisibleWindows($proc.Id)
 New-LogLines | Out-Null
 if ($meterLabel) { $c = Center $meterLabel; Move-Cursor $c[0] $c[1] }
 # Codex's first meter (its 5h): the hover line's key names the card and the meter's place on it.
-$tipShown = Wait-LogLine 'panel tooltip classic-meter-Codex-0' 5000
+$tipShown = Wait-LogLine 'panel meter-tooltip classic-meter-Codex-0' 5000
 Pump 300
 $tipWindows = @([VuNative]::VisibleWindows($proc.Id) | Where-Object { $_ -notin $tipBefore })
 $tipTextBefore = if ($tipWindows.Count -eq 1) { TipText $tipWindows[0] } else { '' }
@@ -496,7 +496,7 @@ $n = Read-Numbers $rectFile
 if ($n -and $stillUp.Count -eq 1) { Save-Window $n[0] @([int]$n[1], [int]$n[2], [int]$n[3], [int]$n[4]) (Join-Path $shots 'classic-hover-after-reading.png') -Popup $stillUp[0] | Out-Null }
 Add-Result 'Q12l 经典面板指着 Codex 的 5h 时读到新额度（88% → 93%）：悬停提示一直开着、文字换成 93%，数字在同一个元素上换成 93%，额度区没有整块重画' (
     $tipShown -and $tipWindows.Count -eq 1 -and $stillUp.Count -eq 1 -and $tipWords -and (Any $l 'quotas: refreshing=False') -and
-    -not (Any (@($hoverLines) + @($l)) 'panel tooltip-closed') -and -not (Any $l 'classic quotas: drawn again$') -and
+    -not (Any (@($hoverLines) + @($l)) 'panel meter-tooltip-closed') -and -not (Any $l 'classic quotas: drawn again$') -and
     $figureAfter -and $figureAfter.Name -eq '93%') @(
     @($hoverLines) + @($l) + "meter label: $(if ($meterLabel) { "($($meterLabel.X),$($meterLabel.Y))" } else { 'not found' })" +
     "tooltip windows: $($tipWindows.Count), still up after the reading: $($stillUp.Count)" +

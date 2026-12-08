@@ -362,11 +362,13 @@ internal sealed partial class PanelWindow
         row.Height = 16;
         // Under the row, as Mac's classic tooltip hangs below it, rather than over the card's title and the tabs.
         var tip = new ToolTip { Content = ClassicClock.Tip(meter, mode, now), Placement = Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Bottom };
-        // The first hover line up and the first to close in each open, for the CI's hover checks;
-        // keyed by the card and the meter's place on it, not by the reading's own label.
+        // The first meter hover line up and the first to close in each open, for the CI's hover
+        // checks: kinds of their own, so a tab's tooltip (one comes up when a tab takes the keyboard)
+        // does not take the panel's first 「tooltip」 line; keyed by the card and the meter's place
+        // on it, not by the reading's own label.
         string key = $"classic-meter-{provider}-{drawn.Count}";
-        tip.Opened += (_, _) => Note("tooltip", key);
-        tip.Closed += (_, _) => Note("tooltip-closed", key);
+        tip.Opened += (_, _) => Note("meter-tooltip", key);
+        tip.Closed += (_, _) => Note("meter-tooltip-closed", key);
         ToolTipService.SetToolTip(row, tip);
         var parts = new ClassicMeterDrawn(meter, mode, color, bar, figure, elapsedBar, tip);
         classicClockMeters.Add(parts);
