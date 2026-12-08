@@ -330,10 +330,16 @@ internal sealed partial class PanelWindow
         Button ActionButton(string label, string glyph, string key, Action action) => Bare(Across(4,
             Icons.Fluent(glyph, 12, ClassicBrush(Classic.SecondaryText)), ClassicText(label, 11, Classic.SecondaryText)), key, label, action);
         var refresh = ActionButton("更新数据", "\uE72C", "sync", () => {
+            if (SyncBusy)
+            {
+                ShellLog.Write("update data ignored: syncing");
+                return;
+            }
             if (model.IsConfigured) model.TriggerSync();
             model.RefreshQuotas(null);
         });
-        refresh.IsEnabled = !busy;
+        // Waits enabled, so the keyboard stays on it and never lands on 「关闭」 (SetSyncWaiting).
+        SetSyncWaiting(refresh, busy, dim: false);
         classicSyncText = ClassicText(sync, 11, Classic.Caption);
         classicSyncLine = Across(6, Icons.ClassicSyncMark(busy, failed, Classic), classicSyncText);
         classicSyncMark = (busy, failed);
@@ -467,7 +473,7 @@ internal sealed partial class PanelWindow
             line.Children.Insert(0, Icons.ClassicSyncMark(busy, failed, Classic));
             classicSyncMark = (busy, failed);
         }
-        SetWaiting(refresh, busy);
+        SetSyncWaiting(refresh, busy, dim: false);
     }
 
     private FrameworkElement StyleBanner(bool invite)
