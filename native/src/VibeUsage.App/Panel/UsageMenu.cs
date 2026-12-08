@@ -215,11 +215,60 @@ internal sealed partial class PanelWindow
         if (redraw) Render(usageOnly: true);
     }
 
-    /// <summary>Draws the open menu under the filter icon (right edges aligned), the submenu 4 DIP to its left, inside the panel.</summary>
-    private void RenderMenu()
+    /// <summary>
+    /// What the open menu shows from the readings (Mac <c>UsageFilterSubmenu</c> reads
+    /// <c>appState.buckets</c>): the main menu's values and the open submenu's list of
+    /// terminals, tools or model families.
+    /// </summary>
+    private string MenuContent()
     {
+        var names = model.UsageNames;
+        var chips = model.Panel.Chips(model.Enabled, names);
+        var buckets = model.LoadedBuckets;
+        string list = submenu switch
+        {
+            "terminal" => string.Join(",", buckets.Select(b => b.Hostname).Distinct().OrderBy(h => h, Reading)),
+            "tool" => string.Join(",", buckets.Select(b => b.Source).Distinct().Select(s => s + "=" + (names?.ToolName(s) ?? s)).OrderBy(s => s, StringComparer.Ordinal)),
+            "model" => string.Join(",", (names ?? new UsageNames()).FilterGroups(buckets).Select(g => g.Key + "=" + g.Label + ":" + string.Join("/", g.Models))),
+            _ => "",
+        };
+        return string.Join("|", submenu, string.Join(",", chips.Chips.Select(c => c.Dimension + ":" + c.Title)), chips.LockedTool, list);
+    }
+
+    /// <summary><see cref="MenuContent"/> of the menu as drawn.</summary>
+    private string? shownMenuContent;
+    /// <summary>The open submenu's list, whose scroll a reading keeps.</summary>
+    private ScrollViewer? submenuScroll;
+
+    /// <summary>
+    /// A reading reached the panel with the menu open (#163, #168): when what it shows
+    /// changed, it is drawn again in its place, the keyboard on the same row (most rows are
+    /// keyed by what they name; a terminal or model row by its place in the list, so when
+    /// that list gains or loses a row the keyboard stays at the same place) and the
+    /// submenu's list where it was scrolled. Not with
+    /// 时间 open: its list reads no figures, and taking a date field away commits what is
+    /// half typed (its LostFocus), so the menu waits for the next redraw.
+    /// </summary>
+    private void RefreshMenu()
+    {
+        if (!model.Panel.FilterMenuOpen || submenu == "time" || menuLayer.Children.Count == 0 || MenuContent() == shownMenuContent) return;
+        var previousKey = focusKey;
+        bool previousKeyboard = focusByKeyboard, had = HasFocusWithin(menuLayer);
+        RenderMenu(keepScroll: true);
+        if (had) RestoreFocus(previousKey, previousKeyboard);
+    }
+
+    /// <summary>Draws the open menu under the filter icon (right edges aligned), the submenu 4 DIP to its left, inside the panel.</summary>
+    private void RenderMenu() => RenderMenu(keepScroll: false);
+
+    private void RenderMenu(bool keepScroll)
+    {
+        double scrolled = keepScroll && submenuScroll != null ? submenuScroll.VerticalOffset : 0;
         menuLayer.Children.Clear();
+        submenuScroll = null;
+        shownMenuContent = null;
         if (!model.Panel.FilterMenuOpen || filterButton?.XamlRoot == null) return;
+        shownMenuContent = MenuContent();
         Rect anchor;
         try
         {
@@ -254,6 +303,8 @@ internal sealed partial class PanelWindow
                 Content = list, Width = subWidth, Height = listHeight,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Disabled,
             };
+            submenuScroll = scroll;
+            if (scrolled > 0) scroll.Loaded += (_, _) => scroll.ChangeView(null, scrolled, null, true);
             var holder = MenuSurface(scroll, subWidth, listHeight);
             Canvas.SetLeft(holder, sx);
             Canvas.SetTop(holder, sy);
@@ -368,8 +419,9 @@ internal sealed partial class PanelWindow
                 foreach (var host in buckets.Select(b => b.Hostname).Distinct().OrderBy(h => h, Reading))
                 {
                     var value = host;
+                    // Host names can be personal: the key is the row's place in the list, keeping them out of shell.log.
                     var row = LampRow(host.Length == 0 ? "未知" : host, filters.Hostnames.Contains(host) ? FamilySelection.On : FamilySelection.Off, false, 8,
-                        "lamp-terminal-" + host, () => SetFilters(new(filters.Sources, filters.Models, Toggle(filters.Hostnames, value))));
+                        $"lamp-terminal-{stack.Children.Count}", () => SetFilters(new(filters.Sources, filters.Models, Toggle(filters.Hostnames, value))));
                     ToolTipService.SetToolTip(row, host.Length == 0 ? "未知" : host);
                     stack.Children.Add(row);
                 }
@@ -558,8 +610,9 @@ internal sealed partial class PanelWindow
             foreach (var name in group.Models)
             {
                 var value = name;
+                // Model names come from the user's data: the key is the row's place in the list, keeping them out of shell.log.
                 var item = LampRow(name.Length == 0 ? "未知" : name, filters.Models.Contains(name) ? FamilySelection.On : FamilySelection.Off, false, 28,
-                    "lamp-model-" + name, () => SetFilters(new(filters.Sources, Toggle(filters.Models, value), filters.Hostnames)));
+                    $"lamp-model-{stack.Children.Count}", () => SetFilters(new(filters.Sources, Toggle(filters.Models, value), filters.Hostnames)));
                 ToolTipService.SetToolTip(item, name);
                 stack.Children.Add(item);
             }

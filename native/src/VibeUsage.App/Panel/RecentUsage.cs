@@ -36,6 +36,8 @@ internal sealed partial class PanelWindow
     /// <summary>The drawn peak label in the curve's coordinates; empty when none is drawn.</summary>
     private RectangleF peakLabel;
     private FrameworkElement? usageFloat;
+    /// <summary>What <see cref="usageFloat"/> hangs from: its anchor and the offset from the anchor's top left.</summary>
+    private (FrameworkElement Anchor, double X, double Y)? usageFloatAt;
     private readonly UsageNumberRoll usageRoll = new();
 
     /// <summary>
@@ -60,16 +62,41 @@ internal sealed partial class PanelWindow
         Canvas.SetTop(block, Math.Round(at.Y + y));
         overlay.Children.Add(block);
         usageFloat = block;
+        usageFloatAt = (anchor, x, y);
     }
 
     private void HideUsageFloat()
     {
         if (usageFloat != null) overlay.Children.Remove(usageFloat);
         usageFloat = null;
+        usageFloatAt = null;
+    }
+
+    /// <summary>
+    /// After a layout pass: the block stays on its anchor when the anchor moves under a
+    /// still pointer (「› 其余 N 个」 opening or closing above the curve). Same values set
+    /// again change nothing, so this does not lay out again.
+    /// </summary>
+    private void FollowUsageFloat()
+    {
+        if (usageFloat is not { } block || usageFloatAt is not { } spot || spot.Anchor.XamlRoot == null) return;
+        Point at;
+        try
+        {
+            at = spot.Anchor.TransformToVisual(root).TransformPoint(new Point(0, 0));
+        }
+        catch (ArgumentException)
+        {
+            return;
+        }
+        Canvas.SetLeft(block, Math.Round(at.X + spot.X));
+        Canvas.SetTop(block, Math.Round(at.Y + spot.Y));
     }
 
     private UIElement UsageCard(DateTimeOffset now)
     {
+        usageBody = null;
+        shownUsageFrame = null;
         if (!model.IsConfigured)
         {
             // No box in a signed-out card: the height measure must not take one off.
@@ -77,56 +104,15 @@ internal sealed partial class PanelWindow
             usageRoll.Reset();
             return CardFrame("近期消耗", model.Status == null ? new Grid { Height = Theme.CardBodyHeight } : SignInBody());
         }
-        var figures = model.Figures(now);
-        usageRoll.Begin(model.Panel, model.Panel.EffectiveFilters(model.Enabled), model.UsageAccountGeneration, figures.State, Win32.AnimationsEnabled);
-        // Faded figures keep the active time of their own period (134r).
-        var activity = figures.State == FiguresState.Faded ? model.ActivityForShown() : model.Activity();
-        var hero = model.Panel.Hero;
-        var units = model.Panel;
-        peakLabel = RectangleF.Empty;
-        FrameworkElement plot;
-        Grid strip;
-        switch (figures.State)
-        {
-            case FiguresState.Loading:
-                plot = LoadingPlot(showsLabel: true);
-                strip = Strip(null, hero, activity, heroEmpty: false, usageEmpty: false, faded: false);
-                break;
-            case FiguresState.Unavailable:
-                plot = LoadingPlot(showsLabel: false);
-                strip = Strip(new RecentUsageFigures(null, activity.Report?.Summary, units), hero, activity, heroEmpty: true, usageEmpty: true, faded: false);
-                break;
-            default:
-            {
-                var snapshot = figures.Snapshot!;
-                bool faded = figures.State == FiguresState.Faded;
-                var chart = new RecentUsageChart(snapshot, hero, units, activity.Report);
-                var shown = new RecentUsageFigures(snapshot.Total, activity.Report?.Summary, units);
-                bool usageEmpty = RecentUsageStrip.UsageEmpty(snapshot);
-                if (chart.IsEmpty && faded)
-                {
-                    usageRoll.Reset();
-                    plot = LoadingPlot(showsLabel: true);
-                    strip = Strip(null, hero, activity, heroEmpty: false, usageEmpty: false, faded: false);
-                }
-                else if (chart.IsEmpty)
-                {
-                    plot = EmptyMessage();
-                    strip = Strip(shown, hero, activity, heroEmpty: true, usageEmpty: usageEmpty, faded: false);
-                }
-                else
-                {
-                    plot = hero == Hero.ActiveTime && activity.Report == null && activity.Loading ? LoadingPlot(showsLabel: true) : Plot(chart, faded);
-                    strip = Strip(shown, hero, activity, heroEmpty: false, usageEmpty: usageEmpty, faded: faded);
-                }
-                break;
-            }
-        }
+        var (plot, input) = UsageParts(now);
+        var strip = Strip(input);
         // 209.5 as on the Mac; its 14.5 gap to 「› 详情」 makes the card whole again (a half-DIP
         // card height shifts the bottom-anchored panel's controls off whole pixels at 150 %).
         var body = new Grid { Width = RecentUsageStrip.Width, Height = RecentUsageStrip.BodyHeight, HorizontalAlignment = HorizontalAlignment.Left };
         body.Children.Add(Theme.At(plot, 0, RecentUsageStrip.Top + PlotTop));
         body.Children.Add(Theme.At(strip, 0, RecentUsageStrip.Top));
+        usageBody = body;
+        shownUsageFrame = UsageFrame();
         var chip = SubscriptionChip();
         double chipRoom = 0;
         if (chip != null)
@@ -154,6 +140,113 @@ internal sealed partial class PanelWindow
         return CardFrame("近期消耗", content, UsageControls(now, chipRoom), titleAccessory: chip);
     }
 
+    /// <summary>What the strip shows: the figures (null: loading blocks), the curve's figure, the activity, and how each reads.</summary>
+    private sealed record StripInput(RecentUsageFigures? Figures, Hero Hero, ActivityState Activity, bool HeroEmpty, bool UsageEmpty, bool Faded);
+
+    /// <summary>
+    /// The plot and the strip's input for the figures as they stand (the figures rule,
+    /// <see cref="UsageFigures"/>). The plot comes first: it sets <see cref="peakLabel"/>,
+    /// which the strip's hover block steps around.
+    /// </summary>
+    private (FrameworkElement Plot, StripInput Strip) UsageParts(DateTimeOffset now)
+    {
+        var figures = model.Figures(now);
+        usageRoll.Begin(model.Panel, model.Panel.EffectiveFilters(model.Enabled), model.UsageAccountGeneration, figures.State, Win32.AnimationsEnabled);
+        // Faded figures keep the active time of their own period (134r).
+        var activity = figures.State == FiguresState.Faded ? model.ActivityForShown() : model.Activity();
+        var hero = model.Panel.Hero;
+        var units = model.Panel;
+        peakLabel = RectangleF.Empty;
+        switch (figures.State)
+        {
+            case FiguresState.Loading:
+                return (LoadingPlot(showsLabel: true), new(null, hero, activity, HeroEmpty: false, UsageEmpty: false, Faded: false));
+            case FiguresState.Unavailable:
+                return (LoadingPlot(showsLabel: false),
+                    new(new RecentUsageFigures(null, activity.Report?.Summary, units), hero, activity, HeroEmpty: true, UsageEmpty: true, Faded: false));
+            default:
+            {
+                var snapshot = figures.Snapshot!;
+                bool faded = figures.State == FiguresState.Faded;
+                var chart = new RecentUsageChart(snapshot, hero, units, activity.Report);
+                var shown = new RecentUsageFigures(snapshot.Total, activity.Report?.Summary, units);
+                bool usageEmpty = RecentUsageStrip.UsageEmpty(snapshot);
+                if (chart.IsEmpty && faded)
+                {
+                    usageRoll.Reset();
+                    return (LoadingPlot(showsLabel: true), new(null, hero, activity, HeroEmpty: false, UsageEmpty: false, Faded: false));
+                }
+                if (chart.IsEmpty) return (EmptyMessage(), new(shown, hero, activity, HeroEmpty: true, UsageEmpty: usageEmpty, Faded: false));
+                var plot = hero == Hero.ActiveTime && activity.Report == null && activity.Loading ? LoadingPlot(showsLabel: true) : Plot(chart, faded);
+                return (plot, new(shown, hero, activity, HeroEmpty: false, UsageEmpty: usageEmpty, Faded: faded));
+            }
+        }
+    }
+
+    // -- a reading arriving (#163) --------------------------------------------------------------
+
+    /// <summary>The card's body as drawn: the plot (first) and the strip.</summary>
+    private Grid? usageBody;
+    /// <summary><see cref="UsageFrame"/> of the card as drawn; null: no figures drawn (signed out).</summary>
+    private string? shownUsageFrame;
+
+    /// <summary>
+    /// What 近期消耗 draws besides its figures: signed in, the period, the filters in
+    /// effect and their chips (whose names come with the readings), the subscription
+    /// picked in 订阅配额, the curve's figure, the units, the distributions' metric and
+    /// whether the box under 「› 详情」 is open. A reading that leaves it as it was
+    /// changes the figures in place (<see cref="RefreshUsageCard"/>). A disclosure on its
+    /// way is not part of it: it ends without drawing the card, so it would leave the
+    /// frame as drawn stale.
+    /// </summary>
+    private string UsageFrame()
+    {
+        var panel = model.Panel;
+        var chips = panel.Chips(model.Enabled, model.UsageNames);
+        return string.Join("|", model.IsConfigured, model.UsageAccountGeneration, panel.Presentation, panel.Range.Period, panel.Range.ChipLabel,
+            Filters(panel.EffectiveFilters(model.Enabled)), string.Join(",", chips.Chips.Select(c => c.Dimension + ":" + c.Title)) + "/" + chips.LockedTool,
+            panel.SelectedSubscription is { } s && model.Enabled.Count > 1 && model.Enabled.Contains(s) ? s.ToString() : "",
+            panel.Hero, panel.UsesCny, panel.UsesChineseTokens, panel.DistributionMetric, panel.DetailsExpanded);
+        static string Filters(UsageFilters f) => string.Join(";", Sorted(f.Sources), Sorted(f.Models), Sorted(f.Hostnames));
+        static string Sorted(IEnumerable<string>? values) => values == null ? "-" : string.Join(",", values.OrderBy(v => v, StringComparer.Ordinal));
+    }
+
+    /// <summary>
+    /// A usage or activity reading arrived or failed (Mac <c>ModernRecentUsageBody</c>,
+    /// its controls kept): with the same frame, the strip's four buttons stay and take
+    /// their new figures, the curve is drawn again in its place (the pointed slot hangs
+    /// again), the box's AI 工时 and distributions change in place and an open
+    /// 「其余 N 个」 list follows, and so does an open filter menu whose options changed.
+    /// The periods, the filter, 「› 详情」 and Token / 费用 are not touched. A new frame
+    /// draws the card as before, and so does a reading while a disclosure is on its way
+    /// (its motion measured the box as it was).
+    /// </summary>
+    private void RefreshUsageCard()
+    {
+        if (usageBody is not { Children.Count: 2 } body || shownUsageFrame is null || usageStrip is null || UsageFrame() != shownUsageFrame)
+        {
+            ShellLog.Write("usage card: new frame, drawing it again");
+            Render(usageOnly: true);
+            return;
+        }
+        if (retainDetails || disclosure != DisclosureKind.None)
+        {
+            ShellLog.Write("usage card: a disclosure is moving, drawing it again");
+            Render(usageOnly: true);
+            return;
+        }
+        var now = model.Now;
+        HideUsageFloat();
+        var (plot, input) = UsageParts(now);
+        body.Children.RemoveAt(0);
+        body.Children.Insert(0, Theme.At(plot, 0, RecentUsageStrip.Top + PlotTop));
+        RefreshStrip(input);
+        if (model.Panel.DetailsExpanded) RefreshDetailsBox(now);
+        RefreshMenu();
+        // A CI scene's second period waits for the first's figures, which may arrive in place too.
+        ApplyPendingSwitch();
+    }
+
     // -- the four figures ------------------------------------------------------------------------
 
     /// <summary>The names over the figures: weaker than the card title (45 %); the curve's and the pointed one 72 % (Mac <c>RecentUsageStripCell</c>).</summary>
@@ -168,50 +261,124 @@ internal sealed partial class PanelWindow
     /// null draws loading blocks. <paramref name="heroEmpty"/>: the curve has nothing (「暂无数据」,
     /// no exact value to hover); each figure's own emptiness dims it (<see cref="RecentUsageStrip.Muted"/>).
     /// </summary>
-    private Grid Strip(RecentUsageFigures? figures, Hero hero, ActivityState activity, bool heroEmpty, bool usageEmpty, bool faded)
+    private Grid Strip(StripInput input)
     {
-        bool activeEmpty = RecentUsageStrip.ActiveEmpty(activity.Report);
         var strip = new Grid
         {
             Width = RecentUsageStrip.Width, Height = RecentUsageStrip.Height,
             HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,
         };
         strip.Children.Add(new Rectangle { Height = 1, Fill = Theme.Solid(Theme.TextC(0.1)), VerticalAlignment = VerticalAlignment.Bottom });
-        var metrics = Enum.GetValues<Hero>();
-        string? Value(Hero metric) => figures == null ? null
-            : metric == Hero.ActiveTime ? ActivityValue(figures, activity) : figures.Text(metric);
-        var values = metrics.ToDictionary(m => m, Value);
-        double size = RecentUsageStrip.Size(values.Values);
-        if (faded) hoveredFigure = null;
-        foreach (var metric in metrics)
+        usageStrip = strip;
+        stripShown = input;
+        stripSlots.Clear();
+        var (values, size) = StripValues(input);
+        if (input.Faded) hoveredFigure = null;
+        foreach (var metric in Enum.GetValues<Hero>())
         {
-            var cell = FigureCell(strip, metric, values[metric], size, figures, hero, activity, heroEmpty,
-                RecentUsageStrip.Muted(metric, usageEmpty, activeEmpty), faded);
-            strip.Children.Add(Theme.At(cell, RecentUsageStrip.ColumnX(metric), 0));
+            var slot = new StripSlot();
+            stripSlots[metric] = slot;
+            var content = FigureContent(slot, metric, values[metric], size, input);
+            Button? self = null;
+            self = Bare(content, "usage-figure-" + metric, FigureName(metric, values[metric]), () => model.ClickFigure(metric), on =>
+            {
+                if (ReferenceEquals(stripSlots.GetValueOrDefault(metric)?.Button, self)) FigureHovered(metric, on);
+            });
+            slot.Button = self;
+            self.VerticalAlignment = VerticalAlignment.Top;
+            ShapeFigureButton(self, metric, input);
+            strip.Children.Add(Theme.At(self, RecentUsageStrip.ColumnX(metric), 0));
         }
-        strip.Opacity = faded ? 0.38 : 1;
+        strip.Opacity = input.Faded ? 0.38 : 1;
 
-        // A hover that was on before this redraw (or a CI scene's) shows again once laid out.
-        if (hoveredFigure is { } pointed && figures != null && !faded)
+        // A hover that was on before this redraw (or a CI scene's) shows again once laid out, with
+        // the figures the strip shows then (a reading may have changed them in place meanwhile).
+        if (hoveredFigure is { } && input.Figures != null && !input.Faded)
         {
             bool shown = false;
             strip.SizeChanged += (_, _) =>
             {
                 if (shown) return;
                 shown = true;
-                ShowFigureHover(strip, pointed, hero, figures, activity, heroEmpty);
+                if (ReferenceEquals(usageStrip, strip) && hoveredFigure is { } pointed && stripShown is { Figures: { } figures, Faded: false } now)
+                    ShowFigureHover(strip, pointed, now.Hero, figures, now.Activity, now.HeroEmpty);
             };
         }
         return strip;
     }
 
-    private FrameworkElement FigureCell(Grid strip, Hero metric, string? value, double size, RecentUsageFigures? figures,
-        Hero hero, ActivityState activity, bool heroEmpty, bool muted, bool faded)
+    /// <summary>One of the strip's four buttons, kept across readings: its name over the number, as drawn.</summary>
+    private sealed class StripSlot
     {
-        bool isCurve = metric == hero;
+        public Button Button { get; set; } = null!;
+        public TextBlock Name { get; set; } = null!;
+    }
+    private Grid? usageStrip;
+    private StripInput? stripShown;
+    private readonly Dictionary<Hero, StripSlot> stripSlots = [];
+
+    /// <summary>Each figure's words (null: a loading block) and the one size they share.</summary>
+    private static (Dictionary<Hero, string?> Values, double Size) StripValues(StripInput input)
+    {
+        string? Value(Hero metric) => input.Figures == null ? null
+            : metric == Hero.ActiveTime ? ActivityValue(input.Figures, input.Activity) : input.Figures.Text(metric);
+        var values = Enum.GetValues<Hero>().ToDictionary(m => m, Value);
+        return (values, RecentUsageStrip.Size(values.Values));
+    }
+
+    private static string FigureName(Hero metric, string? value) => $"{RecentUsageFigures.SpokenName(metric)} {value ?? "加载中"}";
+
+    /// <summary>Faded (a new period loading) a figure takes no click; the curve's own reads as selected.</summary>
+    private static void ShapeFigureButton(Button button, Hero metric, StripInput input)
+    {
+        button.IsEnabled = !input.Faded;
+        AutomationProperties.SetItemStatus(button, metric == input.Hero ? "已选中" : "");
+    }
+
+    /// <summary>The pointer came onto or left a figure: its name lights, the curve's figure and 活跃 show their hover block.</summary>
+    private void FigureHovered(Hero metric, bool on)
+    {
+        if (stripShown is not { } input || input.Faded || usageStrip is not { } strip || !stripSlots.TryGetValue(metric, out var slot)) return;
+        slot.Name.Foreground = NameBrush(metric == input.Hero || on);
+        if (on == (hoveredFigure == metric)) return;
+        hoveredFigure = on ? metric : null;
+        if (on && input.Figures != null) ShowFigureHover(strip, metric, input.Hero, input.Figures, input.Activity, input.HeroEmpty);
+        else HideUsageFloat();
+    }
+
+    /// <summary>
+    /// The strip takes a new reading in place (#163): the same four buttons, each with its
+    /// new figure drawn inside, its new name for Narrator; a hover block that was up shows
+    /// the new value. A roll in progress carries on (<see cref="UsageNumberRoll"/>).
+    /// </summary>
+    private void RefreshStrip(StripInput input)
+    {
+        if (usageStrip is not { } strip) return;
+        stripShown = input;
+        var (values, size) = StripValues(input);
+        if (input.Faded) hoveredFigure = null;
+        foreach (var (metric, slot) in stripSlots)
+        {
+            slot.Button.Content = FigureContent(slot, metric, values[metric], size, input);
+            string spoken = FigureName(metric, values[metric]);
+            if (AutomationProperties.GetName(slot.Button) != spoken) AutomationProperties.SetName(slot.Button, spoken);
+            ShapeFigureButton(slot.Button, metric, input);
+        }
+        strip.Opacity = input.Faded ? 0.38 : 1;
+        if (hoveredFigure is { } pointed && input.Figures != null && !input.Faded)
+            ShowFigureHover(strip, pointed, input.Hero, input.Figures, input.Activity, input.HeroEmpty);
+    }
+
+    /// <summary>A figure as drawn inside its button: its name, the number (or a loading block), the bright stretch under the curve's own.</summary>
+    private FrameworkElement FigureContent(StripSlot slot, Hero metric, string? value, double size, StripInput input)
+    {
+        var figures = input.Figures;
+        bool faded = input.Faded, isCurve = metric == input.Hero;
+        bool muted = RecentUsageStrip.Muted(metric, input.UsageEmpty, RecentUsageStrip.ActiveEmpty(input.Activity.Report));
         double width = RecentUsageStrip.CellWidth(metric);
         var cell = new Grid { Width = width, Height = RecentUsageStrip.Height, Background = Theme.Transparent };
         var name = Theme.T(RecentUsageFigures.Label(metric), 11, Face.Text, Wt.Regular, NameBrush(isCurve || hoveredFigure == metric));
+        slot.Name = name;
         cell.Children.Add(Theme.AtBaseline(name, Theme.BaselineIn(RecentUsageStrip.NameHeight, (11, Face.Text))));
         if (value != null)
         {
@@ -232,20 +399,7 @@ internal sealed partial class PanelWindow
         }
         if (isCurve)
             cell.Children.Add(new Rectangle { Height = 1.5, Fill = Theme.Solid(Theme.InkC(0.92)), VerticalAlignment = VerticalAlignment.Bottom });
-
-        var button = Bare(cell, "usage-figure-" + metric, $"{RecentUsageFigures.SpokenName(metric)} {value ?? "加载中"}", () => model.ClickFigure(metric), on =>
-        {
-            if (faded) return;
-            name.Foreground = NameBrush(isCurve || on);
-            if (on == (hoveredFigure == metric)) return;
-            hoveredFigure = on ? metric : null;
-            if (on && figures != null) ShowFigureHover(strip, metric, hero, figures, activity, heroEmpty);
-            else HideUsageFloat();
-        });
-        button.IsEnabled = !faded;
-        button.VerticalAlignment = VerticalAlignment.Top;
-        if (isCurve) AutomationProperties.SetItemStatus(button, "已选中");
-        return button;
+        return cell;
     }
 
     /// <summary>
@@ -289,7 +443,7 @@ internal sealed partial class PanelWindow
         var tb = Theme.Block();
         bool dash = !parts.Any(p => p.Text.Any(char.IsAsciiDigit));
         tb.Foreground = dash ? Theme.Tertiary : muted ? Theme.MutedFigure : Theme.Text;
-        var digits = Theme.Palette.IsDark ? Wt.Light : Wt.Regular;
+        var digits = Theme.Figure;
         var unitWeight = Theme.Palette.IsDark ? Wt.Regular : Wt.Medium;
         double unit = RecentUsageStrip.UnitSize(size), k = size / 44, tracking = RecentUsageStrip.FigureTracking * size;
         // Tracking stops at a run's last digit; before the point that digit gives up its 0.1 em instead.
@@ -499,7 +653,7 @@ internal sealed partial class PanelWindow
         fill.Segments.Add(new LineSegment { Point = new Point(points[0].X, CurveHeight) });
         fill.IsClosed = true;
         fill.IsFilled = true;
-        c.Children.Add(new Path { Data = Geo.Geometry(fill), Fill = Theme.AbsoluteVerticalGradient(Theme.InkC(0.28), Theme.InkC(0.02), top, CurveHeight) });
+        c.Children.Add(new Path { Data = Geo.Geometry(fill), Fill = Theme.AbsoluteVerticalGradient(Theme.CurveFillTop, Theme.CurveFillBottom, top, CurveHeight) });
         var line = Monotone(points);
         line.IsFilled = false;
         c.Children.Add(Geo.Stroke(Geo.Geometry(line), Theme.Solid(Theme.InkC(0.92)), 1.5));

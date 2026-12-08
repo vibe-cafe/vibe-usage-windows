@@ -211,6 +211,25 @@ public class QuotaPanelDisplayTests
     }
 
     [Fact]
+    public void claudeExtraUsageFromTheBackendIsTheLastRowWithoutPaceOrRed()
+    {
+        // The backend sends extra_usage as an on-demand meter and Opus / Sonnet as the Mac's fields.
+        var s = Fixtures[1] with
+        {
+            ModelScopedMeters = [Fable(58, 39)], SevenDayOpus = Window(39, 168, 39), SevenDaySonnet = Window(91, 168, 39),
+            Meters = [new("on-demand", "额外", new(99))],
+        };
+        var c = Card(s);
+        Assert.Equal(["5h", "7d", "Fable", "Opus", "Sonnet", "额外"], Labels(c.Rows));
+        Assert.Equal(["5h", "7d"], Labels(c.RowWindows));
+        var extra = c.Rows[^1];
+        Assert.Equal((99d, Neutral), (extra.UsedPercent!.Value, extra.Tone));
+        Assert.Null(extra.ExpectedPercent(QuotaDisplayMode.Used));
+        Assert.Null(extra.Prediction);
+        Assert.Equal(["5h", "7d"], Labels(Card(Fixtures[1]).Rows));
+    }
+
+    [Fact]
     public void expiredPeriodsLeaveTheTightestAllowanceAsTheOnlyBar()
     {
         var expired = new QuotaWindow(40, Now.AddMinutes(-1), 18000);

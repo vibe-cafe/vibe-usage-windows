@@ -152,14 +152,17 @@ function Key([byte]$Vk, [byte[]]$With = @()) {
     foreach ($m in $With) { [VuNative]::keybd_event($m, 0, 2, [UIntPtr]::Zero) }
 }
 
-function Set-RunnerTheme([switch]$Light) {
+# Windows' two modes apart: the default app mode (AppsUseLightTheme) and the taskbar's (SystemUsesLightTheme),
+# then the ImmersiveColorSet broadcast that Settings → 个性化 → 颜色 sends.
+function Set-RunnerModes([bool]$AppsLight, [bool]$TaskbarLight) {
     $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
     if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
-    Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value ([int]$Light.IsPresent) -Type DWord
-    Set-ItemProperty -Path $key -Name SystemUsesLightTheme -Value ([int]$Light.IsPresent) -Type DWord
+    Set-ItemProperty -Path $key -Name AppsUseLightTheme -Value ([int]$AppsLight) -Type DWord
+    Set-ItemProperty -Path $key -Name SystemUsesLightTheme -Value ([int]$TaskbarLight) -Type DWord
     $r = [UIntPtr]::Zero
     [VuNative]::SendMessageTimeoutString([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'ImmersiveColorSet', 2, 5000, [ref]$r) | Out-Null
 }
+function Set-RunnerTheme([switch]$Light) { Set-RunnerModes $Light.IsPresent $Light.IsPresent }
 function Set-DarkTheme { Set-RunnerTheme }
 
 # Tries each "WxH" in turn until the runner reports it (the default is 1024x768).

@@ -1,7 +1,8 @@
 # Drives the settings window with real (injected) pointer and keyboard input
 # on the fake backend and judges each step from the app's log and UI
 # Automation (the names Narrator reads): every page's names and keyboard
-# focus, ↑ ↓ between pages, 显示订阅配额 on 外观, a card switch moving its row, the 「没检测到代理时」
+# focus, ↑ ↓ between pages, 显示订阅配额 and 浅色 / 深色 / 跟随系统 on 外观
+# (switching Windows' app mode while following it), a card switch moving its row, the 「没检测到代理时」
 # menu by keyboard and Esc, ZCode's key saved and removed, the Cursor sign-in
 # started and cancelled, dragging a row, the reset confirmation, 复制诊断信息
 # (the clipboard holds what the preview shows), 检查更新…, and the panel's
@@ -28,6 +29,7 @@ function Elements([int]$ProcessId, [string]$Window = $SettingsTitle) {
     $file = Join-Path $shots 'uia.txt'
     Remove-Item $file -ErrorAction SilentlyContinue
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $ProcessId -OutFile $file -WindowName $Window 2>&1 | ForEach-Object { Write-Host "uia: $_" }
+    if ($LASTEXITCODE -ne 0) { Write-Host "uia: read exited with $LASTEXITCODE"; return @() }
     if (-not (Test-Path $file)) { return @() }
     return @(Get-Content $file -Encoding utf8 | ForEach-Object {
         $f = $_.Split("`t")
@@ -165,7 +167,7 @@ $l2 = New-LogLines
 Add-Result 'S12 侧边栏：点数据同步，↓ 到数据目录，↑ 回来' ((Any $l1 'settings page sync') -and (Any $l1 'settings page directories') -and (Any $l2 'settings page sync')) ($l1 + $l2)
 
 # --- 外观: 样式, 订阅额度显示 and 显示订阅配额 in one card -------------------------------------------
-$proc = Start-Settings 'appearance'
+$proc = Start-Settings 'appearance-picker'
 $ui = Elements $proc.Id
 Show-Ui $ui
 $names = @('^新版$', '^经典$', '^已用$', '^剩余$', '^显示订阅配额$')
@@ -175,6 +177,43 @@ Tap (Ctl $ui '^显示订阅配额$')
 $l = New-LogLines
 Add-Result 'S12b 关掉显示订阅配额：写进设置' (Any $l 'settings: change quota section shown') $l
 Shot 'appearance-quotas-off'
+
+# 浅色 / 深色 / 跟随系统: a choice repaints at once; following the system tracks Windows' app mode live.
+# The log names no values, so the screenshot's sidebar tells light from dark.
+# Light or dark from one background pixel (all three channels): the settings sidebar by default.
+function Test-LightShot([string]$Name, [double]$X = 90 / 702, [double]$Y = 0.7) {
+    $file = Join-Path $shots "$Name.png"
+    if (-not (Test-Path $file)) { return $null }
+    $bmp = [Drawing.Bitmap]::new($file)
+    try {
+        $p = $bmp.GetPixel([int]($bmp.Width * $X), [int]($bmp.Height * $Y))
+        Write-Host "$Name background pixel $($p.R),$($p.G),$($p.B)"
+        return ($p.R + $p.G + $p.B) -gt 450
+    } finally { $bmp.Dispose() }
+}
+$ui = Elements $proc.Id
+$choices = @('^浅色$', '^深色$', '^跟随系统$')
+$missing = @($choices | Where-Object { -not (Ctl $ui $_) })
+Tap (Ctl $ui '^浅色$')
+$l = New-LogLines
+Shot 'appearance-light'
+Add-Result "S12c 外观：浅色、深色、跟随系统都是控件（缺 $($missing.Count) 个），点浅色立刻换成浅色" (
+    $missing.Count -eq 0 -and (Any $l 'appearance: changed') -and (Test-LightShot 'appearance-light') -eq $true) $l
+Tap (Ctl (Elements $proc.Id) '^跟随系统$')
+$l = New-LogLines
+Shot 'appearance-system-dark'
+Add-Result 'S12d 选跟随系统：系统是深色，跟着换回深色' ((Any $l 'appearance: changed') -and (Test-LightShot 'appearance-system-dark') -eq $false) $l
+Set-RunnerTheme -Light
+Pump 1500
+$l = New-LogLines
+Shot 'appearance-system-light'
+Set-DarkTheme
+Pump 1500
+$l2 = New-LogLines
+Shot 'appearance-system-dark-again'
+Add-Result 'S12e 跟随系统时把 Windows 切到浅色再切回深色：设置窗口当场跟着变' (
+    (Any $l 'appearance: system theme changed') -and (Test-LightShot 'appearance-system-light') -eq $true -and
+    (Any $l2 'appearance: system theme changed') -and (Test-LightShot 'appearance-system-dark-again') -eq $false) ($l + $l2)
 
 # --- 数据同步: reset asks first ------------------------------------------------------------
 $proc = Start-Settings 'sync'
@@ -252,7 +291,40 @@ $login = Ctl $ui '^登录 Cursor$'
 $rect = Read-Numbers $rectFile
 Add-Result 'S19 面板 Cursor 那一行的「去登录」：设置停在订阅配额，展开的登录按钮在窗口内' ((Ctl $ui '^收起 Cursor$') -and $login -and $rect -and $login.Y -ge $rect[2] -and ($login.Y + $login.H) -le ($rect[2] + $rect[4])) $l
 Shot 'from-cursor-card'
-if ((Get-Content $log -Encoding utf8 | Where-Object { $_ -match 'unhandled|launch failed' }).Count -gt 0) { Add-Result 'S20 日志里没有未处理的异常' $false }
+
+# The open panel follows Windows' app mode live too (跟随系统): the header's background, light then dark again.
+# Only the app mode moves here, never with the taskbar's: the panel goes light with the taskbar still dark,
+# and stays dark when only the taskbar goes light, so reading the wrong one of the two fails.
+Stop-App
+Remove-Item $panelRect -ErrorAction SilentlyContinue
+$proc = Start-App @('--fake-backend', '--test-pin', '--test-demo=01', '--test-appearance=system', "--test-rect-file=$panelRect", "--test-log-dir=$logDir")
+$end = [DateTime]::UtcNow.AddSeconds(15)
+while (-not (Test-Path $panelRect) -and [DateTime]::UtcNow -lt $end) { Pump 200 }
+Pump 1500
+function PanelShot([string]$Name) {
+    $n = Read-Numbers $panelRect
+    if ($n) { Save-Window $n[0] @([int]$n[1], [int]$n[2], [int]$n[3], [int]$n[4]) (Join-Path $shots "$Name.png") | Out-Null }
+}
+New-LogLines | Out-Null
+PanelShot 'panel-system-dark'
+Set-RunnerModes $true $false
+Pump 1500
+PanelShot 'panel-system-light'
+Set-DarkTheme
+Pump 1500
+PanelShot 'panel-system-dark-again'
+Set-RunnerModes $false $true
+Pump 1500
+PanelShot 'panel-taskbar-light'
+Set-DarkTheme
+Pump 500
+$l = New-LogLines
+Add-Result 'S19b 面板开着、跟随系统：只把 Windows 应用模式切到浅色再切回，面板当场跟着变；只切任务栏时不变' (
+    (Test-LightShot 'panel-system-dark' 0.5 0.035) -eq $false -and (Test-LightShot 'panel-system-light' 0.5 0.035) -eq $true -and
+    (Test-LightShot 'panel-system-dark-again' 0.5 0.035) -eq $false -and (Test-LightShot 'panel-taskbar-light' 0.5 0.035) -eq $false -and
+    (Count $l 'appearance: system theme changed') -eq 2) $l
+# The tray window's procedure catches what a theme broadcast throws and only logs it, so the log is where it shows.
+if ((Get-Content $log -Encoding utf8 | Where-Object { $_ -match 'unhandled|launch failed|tray: callback error' }).Count -gt 0) { Add-Result 'S20 日志里没有未处理的异常' $false }
 $valuePattern = 'settings:?.* (?:on|off)$|settings.*egress.*\b(?:Auto|Pause|Allow)\b|settings.*zcode region.*\b(?:BigModel|ZAi)\b|fixturekey|WDJB-MJHT'
 Add-Result 'S21 外壳日志不含开关值、出口策略、ZCode 区域、样例 Key 或验证码' (-not (Select-String -Path $log -Pattern $valuePattern -Quiet))
 Stop-App

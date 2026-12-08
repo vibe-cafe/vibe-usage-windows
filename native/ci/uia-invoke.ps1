@@ -1,13 +1,15 @@
 # Acts on one control of a window through UI Automation, by its Narrator
 # name: selects a radio button (a settings page), toggles a switch or
-# invokes a button. No pointer or keyboard input. Prints what it did, or
+# invokes a button; with -Focus, puts the keyboard on the first button whose
+# name starts with it. No pointer or keyboard input. Prints what it did, or
 # 「not found」. Runs under Windows PowerShell 5.1, which always has the UI
 # Automation client. Runner only.
 param(
     [Parameter(Mandatory = $true)][int]$ProcessId,
     [Parameter(Mandatory = $true)][string]$WindowName,
     [Parameter(Mandatory = $true)][string]$Name,
-    [switch]$ReadButtonPrefix
+    [switch]$ReadButtonPrefix,
+    [switch]$Focus
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient
@@ -21,10 +23,12 @@ $named = New-Object System.Windows.Automation.PropertyCondition($A::NameProperty
 # A label and its button can share a name: act on the first element that is a control.
 $found = $false
 foreach ($w in $A::RootElement.FindAll($scope::Children, $window)) {
-    if ($ReadButtonPrefix) {
+    if ($ReadButtonPrefix -or $Focus) {
         $buttons = New-Object System.Windows.Automation.PropertyCondition($A::ControlTypeProperty, [System.Windows.Automation.ControlType]::Button)
         foreach ($b in $w.FindAll($scope::Descendants, $buttons)) {
-            if ($b.Current.Name.StartsWith($Name)) { $b.Current.Name; exit 0 }
+            if (-not $b.Current.Name.StartsWith($Name)) { continue }
+            if ($Focus) { $b.SetFocus(); 'focused'; exit 0 }
+            $b.Current.Name; exit 0
         }
         continue
     }

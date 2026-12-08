@@ -23,7 +23,7 @@ namespace VibeUsage.App.Settings;
 /// </summary>
 internal sealed partial class SettingsWindow
 {
-    private static SolidColorBrush Inset => Theme.Solid(Theme.TextC(0.08));
+    private static SolidColorBrush Inset => Theme.FieldInset;
     private static SolidColorBrush StrongLine => Theme.Solid(Theme.TextC(0.45));
 
     // -- text ---------------------------------------------------------------------------------------
@@ -81,7 +81,7 @@ internal sealed partial class SettingsWindow
     private static Grid Row(bool first, UIElement left, UIElement[] right, bool tall = false, double spacing = 10)
     {
         var slot = new Grid { MinHeight = (tall ? 48 : 36) + 1 };
-        if (!first) slot.Children.Add(Theme.RuleLine());
+        if (!first) slot.Children.Add(Theme.RuleLine(Theme.SettingsLine));
         var line = new Grid { Margin = new Thickness(0, 1, 0, 0), ColumnSpacing = spacing };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -116,7 +116,7 @@ internal sealed partial class SettingsWindow
     private static Grid PageHeader(string title, string? detail = null, UIElement? trailing = null, bool advanced = false)
     {
         var g = new Grid { Height = 44, Padding = new Thickness(16, 12, 16, 12) };
-        var tb = Theme.Block(Theme.R(title, 13, Face.Text, Wt.SemiBold, Theme.Text, -0.13));
+        var tb = Theme.Block(Theme.Runs(title, 13, Face.Text, Wt.SemiBold, Theme.Text, -0.13));
         if (detail != null)
         {
             tb.Inlines.Add(Theme.Gap(10));
@@ -329,6 +329,11 @@ internal sealed partial class SettingsWindow
 
     private static IEnumerable<UIElement> SwitchTrack(bool on)
     {
+        if (!Theme.Palette.IsDark)
+        {
+            foreach (var part in LightSwitchTrack(on)) yield return part;
+            yield break;
+        }
         // The groove: a 1 DIP light lip under it, a dark inner shadow along its top.
         yield return new Border { CornerRadius = new CornerRadius(9), Background = Theme.Solid(Theme.Hex(0xFFFFFF, 0.06)), Margin = new Thickness(0, 1, 0, -1) };
         yield return new Border
@@ -355,6 +360,22 @@ internal sealed partial class SettingsWindow
             Stroke = on ? null : Theme.AbsoluteVerticalGradient(Theme.Hex(0xFFFFFF, 0.12), Theme.Hex(0xFFFFFF, 0), 0, 7),
             StrokeThickness = 1,
         });
+        yield return knob;
+    }
+
+    /// <summary>Light (Mac <c>SettingsSwitchTrack</c>, modern light): on a dark groove, off a grey one, a soft inner shadow; a white knob with a small shadow.</summary>
+    private static IEnumerable<UIElement> LightSwitchTrack(bool on)
+    {
+        yield return new Border
+        {
+            CornerRadius = new CornerRadius(9),
+            Background = on ? Theme.VerticalGradient(Theme.Hex(0x23282C), Theme.Hex(0x343A40)) : Theme.Solid(Theme.Hex(0xD6DADF)),
+            BorderThickness = new Thickness(1),
+            BorderBrush = Theme.AbsoluteVerticalGradient(Theme.Hex(0x000000, on ? 0.35 : 0.12), Theme.Hex(0x000000, 0), 0, 7),
+        };
+        var knob = new Grid { Width = 14, Height = 14, Margin = new Thickness(2), HorizontalAlignment = on ? HorizontalAlignment.Right : HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center };
+        knob.Children.Add(new Ellipse { Width = 14, Height = 14, Fill = Theme.Solid(Theme.Hex(0x000000, 0.28)), RenderTransform = new TranslateTransform { Y = 1 } });
+        knob.Children.Add(new Ellipse { Width = 14, Height = 14, Fill = Theme.Solid(Theme.Hex(0xFFFFFF)) });
         yield return knob;
     }
 

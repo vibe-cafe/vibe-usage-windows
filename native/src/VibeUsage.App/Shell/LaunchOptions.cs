@@ -78,11 +78,29 @@ public sealed class LaunchOptions
     /// <summary>After the settings window shows, write its handle, client area and visible frame here.</summary>
     public string? SettingsRectFile { get; private set; }
 
+    /// <summary>The fake backend's appearance: light, dark (the default, as before the choice existed) or system (follow the runner's app mode).</summary>
+    public string? Appearance { get; private set; }
+
+    /// <summary>
+    /// The fake backend's scene in the classic panel (<c>--test-style=classic</c>) rather than the
+    /// style the scene id implies: the appearance thumbnails draw the classic panel on scene 01 (CI).
+    /// </summary>
+    public bool ClassicStyle { get; private set; }
+
     /// <summary>Pretend the first N tray icon adds failed, to exercise the retry.</summary>
     public int TrayAddFailures { get; private set; }
 
     // Stretch only the panel's animation clock for desktop frame sampling on the CI VM.
     public int PanelMotionTimeScale { get; private set; } = 1;
+
+    /// <summary>Pretend the screen (and its work area) starts this many DIP lower, so the panel has little room left to grow (CI).</summary>
+    public int ScreenTopDip { get; private set; }
+
+    /// <summary>
+    /// The fake backend's fixed clock runs from its 15:42 at this many times real
+    /// time instead (CI: the panel's 30 s clock then has a minute to move on). 0 keeps it fixed.
+    /// </summary>
+    public int ClockRate { get; private set; }
 
     public static LaunchOptions Parse(IEnumerable<string> args)
     {
@@ -115,6 +133,14 @@ public sealed class LaunchOptions
             }
             else if (Value(a, "--test-settings-rect-file=") is string settingsRect) o.SettingsRectFile = settingsRect;
             else if (Value(a, "--test-icon-file=") is string icon) o.IconFile = icon;
+            else if (Value(a, "--test-appearance=") is string appearance) o.Appearance = appearance;
+            else if (a == "--test-style=classic") o.ClassicStyle = true;
+            else if (Value(a, "--test-clock-rate=") is string rate
+                     && int.TryParse(rate, NumberStyles.None, CultureInfo.InvariantCulture, out var times))
+                o.ClockRate = times;
+            else if (Value(a, "--test-screen-top=") is string top
+                     && int.TryParse(top, NumberStyles.None, CultureInfo.InvariantCulture, out var cut))
+                o.ScreenTopDip = cut;
             else if (Value(a, "--test-tray-add-failures=") is string n
                      && int.TryParse(n, NumberStyles.None, CultureInfo.InvariantCulture, out var failures))
                 o.TrayAddFailures = failures;

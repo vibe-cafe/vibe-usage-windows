@@ -301,6 +301,45 @@ Pump 1000
 Focus-Form
 New-LogLines | Out-Null
 
+# B3: the click away lands before the panel shows (found in the VM at 40-70 ms: the panel came up over
+# the other window, in front by then, and nothing closed it). A press on the icon, then on the form a few
+# ms later, with no waits between (the hooks are up 45-60 ms into the open, so a press after them is the
+# old foreground hook's): each try ends closed, its window not shown, and at least one closes through the
+# open's own check ("foreground went to ... before the panel showed"). Each try prints which path closed it.
+# A move and a press in one real input event, then the release: no wait between (Move-Cursor waits 30 ms).
+function Press-Now([int]$X, [int]$Y) {
+    $v = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $nx = [int][Math]::Round(($X - $v.Left) * 65535.0 / ($v.Width - 1))
+    $ny = [int][Math]::Round(($Y - $v.Top) * 65535.0 / ($v.Height - 1))
+    # MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_LEFTDOWN, then LEFTUP
+    [VuNative]::mouse_event(0xC003, $nx, $ny, 0, [UIntPtr]::Zero)
+    [VuNative]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
+}
+$clickAway = @()
+foreach ($gap in 15, 25, 35) {
+    Press-Now $ix $iy
+    $gapTimer = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($gapTimer.ElapsedMilliseconds -lt $gap) { }
+    Press-Now $fx $fy
+    [System.Windows.Forms.Application]::DoEvents()
+    Pump 2500
+    $l = New-LogLines
+    $lastPanelEvent = @($l | Where-Object { $_ -match 'show source=|hide reason=' }) | Select-Object -Last 1
+    $panelHwnd = (Read-Numbers $rectFile) | Select-Object -First 1
+    $panelUp = [bool]($panelHwnd -and ([VuNative]::VisibleWindows($proc.Id) -contains $panelHwnd))
+    $closedBy = if (Any $l 'before the panel showed') { 'the open''s own check' }
+        elseif (Any $l 'hide reason=foreground-changed') { 'the foreground hook' }
+        elseif (Any $l 'hide reason=foreground-app-pressed') { 'the press in the program in front' }
+        else { 'nothing' }
+    $clickAway += [pscustomobject]@{ Gap = $gap; Opened = (Any $l 'tray select .*-> Open'); Closed = [bool]($lastPanelEvent -and $lastPanelEvent -match 'hide reason=' -and -not $panelUp); Early = ($closedBy -eq 'the open''s own check'); Path = $closedBy; Lines = $l }
+    if ($panelUp) { Click $ix $iy; Pump 1000 }
+    Focus-Form
+    New-LogLines | Out-Null
+}
+Add-Result 'B3 点托盘后几毫秒到几十毫秒内点别的窗口：每次面板最终都收起，至少一次在显示前就收起' (
+    @($clickAway | Where-Object { -not ($_.Opened -and $_.Closed) }).Count -eq 0 -and @($clickAway | Where-Object { $_.Early }).Count -ge 1) (
+    @($clickAway | ForEach-Object { "gap $($_.Gap) ms: opened=$($_.Opened) closed=$($_.Closed) by $($_.Path)" }) + @($clickAway | ForEach-Object { $_.Lines }))
+
 # TB: the taskbar is already the foreground after a tray open; a click on its empty part closes.
 $tbx = [int]($bounds.Left + $bounds.Width * 0.70)
 $tby = [int](($work.Bottom + $bounds.Bottom) / 2)
@@ -612,6 +651,33 @@ if ($denied) {
 }
 Close-Panel
 
+# S4: the panel shown while another program's window stays in front (here: this script's form, which
+# locks the foreground first, so the start's request for it is refused for sure): a click in that
+# window closes the panel. S3 depends on Windows refusing on its own, which CI rarely does.
+if (-not ('VuForegroundLock' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System.Runtime.InteropServices;
+public static class VuForegroundLock {
+    [DllImport("user32.dll")] public static extern bool LockSetForegroundWindow(uint code);
+}
+"@
+}
+Stop-App
+Focus-Form
+New-LogLines | Out-Null
+$foregroundLocked = [VuForegroundLock]::LockSetForegroundWindow(1)
+$proc = Start-App $base
+Pump 5000
+$l = New-LogLines
+Click $fx $fy
+Pump 1500
+$l2 = New-LogLines
+[VuForegroundLock]::LockSetForegroundWindow(2) | Out-Null
+Add-Result 'S4 面板显示时前台留在别的程序窗口：点那个窗口，面板收起' (
+    (Any $l 'show source=Startup.*activate=False') -and (Any $l 'another program in front of the panel: watching presses') -and
+    (Any $l2 'hide reason=foreground-app-pressed')) (@("foreground locked: $foregroundLocked") + $l + $l2)
+Close-Panel
+
 # P2: the footer's power button quits.
 $ic = Wait-IconCenter 5000
 if ($ic) { $ix = $ic[0]; $iy = $ic[1] }
@@ -726,13 +792,14 @@ if ($ic) {
 }
 
 Stop-App
-try {
-    Set-RunnerTheme -Light
+# Starts the motion fixture on the 6x clock, opens and closes it once and
+# returns the settled reference: the panel handle and the card's rect.
+function Start-MotionFixture([string[]]$Extra) {
     Remove-Item $rectFile, $iconFile -ErrorAction SilentlyContinue
-    $proc = Start-App ($base + @('--autostart', '--test-slow-panel-motion'))
-    $ic = Wait-IconCenter
-    if (-not $ic) { throw 'Missing tray icon for the motion capture' }
-    Click $ic[0] $ic[1]
+    $script:proc = Start-App ($base + @('--autostart', '--test-slow-panel-motion') + $Extra)
+    $script:ic = Wait-IconCenter
+    if (-not $script:ic) { throw 'Missing tray icon for the motion capture' }
+    Click $script:ic[0] $script:ic[1]
     $deadline = [DateTime]::UtcNow.AddSeconds(8)
     do { Pump 100; $n = Read-Numbers $rectFile } until ($n -or [DateTime]::UtcNow -gt $deadline)
     if (-not $n) { throw 'The motion fixture did not open' }
@@ -741,11 +808,34 @@ try {
     Pump 1600
     $n = Read-Numbers $rectFile
     $panelHandle = [IntPtr]$n[0]
-    Click $ic[0] $ic[1]
+    Click $script:ic[0] $script:ic[1]
     $deadline = [DateTime]::UtcNow.AddSeconds(5)
     while ([VuNative]::IsWindowVisible($panelHandle) -and [DateTime]::UtcNow -lt $deadline) { Pump 50 }
     if ([VuNative]::IsWindowVisible($panelHandle)) { throw 'The motion fixture did not close' }
-    . "$PSScriptRoot/panel-motion.ps1" -Rect $n[1..4] -PanelHandle $panelHandle -Scale $s -IconX $ic[0] -IconY $ic[1] -Prefix (Join-Path $OutDir "$Tag-motion")
+    return $n
+}
+try {
+    Set-RunnerTheme -Light
+    $n = Start-MotionFixture @()
+    . "$PSScriptRoot/panel-motion.ps1" -Rect $n[1..4] -PanelHandle ([IntPtr]$n[0]) -Scale $s -IconX $ic[0] -IconY $ic[1] -Prefix (Join-Path $OutDir "$Tag-motion")
+    # 「› 其余 5 个」 needs five or more subscriptions: scene 04 has eight.
+    Stop-App
+    $n = Start-MotionFixture @('--test-demo=04')
+    . "$PSScriptRoot/panel-motion.ps1" -Rect $n[1..4] -PanelHandle ([IntPtr]$n[0]) -Scale $s -IconX $ic[0] -IconY $ic[1] -Prefix (Join-Path $OutDir "$Tag-fold-motion") `
+        -Steps @('show', 'fold-expand', 'fold-collapse', 'snap-fold-expand', 'snap-fold-collapse') -SkipGutter
+    # The same panel with at most 64 DIP left above it, less than the box's 184 DIP (a 1080p
+    # laptop at 150 % has about 60 already): the screen starts lower for the app where needed.
+    $usable = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea.Top
+    $room = [int][Math]::Floor(($n[2] - $usable) / $s) - 8
+    $screenTop = [Math]::Max(0, $room - 64)
+    Stop-App
+    if ($room -ge 24) {
+        $n = Start-MotionFixture @('--test-demo=04', "--test-screen-top=$screenTop")
+        . "$PSScriptRoot/panel-motion.ps1" -Rect $n[1..4] -PanelHandle ([IntPtr]$n[0]) -Scale $s -IconX $ic[0] -IconY $ic[1] -Prefix (Join-Path $OutDir "$Tag-fold-limited") `
+            -Steps @('show', 'fold-limited') -SkipGutter -ScreenTopDip $screenTop
+    } else {
+        Add-Result "其余 上方空间不够时（面板上方只剩 $room DIP，看不出顶边先跟着长）" $false
+    }
 } finally {
     Stop-App
     Set-DarkTheme

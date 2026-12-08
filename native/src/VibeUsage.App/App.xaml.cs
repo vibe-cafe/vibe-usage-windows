@@ -69,8 +69,24 @@ public partial class ShellApp : Application
 
         var context = SynchronizationContext.Current ?? new DispatcherQueueSynchronizationContext(dispatcher);
         var (roaming, local) = options.DataFolders(AppIdentity.RoamingConfig, AppIdentity.LocalData);
-        var style = options.FakeBackend ? new StylePreference(options.Demo.Classic) : new StylePreference(roaming, local);
-        model = new AppModel(BackendHost.Create(options, context, style.Style == InterfaceStyle.Classic), options.Autostart, style);
+        // The appearance's default needs to know about an earlier install before the style saves its first choice.
+        bool earlierInstall = !options.FakeBackend && StylePreference.EarlierInstall(roaming, local);
+        var style = options.FakeBackend ? new StylePreference(options.Demo.Classic || options.ClassicStyle
+            || options.SettingsScene is string classicScene && DemoSettings.Find(classicScene)?.Classic == true) : new StylePreference(roaming, local);
+        var appearance = options.FakeBackend
+            ? new AppearancePreference(AppearancePreference.Parse(options.Appearance), SystemTheme.AppsUseLight)
+            : new AppearancePreference(roaming, earlierInstall, SystemTheme.AppsUseLight);
+        Theme.Palette = Palette.For(appearance.Light);
+        tray.SetMenuAppearance(appearance.Light);
+        tray.ThemeChanged += appearance.SystemChanged;
+        appearance.Changed += () => ApplyAppearance(appearance.Light);
+        model = new AppModel(BackendHost.Create(options, context, style.Style == InterfaceStyle.Classic), options.Autostart, style, appearance);
+        if (options.ClockRate > 0 && model.Demo is { } demo)
+        {
+            // CI: the demo's 15:42 moves on, faster than real time, from here.
+            long started = Stopwatch.GetTimestamp();
+            model.Clock = () => demo.Now + Stopwatch.GetElapsedTime(started) * options.ClockRate;
+        }
         void RefreshTip() => tray.SetTooltip(model.TrayTooltip());
         model.Changed += RefreshTip;
         // Relative sync time and the local-day cutoff also change while the panel is hidden.
@@ -111,6 +127,17 @@ public partial class ShellApp : Application
         // --autostart (the sign-in entry) stays in the tray. A settings scene (CI) opens Settings instead.
         flyout.WarmUp(openAfterwards: !options.Autostart && options.SettingsScene == null);
         if (options.SettingsScene is string scene) OpenSettingsScene(scene);
+    }
+
+    /// <summary>Light or dark changed: every window repaints in the new palette, the tray menu follows.</summary>
+    private void ApplyAppearance(bool light)
+    {
+        var palette = Palette.For(light);
+        if (palette == Theme.Palette) return;
+        Theme.Palette = palette;
+        tray?.SetMenuAppearance(light);
+        panel?.ThemeChanged();
+        settings?.ThemeChanged();
     }
 
     private void OnTrayContextMenu(Win32.POINT anchor, bool keyboard)
@@ -195,7 +222,7 @@ public partial class ShellApp : Application
         iconFileTimer.Interval = TimeSpan.FromMilliseconds(500);
         iconFileTimer.Tick += (_, _) =>
         {
-            var r = tray?.TryGetIconRect();
+            var r = tray?.TryGetIconRect("ci-icon-file");
             try
             {
                 File.WriteAllText(file, r is Win32.RECT x ? $"{x.Left} {x.Top} {x.Width} {x.Height}" : "none");

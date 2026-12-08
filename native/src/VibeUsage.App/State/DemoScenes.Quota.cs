@@ -13,9 +13,15 @@ public enum DemoQuotas
     CursorLoading, CursorReadFailed, ClaudeLoginExpired, CursorNotEntitled, ClaudeStale, Dots,
     CursorSignIn, CursorSignInExpired, CodexPausedKept, CodexPausedEmpty, ClaudePolicy, ClaudePolicyKept,
     ClaudeNonSubscription, CodexExhaustedNoWindow, GrokExpired, ClaudeWeeklyFable, ClaudePro, AgyCrowded,
-    CursorBreakdown, KimiIncompatible, FoldedWeekly,
+    CursorBreakdown, KimiIncompatible, FoldedWeekly, ClaudeWeeklyModels, ClaudeCacheReset,
     /// <summary>Nothing read yet: every snapshot without a time (the start-up wait for the proxy).</summary>
     NeverRead,
+    /// <summary>
+    /// Mac <c>AppearancePanelSample</c>, the readings behind Settings → 外观's panel pictures: Claude
+    /// 5h 64 % (3 h to go) and 7d 69 % (64 h), Max; Codex 5h 88 % (3 h) and 7d 21 % (88 h), Plus, two
+    /// reset credits; Cursor's month 59 % (300 h of 720); Grok 7d 12 % (105 h).
+    /// </summary>
+    AppearanceSample,
     /// <summary>One provider replaced by <see cref="DemoScene.Reading"/> (the Windows state scenes).</summary>
     Custom,
 }
@@ -40,6 +46,8 @@ public sealed partial record DemoScene
     public Provider? HoveredBadge { get; init; }
     /// <summary>「其余 N 个」 opened.</summary>
     public bool FoldOpen { get; init; }
+    /// <summary>Each 「刷新额度」 answers with Codex's 5h five points further on (CI: a reading that changes rows in place, #163).</summary>
+    public bool RefreshMoves { get; init; }
 }
 
 public static partial class DemoScenes
@@ -71,7 +79,7 @@ public static partial class DemoScenes
             new("04", "8 个订阅：收起成其余 5 个") { Subscriptions = eight },
             new("05", "用完了、要登录、读不到、不走订阅") { Subscriptions = ["codex", "claudeCode", "cursor", "kimi-code"], Quotas = DemoQuotas.Special },
             new("06", "还没有订阅") { Subscriptions = [] },
-            new("07", "8 个订阅：点开其余") { Subscriptions = eight, FoldOpen = true },
+            new("07", "8 个订阅：点开其余") { Subscriptions = eight, FoldOpen = true, RefreshMoves = true },
             new("08", "点开其余后指着 Kimi") { Subscriptions = eight, FoldOpen = true, HoveredBadge = Provider.KimiCode },
             new("09", "指着 Codex：浮层") { HoveredBadge = Provider.Codex },
             new("10", "指着 Claude：5h、7d、Fable、额外") { Quotas = DemoQuotas.ClaudeExtra, HoveredBadge = Provider.ClaudeCode },
@@ -110,6 +118,8 @@ public static partial class DemoScenes
             new("win-expired", "已过重置时间：不算要留意") { Quotas = DemoQuotas.GrokExpired, HoveredBadge = Provider.Grok },
             new("win-claude-no5h-fable", "Claude 没有 5h、有 Fable：只画 7d") { Quotas = DemoQuotas.ClaudeWeeklyFable, HoveredBadge = Provider.ClaudeCode },
             new("win-claude-pro", "Claude Pro：没有 Fable") { Quotas = DemoQuotas.ClaudePro, HoveredBadge = Provider.ClaudeCode },
+            new("win-claude-models", "Claude 带 Opus、Sonnet 和额外：Fable 后两行，额外最后") { Quotas = DemoQuotas.ClaudeWeeklyModels, HoveredBadge = Provider.ClaudeCode },
+            new("win-claude-cache-reset", "读取超时后显示缓存，缓存里的 5h 已过重置时间：已重置，等下次读取") { Quotas = DemoQuotas.ClaudeCacheReset, HoveredBadge = Provider.ClaudeCode },
             new("win-single", "只有一个订阅：一行，点了不筛") { Subscriptions = ["claudeCode"] },
             new("win-claude-pro-single", "只开 Claude Pro 一家") { Subscriptions = ["claudeCode"], Quotas = DemoQuotas.ClaudePro },
 
@@ -120,6 +130,7 @@ public static partial class DemoScenes
             // Settings → 外观 → 显示订阅配额 off: neither panel draws the 订阅配额 card.
             new("win-quotas-hidden", "显示订阅配额关闭：没有订阅配额卡") { ShowQuotaSection = false },
             new("classic-quotas-hidden", "经典：显示订阅配额关闭") { Subscriptions = ["codex", "claudeCode"], ShowQuotaSection = false },
+            new("classic-sync", "经典：同步后用量变多") { Subscriptions = ["codex", "claudeCode"], SyncMovesUsage = true },
 
             // docs/SUBSCRIPTION_QUOTAS.md 「空态判定（不猜）」, row by row.
             State("win-empty-nowindow", "没有生效的额度窗口", "codex", b => b.Empty("codex", reason: "noWindow")),
@@ -315,6 +326,16 @@ public sealed class DemoReadings(DateTimeOffset now)
         foreach (var q in all.Values) q["fetchedAt"] ??= Now;
         switch (scene.Quotas)
         {
+            case DemoQuotas.AppearanceSample:
+                Set(Snapshot("claudeCode", Window(36, 5, 60), Window(31, 168, 64.0 / 168 * 100), "Max"));
+                var sampleCodex = Snapshot("codex", Window(12, 5, 60), Window(79, 168, 88.0 / 168 * 100), "Plus");
+                sampleCodex["resetCreditsCount"] = 2;
+                Set(sampleCodex);
+                var sampleCursor = Snapshot("cursor", null, null);
+                sampleCursor["meters"] = Array(Meter("month", "mo", Window(41, 720, 300.0 / 720 * 100)));
+                Set(sampleCursor);
+                Set(Snapshot("grok", null, Window(88, 168, 105.0 / 168 * 100)));
+                break;
             case DemoQuotas.Normal:
                 Set(ClaudeNormal());
                 Set(CodexNormal());
@@ -343,9 +364,33 @@ public sealed class DemoReadings(DateTimeOffset now)
             }
             case DemoQuotas.ClaudeExtra:
             {
-                // The Mac's pay-as-you-go spend (18 of 100) is a fourth row 「额外 82%」.
-                // Windows' Claude has no such field; the same row comes from an on-demand meter.
+                // The Mac's pay-as-you-go spend (18 of 100) is a fourth row 「额外 82%」. The backend
+                // sends Claude's extra_usage (used_credits 1800, monthly_limit 10000) as exactly this meter.
                 var claude = Claude();
+                claude["meters"] = Array(new JsonObject { ["id"] = "on-demand", ["label"] = "额外", ["utilization"] = 18 });
+                Set(claude);
+                break;
+            }
+            case DemoQuotas.ClaudeCacheReset:
+            {
+                // ~/.claude.json read six hours after Claude Code wrote it, as the backend sends it: the 5h
+                // window past its reset keeps its percentage and reset time without its length; no plan badge.
+                var claude = Snapshot("claudeCode", new JsonObject { ["utilization"] = 64, ["resetsAt"] = Now - 2 * Hour },
+                    Window(31, 168, 39));
+                claude["source"] = "cache";
+                claude["fetchedAt"] = Now - 6 * Hour;
+                claude["dataAsOf"] = Now - 6 * Hour;
+                claude["liveFailure"] = new JsonObject { ["code"] = "claudeTimedOut" };
+                Set(claude);
+                break;
+            }
+            case DemoQuotas.ClaudeWeeklyModels:
+            {
+                // A reply with seven_day_opus, seven_day_sonnet and extra_usage as the backend sends it: the two
+                // windows after the named rows under their reserved ids, the spend as the on-demand meter.
+                var claude = Claude();
+                claude["modelScopedMeters"] = Array(Fable(58, 39), Meter("seven_day_opus", "Opus", Window(47, 168, 39)),
+                    Meter("seven_day_sonnet", "Sonnet", Window(88, 168, 39)));
                 claude["meters"] = Array(new JsonObject { ["id"] = "on-demand", ["label"] = "额外", ["utilization"] = 18 });
                 Set(claude);
                 break;

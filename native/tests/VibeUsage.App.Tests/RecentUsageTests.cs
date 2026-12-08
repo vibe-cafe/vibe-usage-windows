@@ -708,6 +708,34 @@ public class AppModelUsageTests
         Assert.Equal(2, script.TotalReads);
     }
 
+    /// <summary>
+    /// The tick that finds a new day tells the cards at once (#161): the panel's
+    /// clock no longer redraws them, so 今天 shows the wait, not yesterday's figures
+    /// until the reply comes.
+    /// </summary>
+    [Fact]
+    public void PastMidnightTheTickRedrawsTheCardsBeforeTheReply()
+    {
+        var now = Local(28, 23, 50);
+        var script = new Script();
+        script.Usage = _ => now.Day == 28 ? Usage(Local(28, 23, 0), 7.5) : Usage(Local(29, 0, 0), 2.5);
+        var (model, backend) = Start(script, () => now);
+        using var _ = backend;
+        model.Panel.Range = new UsageRange(Period.Today);
+        model.PanelOpening();
+        now = Local(29, 0, 5);
+        var drawn = new List<(bool UsageOnly, FiguresState State, double? Cost)>();
+        model.PanelChanged += area =>
+        {
+            var figures = model.Figures(now);
+            drawn.Add((area == PanelArea.Usage, figures.State, figures.Snapshot?.Total.Cost));
+        };
+        model.PanelClockTick();
+        Assert.NotEmpty(drawn);
+        Assert.Equal((true, FiguresState.Loading, (double?)null), drawn[0]);
+        Assert.DoesNotContain(drawn, d => d.Cost == 7.5);
+    }
+
     [Fact]
     public void AnotherAccountNeverShowsThePreviousFigures()
     {

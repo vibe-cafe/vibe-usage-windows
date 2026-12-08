@@ -14,6 +14,8 @@ internal sealed partial class PanelWindow
     private ClassicDimension? classicDropdown;
     private FrameworkElement? classicAnchor;
     private FrameworkElement? classicFilterRow;
+    /// <summary>Each filter button's box as drawn, to put the open one's look back in place when a click elsewhere closes its list.</summary>
+    private readonly Dictionary<ClassicDimension, Border> classicFilterBoxes = [];
     private DateOnly? classicFrom, classicTo;
     private bool editingClassicDates;
     private double classicListOffset;
@@ -58,13 +60,15 @@ internal sealed partial class PanelWindow
                 picker.DateChanged += (_, e) => { if (e.NewDate is { } date) set(DateOnly.FromDateTime(date.DateTime)); };
                 return picker;
             }
+            // The frozen panel's 应用 is font-semibold.
             var apply = ClassicButton("应用", "date-apply", () => model.ApplyClassicRange(new UsageRange(classicFrom.Value, classicTo.Value)),
-                Classic.ProminentLabel, Classic.ProminentFill, 12, 12);
+                Classic.ProminentLabel, Classic.ProminentFill, 12, 12, bold: true);
             apply.IsEnabled = !model.ClassicLoading;
             stack.Children.Add(ClassicBox(Split(Across(6, DateField(classicFrom.Value, d => classicFrom = d), ClassicText("–", 12, Classic.DateSeparator),
                 DateField(classicTo.Value, d => classicTo = d)), apply), new Thickness(8, 4, 8, 4), Classic.DateRange, line: Classic.InsetBorder));
         }
         var buttons = new List<FrameworkElement>();
+        classicFilterBoxes.Clear();
         foreach (var d in Enum.GetValues<ClassicDimension>())
         {
             var count = model.ClassicFilters[d].Count;
@@ -73,8 +77,10 @@ internal sealed partial class PanelWindow
                 ClassicText(DimensionLabel(d), 12, Classic.FilterLabel), ClassicText(value, 12, count > 0 ? Classic.ActiveFilterSummary : Classic.FilterSummary)),
                 ClassicText("⌄", 10, Classic.FilterChevron));
             bool active = count > 0 || classicDropdown == d;
-            var b = Bare(ClassicBox(content, new Thickness(8, 3, 8, 3), active ? Classic.Chip : Classic.Card, 14,
-                active ? Classic.ActiveFilterBorder : Classic.FilterBorder), "filter-" + d, DimensionLabel(d) + " " + value, () =>
+            var box = ClassicBox(content, new Thickness(8, 3, 8, 3), active ? Classic.Chip : Classic.Card, 14,
+                active ? Classic.ActiveFilterBorder : Classic.FilterBorder);
+            classicFilterBoxes[d] = box;
+            var b = Bare(box, "filter-" + d, DimensionLabel(d) + " " + value, () =>
             {
                 if (classicDropdown == d) { CloseMenu(); return; }
                 classicDropdown = d;
@@ -103,7 +109,15 @@ internal sealed partial class PanelWindow
         if (classicDropdown == null) return;
         for (var node = target; node != null; node = VisualTreeHelper.GetParent(node))
             if (node == menuLayer || node == classicFilterRow) return;
-        // Let the underlying button receive the same click that dismissed the list.
+        // Let the underlying button receive the same click that dismissed the list: no redraw,
+        // so the open button takes its closed look back in place (no later redraw comes to fix
+        // it: the panel's clock changes words in place, #161).
+        if (classicDropdown is { } open && classicFilterBoxes.TryGetValue(open, out var box))
+        {
+            bool active = model.ClassicFilters[open].Count > 0;
+            box.Background = ClassicBrush(active ? Classic.Chip : Classic.Card);
+            box.BorderBrush = ClassicBrush(active ? Classic.ActiveFilterBorder : Classic.FilterBorder);
+        }
         CloseMenu(redraw: false);
     }
 

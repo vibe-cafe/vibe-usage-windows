@@ -6,9 +6,11 @@ using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Documents;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using VibeUsage.App.Shell;
+using VibeUsage.App.State;
 using VibeUsage.Display;
 
 namespace VibeUsage.App.Panel;
@@ -39,6 +41,7 @@ internal sealed partial class PanelWindow
 
     private void Render(bool usageOnly = false)
     {
+        ApplyChrome();
         var now = model.Now;
         // Removing the focused control can move focus to the new header.
         // Restore the user's target from before the tree was replaced.
@@ -137,8 +140,36 @@ internal sealed partial class PanelWindow
     }
 
     /// <summary>
-    /// Registers a control that keeps the keyboard across a rebuild (the
-    /// 30 s redraw, a backend event): the key names it by what it is (a
+    /// 订阅配额 drawn again alone, when a reading or the panel's clock found it in a
+    /// new frame (subscriptions enabled or reordered, a pick, 「其余 N 个」's badge or
+    /// contents; <see cref="RefreshQuotaCard"/>): the header, 近期消耗 and the
+    /// footer stay, so 近期消耗 stays off the clock. The keyboard and a popover
+    /// come back as after any rebuild.
+    /// </summary>
+    private void RenderQuotaCard()
+    {
+        if (model.Classic || !model.ShowQuotaSection || fixedCards == 0 || cards.Children.Count <= fixedCards)
+        {
+            Render();
+            return;
+        }
+        var previousKey = focusKey;
+        bool previousKeyboard = focusByKeyboard;
+        buildingFixedControls = true;
+        DetachQuotaRows();
+        var quotaCard = QuotaCard(model.QuotaDisplay(model.Now));
+        UIElement fixedCard = model.Style.SwitchBack ? Vertical(Theme.CardSpacing, StyleBanner(false), quotaCard) : quotaCard;
+        cards.Children.RemoveAt(0);
+        cards.Children.Insert(0, fixedCard);
+        buildingFixedControls = false;
+        RestoreFocus(previousKey, previousKeyboard);
+        if (tooltip != null) DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, PlaceTooltip);
+        else HideTooltip();
+    }
+
+    /// <summary>
+    /// Registers a control that keeps the keyboard across a rebuild (a
+    /// backend event, a click, 订阅配额 changing shape on the panel's clock): the key names it by what it is (a
     /// product, an allowance), not by its place, so the same control gets
     /// the focus back.
     /// </summary>
@@ -148,6 +179,8 @@ internal sealed partial class PanelWindow
         if (!buildingFixedControls) usageFocusKeys.Add(key);
         c.GotFocus += (_, _) =>
         {
+            // XAML handing the keyboard on from a control that waits is not the user moving it.
+            if (HoldsLentFocus(c)) return;
             focusKey = key;
             focusByKeyboard = c.FocusState == FocusState.Keyboard;
         };
@@ -160,6 +193,62 @@ internal sealed partial class PanelWindow
         if (showFocusVisuals == show) return;
         showFocusVisuals = show;
         foreach (var button in focusables.Values.OfType<Button>()) button.UseSystemFocusVisuals = show;
+    }
+
+    /// <summary>
+    /// The keyboard a control that waits in place lent on (#164): disabled while it has the
+    /// keyboard, the control loses it to the next one (XAML moves focus at once and raises
+    /// GotFocus later, the disabled control's own first); it comes back once the control takes
+    /// clicks again, if it is still where XAML put it.
+    /// </summary>
+    private sealed class LentFocus(Control owner, FocusState state)
+    {
+        public Control Owner { get; } = owner;
+        public FocusState State { get; } = state;
+        /// <summary>Where XAML put the keyboard, once read (null: nowhere).</summary>
+        public object? HandedTo { get; set; }
+        public bool Read { get; set; }
+    }
+    private LentFocus? lentFocus;
+
+    /// <summary>
+    /// <paramref name="c"/> only holds the keyboard a waiting control lent it (or is that control,
+    /// whose late GotFocus arrives once it is disabled): its focus is not the user's move, so no key
+    /// changes and no row lights or hangs its popover.
+    /// </summary>
+    private bool HoldsLentFocus(object c) =>
+        lentFocus is { } lent && (ReferenceEquals(c, lent.Owner) || !lent.Read || ReferenceEquals(c, lent.HandedTo));
+
+    /// <summary>
+    /// 「刷新额度」 while quotas read, 「更新数据」 while syncing: the control waits in place,
+    /// disabled as on the Mac. One that had the keyboard (a click, Enter, Narrator's invoke) takes
+    /// it back when it is enabled again, unless the user moved the keyboard meanwhile.
+    /// </summary>
+    private void SetWaiting(Control c, bool waiting)
+    {
+        if (waiting)
+        {
+            if (!c.IsEnabled) return;
+            var lent = c.FocusState == FocusState.Unfocused ? null : new LentFocus(c, c.FocusState);
+            if (lent != null) lentFocus = lent;
+            c.IsEnabled = false;
+            if (lent == null) return;
+            void ReadWhere()
+            {
+                lent.HandedTo = c.XamlRoot == null ? null : FocusManager.GetFocusedElement(c.XamlRoot);
+                lent.Read = true;
+            }
+            if (c.XamlRoot != null && !ReferenceEquals(FocusManager.GetFocusedElement(c.XamlRoot), c)) ReadWhere();
+            else DispatcherQueue.TryEnqueue(ReadWhere);
+            return;
+        }
+        if (c.IsEnabled) return;
+        c.IsEnabled = true;
+        if (lentFocus is not { } back || !ReferenceEquals(back.Owner, c)) return;
+        lentFocus = null;
+        var now = c.XamlRoot == null ? null : FocusManager.GetFocusedElement(c.XamlRoot);
+        if (now == null || ReferenceEquals(now, back.HandedTo))
+            c.Focus(back.State == FocusState.Keyboard && showFocusVisuals ? FocusState.Keyboard : FocusState.Pointer);
     }
 
     /// <summary>After a rebuild, the control the user just used or moved to keeps the keyboard, if the panel has it.</summary>
@@ -280,6 +369,12 @@ internal sealed partial class PanelWindow
     /// </summary>
     private UIElement Footer()
     {
+        syncLead = null;
+        syncShown = null;
+        footerGrid = null;
+        footerStatus = null;
+        footerUpdate = null;
+        footerUpdateText = null;
         var g = new Grid { Height = 38, Padding = new Thickness(Theme.TextInset, 10, Theme.TextInset, 10) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -295,10 +390,14 @@ internal sealed partial class PanelWindow
             string title = label is SyncLabel.Failed ? "重试更新" : "更新数据";
             // The whole error also on the button, which the keyboard reaches (the status line is not focusable).
             string? help = label is SyncLabel.Failed { Detail.Length: > 0 } failed ? failed.Detail : null;
-            var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData, help);
+            var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData, help, out var words);
             update.IsEnabled = !syncing;
             update.Opacity = syncing ? 0.48 : 1;
             right.Children.Add(update);
+            footerGrid = g;
+            footerStatus = status;
+            footerUpdate = update;
+            footerUpdateText = words;
             var sep = VRule(12);
             sep.Margin = new Thickness(10, 0, 10, 0);
             right.Children.Add(sep);
@@ -308,20 +407,164 @@ internal sealed partial class PanelWindow
         return g;
     }
 
+    /// <summary>The sync line's words as drawn (<see cref="SyncStatus"/>), which the panel's clock moves on in place.</summary>
+    private TextBlock? syncLead;
+    private SyncLabel? syncShown;
+
+    /// <summary>
+    /// A tick of the panel's clock on the sync line (Mac <c>ModernSyncStatus</c>,
+    /// a <c>TimelineView</c> every 30 s): 「上次同步 26 分钟前」 and 「同步中 · 上次同步 …」
+    /// take the new relative time in the same text, which Narrator reads but does
+    /// not announce (only a change of state is announced). False when the state
+    /// itself changed, which a sync event redraws anyway.
+    /// </summary>
+    private bool SyncClockTick(DateTimeOffset now)
+    {
+        if (syncLead is not { } lead || syncShown is not { } shown || !model.IsConfigured) return true;
+        var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, now);
+        if (label == shown) return true;
+        string? text = (label, shown) switch
+        {
+            (SyncLabel.Synced synced, SyncLabel.Synced) => synced.Text,
+            (SyncLabel.Syncing syncing, SyncLabel.Syncing) => syncing.Text,
+            _ => null,
+        };
+        // The run carries the font (Theme.T): change its words, not the block's.
+        if (text == null || lead.Inlines.Count != 1 || lead.Inlines[0] is not Microsoft.UI.Xaml.Documents.Run run) return false;
+        run.Text = text;
+        AutomationProperties.SetName(lead, text);
+        syncShown = label;
+        return true;
+    }
+
     /// <summary>「更新数据」: syncs usage and refreshes every enabled quota (Mac #258).</summary>
     private void UpdateData() => model.UpdatePanelData();
 
     /// <summary>A footer button: a 10 DIP icon in a 12 DIP column, 4 DIP, the 11 DIP title; light grey, white under the pointer.</summary>
-    private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip = null)
+    private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip = null) =>
+        FooterAction(title, glyph, key, name, action, tooltip, out _);
+
+    private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip, out TextBlock text)
     {
         var icon = Icons.Fluent(glyph, 10, Theme.Strong);
         var iconBox = new Grid { Width = 12, Height = 18 };
         iconBox.Children.Add(icon);
-        var text = Theme.T(title, 11, Face.Text, Wt.Regular, Theme.Strong);
+        var words = Theme.T(title, 11, Face.Text, Wt.Regular, Theme.Strong);
+        text = words;
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
         content.Children.Add(iconBox);
-        content.Children.Add(Theme.AtBaseline(text, Theme.BaselineIn(18, (11, Face.Text))));
-        return Bare(Sized(content, 18), key, name, action, Lights(Theme.Strong, b => text.Foreground = b, b => icon.Foreground = b), tooltip);
+        content.Children.Add(Theme.AtBaseline(words, Theme.BaselineIn(18, (11, Face.Text))));
+        return Bare(Sized(content, 18), key, name, action, Lights(Theme.Strong, b => words.Foreground = b, b => icon.Foreground = b), tooltip);
+    }
+
+    // -- a change reaching one part of the panel (#163) ------------------------------------------
+
+    /// <summary>The footer as drawn: its grid, the sync line, 「更新数据」 and its words.</summary>
+    private Grid? footerGrid;
+    private FrameworkElement? footerStatus;
+    private Button? footerUpdate;
+    private TextBlock? footerUpdateText;
+
+    /// <summary>
+    /// A change reached these parts of the panel (Mac: SwiftUI redraws only the
+    /// views that read what changed). The modern panel redraws only those: the
+    /// header, 订阅配额 in place (<see cref="RefreshQuotaCard"/>), 近期消耗, the
+    /// footer in place (<see cref="RefreshFooter"/>). Anything else, the account,
+    /// a change of style, draws the whole panel as before.
+    /// </summary>
+    private void Refresh(PanelArea area)
+    {
+        if (area == PanelArea.All || model.Classic != drawingClassic)
+        {
+            Render();
+            return;
+        }
+        if (model.Classic)
+        {
+            RefreshClassic(area);
+            return;
+        }
+        if (area.HasFlag(PanelArea.Header)) RenderHeader();
+        if (area.HasFlag(PanelArea.Quotas)) RefreshQuotaCard();
+        if (area.HasFlag(PanelArea.Footer)) RefreshFooter();
+        if (area.HasFlag(PanelArea.Usage)) Render(usageOnly: true);
+        else if (area.HasFlag(PanelArea.UsageData)) RefreshUsageCard();
+    }
+
+    /// <summary>The keyboard is on a control inside <paramref name="host"/>.</summary>
+    private bool HasFocusWithin(UIElement host)
+    {
+        if (Content?.XamlRoot is not { } xamlRoot) return false;
+        for (var node = FocusManager.GetFocusedElement(xamlRoot) as DependencyObject; node != null; node = VisualTreeHelper.GetParent(node))
+            if (ReferenceEquals(node, host)) return true;
+        return false;
+    }
+
+    /// <summary>The header drawn again alone (an update offer, an install starting or failing).</summary>
+    private void RenderHeader()
+    {
+        // Read before the old controls go: taking one away hands the keyboard to a neighbour, which takes the key.
+        var previousKey = focusKey;
+        bool previousKeyboard = focusByKeyboard, had = HasFocusWithin(headerHost);
+        // The update button comes and goes; its key must not point at the old one.
+        focusables.Remove("update");
+        buildingFixedControls = true;
+        headerHost.Children.Clear();
+        headerHost.Children.Add(Header());
+        buildingFixedControls = false;
+        if (had) RestoreFocus(previousKey, previousKeyboard);
+    }
+
+    /// <summary>
+    /// A sync state reached the footer (Mac <c>ModernSyncStatus</c> and 「更新数据」,
+    /// which only it redraws): the sync line is drawn again in its place (it
+    /// takes no click; Narrator hears a new state, as before) and 「更新数据」
+    /// changes its words, whether it waits and its hint in place.
+    /// </summary>
+    private void RefreshFooter()
+    {
+        if (!model.IsConfigured || footerGrid is not { } g || footerStatus is not { } old || footerUpdate is not { } update
+            || footerUpdateText is not { } words || words.Inlines.Count != 1 || words.Inlines[0] is not Run run)
+        {
+            RenderFooter();
+            return;
+        }
+        var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, model.Now);
+        if (label != syncShown)
+        {
+            var status = SyncStatus(label);
+            status.Margin = old.Margin;
+            int at = g.Children.IndexOf(old);
+            g.Children.RemoveAt(at);
+            g.Children.Insert(at, status);
+            footerStatus = status;
+        }
+        bool syncing = label is SyncLabel.Syncing;
+        string title = label is SyncLabel.Failed ? "重试更新" : "更新数据";
+        string? help = label is SyncLabel.Failed { Detail.Length: > 0 } failed ? failed.Detail : null;
+        if (run.Text != title) run.Text = title;
+        AutomationProperties.SetName(update, title);
+        if (help == null) ToolTipService.SetToolTip(update, null);
+        else if (ToolTipService.GetToolTip(update) is not ToolTip { Content: string shown } || shown != help)
+        {
+            var tip = new ToolTip { Content = help };
+            tip.Opened += (_, _) => Note("tooltip", "update-data");
+            ToolTipService.SetToolTip(update, tip);
+        }
+        SetWaiting(update, syncing);
+        update.Opacity = syncing ? 0.48 : 1;
+    }
+
+    /// <summary>The footer drawn again alone (the account changed under it).</summary>
+    private void RenderFooter()
+    {
+        var previousKey = focusKey;
+        bool previousKeyboard = focusByKeyboard, had = HasFocusWithin(footerHost);
+        buildingFixedControls = true;
+        footerHost.Children.Clear();
+        footerHost.Children.Add(model.Classic ? Vertical(0, ClassicDivider(), ClassicFooter()) : Footer());
+        buildingFixedControls = false;
+        if (had) RestoreFocus(previousKey, previousKeyboard);
     }
 
     /// <summary>
@@ -399,6 +642,8 @@ internal sealed partial class PanelWindow
         }
         AutomationProperties.SetName(lead, spoken);
         AutomationProperties.SetLiveSetting(lead, AutomationLiveSetting.Polite);
+        syncLead = lead;
+        syncShown = label;
 
         string kind = label.GetType().Name;
         if (lastSyncKind != null && lastSyncKind != kind && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))

@@ -57,24 +57,38 @@ internal static class DisplayMapping
         _ => B.RecentUsageMetric.Cost,
     };
 
-    public static D.QuotaSnapshot Quota(B.Quota q) => new(Provider(q.Provider), Status(q.Status.Kind))
+    /// <summary>
+    /// Claude's older Opus and Sonnet weekly windows ride after the named rows in the model list
+    /// under these ids (Rust <c>claude_models::SEVEN_DAY_MODELS</c>); here they become the Mac's own fields.
+    /// </summary>
+    internal const string SevenDayOpusId = "seven_day_opus", SevenDaySonnetId = "seven_day_sonnet";
+
+    public static D.QuotaSnapshot Quota(B.Quota q)
     {
-        FiveHour = Window(q.FiveHour),
-        SevenDay = Window(q.SevenDay),
-        Meters = q.Meters?.Select(Meter).ToArray() ?? [],
-        ModelScopedMeters = q.ModelScopedMeters?.Select(Meter).ToArray() ?? [],
-        PlanLabel = q.PlanLabel,
-        ResetCreditsCount = q.ResetCreditsCount is ulong n ? (int)Math.Min(n, int.MaxValue) : null,
-        FetchedAt = Seconds(q.FetchedAt),
-        DataAsOf = Seconds(q.DataAsOf),
-        Source = Source(q.Source),
-        SourceLabel = q.SourceLabel,
-        EmptyReason = Empty(q.EmptyReason),
-        LiveFailure = Failure(q.LiveFailure?.Code),
-        HttpStatus = q.LiveFailure?.Status,
-        EgressRegion = q.LiveFailure?.Region,
-        SignIn = q.SignIn switch { "required" => D.CursorSignIn.Required, "expired" => D.CursorSignIn.Expired, _ => null },
-    };
+        var models = q.ModelScopedMeters?.Select(Meter).ToArray() ?? [];
+        bool claude = q.Provider == B.Provider.ClaudeCode;
+        D.QuotaWindow? Model(string id) => claude ? models.FirstOrDefault(m => m.Id == id)?.Window : null;
+        return new(Provider(q.Provider), Status(q.Status.Kind))
+        {
+            FiveHour = Window(q.FiveHour),
+            SevenDay = Window(q.SevenDay),
+            Meters = q.Meters?.Select(Meter).ToArray() ?? [],
+            ModelScopedMeters = claude ? models.Where(m => m.Id is not (SevenDayOpusId or SevenDaySonnetId)).ToArray() : models,
+            SevenDayOpus = Model(SevenDayOpusId),
+            SevenDaySonnet = Model(SevenDaySonnetId),
+            PlanLabel = q.PlanLabel,
+            ResetCreditsCount = q.ResetCreditsCount is ulong n ? (int)Math.Min(n, int.MaxValue) : null,
+            FetchedAt = Seconds(q.FetchedAt),
+            DataAsOf = Seconds(q.DataAsOf),
+            Source = Source(q.Source),
+            SourceLabel = q.SourceLabel,
+            EmptyReason = Empty(q.EmptyReason),
+            LiveFailure = Failure(q.LiveFailure?.Code),
+            HttpStatus = q.LiveFailure?.Status,
+            EgressRegion = q.LiveFailure?.Region,
+            SignIn = q.SignIn switch { "required" => D.CursorSignIn.Required, "expired" => D.CursorSignIn.Expired, _ => null },
+        };
+    }
 
     private static D.QuotaStatus Status(string kind) => kind switch
     {

@@ -43,6 +43,9 @@ internal sealed partial class PanelWindow
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var chevron = Disclosure.Chevron(expanded, Theme.Secondary);
+        // Mid-way through opening or closing (a redraw), the chevron keeps the turn on screen.
+        if (disclosure == DisclosureKind.Details) Disclosure.Turn(chevron, detailHost.Opacity);
+        detailsChevron = chevron;
         var title = Theme.T("详情", 13, Face.Text, Wt.Medium, Theme.Secondary);
         var lead = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         lead.Children.Add(chevron);
@@ -74,11 +77,93 @@ internal sealed partial class PanelWindow
         var box = new Grid();
         box.Children.Add(Disclosure.InsetWell(8));
         var stack = new StackPanel { Spacing = 10, Padding = new Thickness(8, 10, 8, 10) };
+        detailCards.Clear();
         stack.Children.Add(WorkTimeRow());
         stack.Children.Add(new Rectangle { Height = 1, Fill = Theme.Hairline });
         stack.Children.Add(DetailsGrid(now));
         box.Children.Add(stack);
+        detailsStack = stack;
         return box;
+    }
+
+    /// <summary>The box's lines as drawn: AI 工时, the rule, the distributions.</summary>
+    private StackPanel? detailsStack;
+
+    /// <summary>A distribution as drawn, which a reading changes in place (#163): its figures (ring and rows) and its 「其余 N 个」.</summary>
+    private sealed class DetailCardParts(StackPanel body, StackPanel rows, string key)
+    {
+        public StackPanel Body { get; } = body;
+        public StackPanel Rows { get; } = rows;
+        public Button? Remainder { get; set; }
+        /// <summary><see cref="DetailKey"/> as drawn.</summary>
+        public string Key { get; set; } = key;
+    }
+    private readonly Dictionary<string, DetailCardParts> detailCards = [];
+
+    /// <summary>What a distribution draws: its phase, whether it is faded, the metric, the total, each listed row and the rest.</summary>
+    private static string DetailKey(Metric metric, UsageRanking? figures, DetailsPhase phase, bool stale) =>
+        figures == null ? $"{phase}|{stale}|{metric}"
+            : string.Join("|", phase, stale, metric, figures.Total.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                string.Join(";", figures.Listed.Select(r => $"{r.Name}={r.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}:{r.Color}")),
+                string.Join(";", figures.RingTicks.Select(t => t?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "-")),
+                figures.Collapsed.Count, figures.RemainderValue.ToString("R", System.Globalization.CultureInfo.InvariantCulture),
+                string.Join(";", figures.Collapsed.Select(r => $"{r.Name}={r.Value.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}")));
+
+    /// <summary>
+    /// A reading reaches the open box (#163; Mac <c>ModernDetailsSection</c>): AI 工时 takes
+    /// its new words; a distribution whose figures changed draws its ring and rows again in
+    /// place, its 「其余 N 个」 button kept; an open 「其余」 list follows its new rows.
+    /// </summary>
+    private void RefreshDetailsBox(DateTimeOffset now)
+    {
+        if (detailsStack is not { Children.Count: 3 } || detailCards.Count == 0) return;
+        if (workTimeValue is { } work && WorkTimeText() is var words && work.Text != words) work.Text = words;
+        var (snapshot, phase, stale, metric) = DetailsInput(now);
+        RefreshDetailCard("Model", metric, snapshot?.Ranking(Dimension.Model, metric), phase, stale, true, Dimension.Model);
+        RefreshDetailCard("Token", Metric.Tokens, snapshot?.TokenComposition, phase, stale, false, null);
+        RefreshDetailCard("Terminal", metric, snapshot?.Ranking(Dimension.Terminal, metric), phase, stale, true, Dimension.Terminal);
+        RefreshDetailCard("Tool", metric, snapshot?.Ranking(Dimension.Tool, metric), phase, stale, true, Dimension.Tool);
+        if (openRemainder is not { } open) return;
+        if (!remainderRows.ContainsKey(open))
+        {
+            ShellLog.Write($"remainder {open} closed (no longer in the ranking)");
+            openRemainder = null;
+            remainderLayer.Children.Clear();
+            remainderList = null;
+            return;
+        }
+        // Rows above the button may have come or gone: the list goes under it once laid out, scrolled where it was.
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => RenderRemainder(keepScroll: true));
+    }
+
+    private void RefreshDetailCard(string id, Metric metric, UsageRanking? ranking, DetailsPhase phase, bool stale, bool dynamicNames, Dimension? dimension)
+    {
+        if (!detailCards.TryGetValue(id, out var parts)) return;
+        var figures = phase == DetailsPhase.Figures ? ranking : null;
+        string key = DetailKey(metric, figures, phase, stale);
+        if (key == parts.Key) return;
+        parts.Key = key;
+        parts.Body.Opacity = stale ? 0.38 : 1;
+        parts.Body.Children.RemoveAt(0);
+        parts.Body.Children.Insert(0, DistributionRing(figures, metric, phase));
+        var kept = parts.Remainder;
+        for (int i = parts.Rows.Children.Count - 1; i >= 0; i--)
+            if (!ReferenceEquals(parts.Rows.Children[i], kept)) parts.Rows.Children.RemoveAt(i);
+        int at = 0;
+        if (figures != null)
+            foreach (var row in figures.Listed) parts.Rows.Children.Insert(at++, DetailRow(row, metric, figures.Total, dynamicNames, null));
+        if (dimension is not { } d) return;
+        if (figures != null && figures.Collapsed.Count > 0)
+        {
+            if (kept != null) ShapeRemainderRow(kept, figures, metric, d);
+            else parts.Rows.Children.Add(parts.Remainder = RemainderRow(figures, metric, d));
+        }
+        else if (kept != null)
+        {
+            parts.Rows.Children.Remove(kept);
+            parts.Remainder = null;
+            remainderRows.Remove(d);
+        }
     }
 
     /// <summary>
@@ -87,17 +172,25 @@ internal sealed partial class PanelWindow
     /// </summary>
     private Grid WorkTimeRow()
     {
-        var activity = model.Activity();
-        var value = new RecentUsageFigures(null, activity.Loading ? null : activity.Report?.Summary, model.Panel).WorkTimeText;
         var g = new Grid { Height = 20 };
         double baseline = Theme.BaselineIn(20, (12, Face.Text), (13, Face.Mono));
         g.Children.Add(Theme.AtBaseline(Theme.T("AI 工时", 12, Face.Text, Wt.Medium, Theme.Secondary), baseline));
-        g.Children.Add(Theme.AtBaseline(Theme.T(value, 13, Face.Mono, Wt.Medium, Theme.Text), baseline, HorizontalAlignment.Right));
+        workTimeValue = Theme.T(WorkTimeText(), 13, Face.Mono, Wt.Medium, Theme.Text);
+        g.Children.Add(Theme.AtBaseline(workTimeValue, baseline, HorizontalAlignment.Right));
         return g;
     }
 
-    /// <summary>模型分布 | Token 构成 over 终端分布 | 工具分布: 16 DIP and a rule between the columns, 14 DIP and a rule between the rows.</summary>
-    private Grid DetailsGrid(DateTimeOffset now)
+    /// <summary>AI 工时's figure as drawn, whose words a reading changes in place.</summary>
+    private TextBlock? workTimeValue;
+
+    private string WorkTimeText()
+    {
+        var activity = model.Activity();
+        return new RecentUsageFigures(null, activity.Loading ? null : activity.Report?.Summary, model.Panel).WorkTimeText;
+    }
+
+    /// <summary>The figures the distributions draw, their phase, whether they are faded (a new period loading) and the metric.</summary>
+    private (UsageDisplaySnapshot? Snapshot, DetailsPhase Phase, bool Stale, Metric Metric) DetailsInput(DateTimeOffset now)
     {
         var figures = model.Figures(now);
         var snapshot = figures.Snapshot;
@@ -107,8 +200,13 @@ internal sealed partial class PanelWindow
             FiguresState.Unavailable => DetailsPhase.Unavailable,
             _ => snapshot!.Grid.Slots.Count == 0 ? DetailsPhase.Empty : DetailsPhase.Figures,
         };
-        bool stale = figures.State == FiguresState.Faded;
-        var metric = model.Panel.DistributionMetric;
+        return (snapshot, phase, figures.State == FiguresState.Faded, model.Panel.DistributionMetric);
+    }
+
+    /// <summary>模型分布 | Token 构成 over 终端分布 | 工具分布: 16 DIP and a rule between the columns, 14 DIP and a rule between the rows.</summary>
+    private Grid DetailsGrid(DateTimeOffset now)
+    {
+        var (snapshot, phase, stale, metric) = DetailsInput(now);
         var g = new Grid { ColumnSpacing = 16, RowSpacing = 14 };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1) });
@@ -117,12 +215,12 @@ internal sealed partial class PanelWindow
         g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1) });
         g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         UIElement Distribution(Dimension d, string title) =>
-            DetailCard(title, metric, snapshot?.Ranking(d, metric), phase, stale, dynamicNames: true, d);
+            DetailCard(d.ToString(), title, metric, snapshot?.Ranking(d, metric), phase, stale, dynamicNames: true, d);
         (UIElement Part, int Row, int Column)[] parts =
         [
             (Distribution(Dimension.Model, "模型分布"), 0, 0),
             (new Rectangle { Width = 1, Fill = Theme.Hairline }, 0, 1),
-            (DetailCard("Token 构成", Metric.Tokens, snapshot?.TokenComposition, phase, stale, dynamicNames: false, null), 0, 2),
+            (DetailCard("Token", "Token 构成", Metric.Tokens, snapshot?.TokenComposition, phase, stale, dynamicNames: false, null), 0, 2),
             (Distribution(Dimension.Terminal, "终端分布"), 2, 0),
             (new Rectangle { Width = 1, Fill = Theme.Hairline }, 2, 1),
             (Distribution(Dimension.Tool, "工具分布"), 2, 2),
@@ -141,7 +239,7 @@ internal sealed partial class PanelWindow
     }
 
     /// <summary>One distribution (Mac <c>ModernDetailCard</c>): its 12 DIP title, then 4 DIP down the ring and, 12 DIP under it, the rows.</summary>
-    private UIElement DetailCard(string title, Metric metric, UsageRanking? ranking, DetailsPhase phase, bool stale, bool dynamicNames, Dimension? dimension)
+    private UIElement DetailCard(string id, string title, Metric metric, UsageRanking? ranking, DetailsPhase phase, bool stale, bool dynamicNames, Dimension? dimension)
     {
         var figures = phase == DetailsPhase.Figures ? ranking : null;
         var card = new StackPanel { Spacing = 8 };
@@ -149,12 +247,14 @@ internal sealed partial class PanelWindow
         var body = new StackPanel { Spacing = 12, Padding = new Thickness(0, 4, 0, 0), MinHeight = DetailFiguresHeight, Opacity = stale ? 0.38 : 1 };
         body.Children.Add(DistributionRing(figures, metric, phase));
         var rows = new StackPanel();
+        var parts = new DetailCardParts(body, rows, DetailKey(metric, figures, phase, stale));
         if (figures != null)
         {
             foreach (var row in figures.Listed) rows.Children.Add(DetailRow(row, metric, figures.Total, dynamicNames, null));
-            if (dimension is { } d && figures.Collapsed.Count > 0) rows.Children.Add(RemainderRow(figures, metric, d));
+            if (dimension is { } d && figures.Collapsed.Count > 0) rows.Children.Add(parts.Remainder = RemainderRow(figures, metric, d));
         }
         body.Children.Add(rows);
+        detailCards[id] = parts;
         card.Children.Add(body);
         return card;
     }
@@ -320,20 +420,46 @@ internal sealed partial class PanelWindow
     /// <summary>「其余 N 个」: opens the rest of the ranking in a raised list under the row.</summary>
     private Button RemainderRow(UsageRanking figures, Metric metric, Dimension dimension)
     {
-        var name = Theme.Block(Theme.R("其余 ", 13, Face.Text, Wt.Medium), Theme.R(figures.Collapsed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), 13, Face.Mono, Wt.Medium), Theme.R(" 个", 13, Face.Text, Wt.Medium));
-        double share = figures.Total > 0 ? figures.RemainderValue / figures.Total : 0;
-        var layout = DetailRowLayout(RankColor(Display.RankColor.Gray), name, DetailsFormat.Value(figures.RemainderValue, metric, figures.Total), share, false, Theme.Secondary);
-        var b = Bare(layout, "remainder-" + dimension, figures.RemainderLabel ?? "其余", () =>
+        var layout = RemainderContent(figures, metric, dimension);
+        Button? self = null;
+        self = Bare(layout, "remainder-" + dimension, figures.RemainderLabel ?? "其余", () =>
         {
             openRemainder = openRemainder == dimension ? null : dimension;
             ShellLog.Write($"remainder {dimension} {(openRemainder == null ? "closed" : "opened")}");
             RenderRemainder();
-        }, on => { name.Foreground = on ? Theme.Text : Theme.Secondary; });
-        b.HorizontalAlignment = HorizontalAlignment.Stretch;
-        if (openRemainder == dimension) b.Loaded += (_, _) => RenderRemainder();
-        remainderRows[dimension] = (b, figures, metric);
-        return b;
+        }, on =>
+        {
+            if (remainderNames.TryGetValue(dimension, out var name) && remainderRows.TryGetValue(dimension, out var entry) && ReferenceEquals(entry.Trigger, self))
+                name.Foreground = on ? Theme.Text : Theme.Secondary;
+        });
+        self.HorizontalAlignment = HorizontalAlignment.Stretch;
+        if (openRemainder == dimension) self.Loaded += (_, _) => RenderRemainder();
+        remainderRows[dimension] = (self, figures, metric);
+        return self;
     }
+
+    /// <summary>「其余 N 个」's line: the gray swatch, 其余 N 个, the rest's value and share.</summary>
+    private Grid RemainderContent(UsageRanking figures, Metric metric, Dimension dimension)
+    {
+        var name = Theme.Block(Theme.R("其余 ", 13, Face.Text, Wt.Medium), Theme.R(figures.Collapsed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), 13, Face.Mono, Wt.Medium), Theme.R(" 个", 13, Face.Text, Wt.Medium));
+        remainderNames[dimension] = name;
+        double share = figures.Total > 0 ? figures.RemainderValue / figures.Total : 0;
+        return DetailRowLayout(RankColor(Display.RankColor.Gray), name, DetailsFormat.Value(figures.RemainderValue, metric, figures.Total), share, false, Theme.Secondary);
+    }
+
+    /// <summary>The same 「其余 N 个」 button takes the rest of a new reading (#163): its line, its name for Narrator, the list it opens.</summary>
+    private void ShapeRemainderRow(Button button, UsageRanking figures, Metric metric, Dimension dimension)
+    {
+        bool lit = remainderNames.TryGetValue(dimension, out var old) && ReferenceEquals(old.Foreground, Theme.Text);
+        button.Content = RemainderContent(figures, metric, dimension);
+        if (lit) remainderNames[dimension].Foreground = Theme.Text;
+        string spoken = figures.RemainderLabel ?? "其余";
+        if (Microsoft.UI.Xaml.Automation.AutomationProperties.GetName(button) != spoken) Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, spoken);
+        remainderRows[dimension] = (button, figures, metric);
+    }
+
+    /// <summary>Each 「其余 N 个」's 其余 N 个 as drawn, which lights under the pointer.</summary>
+    private readonly Dictionary<Dimension, TextBlock> remainderNames = [];
 
     private readonly Dictionary<Dimension, (Button Trigger, UsageRanking Figures, Metric Metric)> remainderRows = [];
 
@@ -343,10 +469,17 @@ internal sealed partial class PanelWindow
     /// under the row, above it when it does not fit, a long one scrolls.
     /// A click anywhere outside closes it and still reaches its target.
     /// </summary>
-    private void RenderRemainder()
+    private void RenderRemainder() => RenderRemainder(keepScroll: false);
+
+    /// <summary>The open list's scroll, kept when a reading draws it again.</summary>
+    private ScrollViewer? remainderScroll;
+
+    private void RenderRemainder(bool keepScroll)
     {
+        double scrolled = keepScroll && remainderScroll != null ? remainderScroll.VerticalOffset : 0;
         remainderLayer.Children.Clear();
         remainderList = null;
+        remainderScroll = null;
         if (openRemainder is not { } d || !remainderRows.TryGetValue(d, out var entry) || entry.Trigger.XamlRoot == null) return;
         var (trigger, figures, metric) = entry;
         Rect row, visible;
@@ -364,6 +497,8 @@ internal sealed partial class PanelWindow
         var list = new StackPanel { Padding = new Thickness(9, 5, 9, 5) };
         foreach (var r in figures.Collapsed) list.Children.Add(DetailRow(r, metric, figures.Total, true, RankColor(Display.RankColor.Gray)));
         var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Disabled };
+        remainderScroll = scroll;
+        if (scrolled > 0) scroll.Loaded += (_, _) => scroll.ChangeView(null, scrolled, null, true);
         var surface = RaisedBlock(scroll, 9, new Thickness(0));
         surface.IsHitTestVisible = true;
         surface.Width = frame.Width;

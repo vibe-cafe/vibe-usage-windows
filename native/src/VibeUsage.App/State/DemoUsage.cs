@@ -25,6 +25,12 @@ public enum DemoUsageSet
     None,
     /// <summary>Today's split with the costs scaled to <see cref="DemoScene.Spend"/>.</summary>
     Spend,
+    /// <summary>
+    /// Mac <c>AppearancePanelSample</c>: Codex in the seven hours up to the current one, shares
+    /// 1, 3, 2, 5, 4, 2, 3 of $44.50 and 70.8M (3.375M cached, 120K in, 45K out per share), 666 s of
+    /// active time per share (3.7 h).
+    /// </summary>
+    AppearanceSample,
 }
 
 /// <summary>
@@ -151,6 +157,12 @@ public sealed class DemoUsage(DemoScene scene, DateTimeOffset now, TimeZoneInfo 
     /// <summary>Server-side active time (Mac fixture): explicit for today, about four minutes per dollar elsewhere, AI work 1.4×.</summary>
     public ActivityState Activity(UsageRange range, UsageFilters effective)
     {
+        if (scene.Usage == DemoUsageSet.AppearanceSample)
+        {
+            var hours = SampleHours().Select(h => new ActivityPeriod(h.Start, h.Share * 666, h.Share * 666)).ToList();
+            var sum = new ActivityTime(13_320, 13_320, 1);
+            return new(new ActivityReport(sum, hours, now.AddDays(-1), range.Bounds(now, zone).Start, range.Hourly, zone), false);
+        }
         if (scene.ActivityFails) return new(null, false);
         if (scene.ActivityLoadsForSubscription && effective.Sources.Count > 0) return new(null, true);
         if (scene.Usage != DemoUsageSet.Recent) return new(null, false);
@@ -289,9 +301,47 @@ public sealed class DemoUsage(DemoScene scene, DateTimeOffset now, TimeZoneInfo 
 
     // -- the answer ---------------------------------------------------------------------------
 
+    private static readonly int[] SampleShares = [1, 3, 2, 5, 4, 2, 3];
+
+    /// <summary>The sample's hours: the current one and the six before it.</summary>
+    private IEnumerable<(DateTimeOffset Start, int Share)> SampleHours()
+    {
+        var hour = new DateTimeOffset(now.UtcTicks - now.UtcTicks % TimeSpan.TicksPerHour, TimeSpan.Zero);
+        return SampleShares.Select((share, i) => (hour.AddHours(i + 1 - SampleShares.Length), share));
+    }
+
+    private static readonly JsonObject SampleNames = Names(
+        new() { ["codex"] = "Codex" }, new() { ["Example"] = "Example" }, new(), []);
+
     /// <summary>The backend's answer to a usage read for this scene.</summary>
     public JsonObject Response(UsageQuery query)
     {
+        if (scene.Usage == DemoUsageSet.AppearanceSample)
+        {
+            var sample = new JsonArray();
+            foreach (var (start, share) in SampleHours())
+            {
+                var bucket = Bucket("codex", "Example", "Mac", start, share * 120_000L, share * 45_000L, share * 3_375_000L, 0, 0,
+                    share * 3_540_000L, share * 44.5 / 20);
+                bucket["project"] = "Demo";
+                sample.Add((JsonNode)bucket);
+            }
+            // The classic panel's 活跃时长 adds up the reply's sessions (the new panel reads the active time
+            // series): one per sample hour with the same 666 s a share, 3 h 42 m in all, as on the Mac.
+            var sessions = new JsonArray();
+            foreach (var (start, share) in SampleHours())
+            {
+                string Iso(DateTimeOffset t) => t.ToUniversalTime().ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+                sessions.Add((JsonNode)new JsonObject
+                {
+                    ["source"] = "codex", ["hostname"] = "Mac", ["project"] = "Demo",
+                    ["firstMessageAt"] = Iso(start), ["lastMessageAt"] = Iso(start.AddSeconds(share * 666)),
+                    ["activeSeconds"] = share * 666, ["durationSeconds"] = share * 666,
+                    ["messageCount"] = share * 10, ["userMessageCount"] = share * 5,
+                });
+            }
+            return new JsonObject { ["buckets"] = sample, ["hasAnyData"] = true, ["sessions"] = sessions, ["names"] = SampleNames.DeepClone() };
+        }
         bool recent = scene.Usage == DemoUsageSet.Recent;
         // Mac 63: the 30-day read answers today's split scaled to the scene's spend (none: Token without cost).
         if (recent && scene.ThirtyDaySpend is double spend && query is UsageQuery.Days { Count: 30 })

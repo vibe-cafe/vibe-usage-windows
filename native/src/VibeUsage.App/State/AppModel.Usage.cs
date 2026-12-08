@@ -260,7 +260,7 @@ internal sealed partial class AppModel
         if (query == null || !displayReads.TryGetValue(query, out var read)) return;
         if (shortcut.Activity is { } activity)
         {
-            if (ReceiveActivity(activity, read)) NotifyChanged(usageOnly: true);
+            if (ReceiveActivity(activity, read)) NotifyChanged(PanelArea.UsageData);
             return;
         }
         if (shortcut.Usage is not { } usage) return;
@@ -274,7 +274,7 @@ internal sealed partial class AppModel
             result.Figures(now, zone, filters);
             return result;
         });
-        if (InDisplayContext(shortcut.Context) && Accept(read, usage.Data, prepared) && read.Range == Panel.Range) NotifyChanged(usageOnly: true);
+        if (InDisplayContext(shortcut.Context) && Accept(read, usage.Data, prepared) && read.Range == Panel.Range) NotifyChanged(PanelArea.UsageData);
     }
 
     // -- account ------------------------------------------------------------------------------
@@ -326,15 +326,17 @@ internal sealed partial class AppModel
     // -- reads ----------------------------------------------------------------------------
 
     /// <summary>A usage result from the backend's event or the start-up cache: it counts for the read waiting on it, or the selection.</summary>
-    private void ReceiveUsage(UsageSnapshot? snapshot)
+    /// <returns>Whether the figures took it (the panel then shows it).</returns>
+    private bool ReceiveUsage(UsageSnapshot? snapshot)
     {
-        if (snapshot == null) return;
+        if (snapshot == null) return false;
         var read = ReadForEvent(snapshot.Query, snapshot.Context);
-        if (snapshot.Context != null && read == null) return;
+        if (snapshot.Context != null && read == null) return false;
         waitingForStartupUsage = false;
-        if (read != null) Accept(read, snapshot.Data);
-        else if (Panel.Range.Period == Period.Today && CoversToday(snapshot.Query))
+        if (read != null) return Accept(read, snapshot.Data);
+        if (Panel.Range.Period == Period.Today && CoversToday(snapshot.Query))
             todayTray = (KeyFor(UsageRange.Today, Now), UnfilteredTotal(snapshot.Data, UsageRange.Today));
+        return false;
     }
 
     // Either a rolling day or a read from an earlier midnight covers today.
@@ -439,7 +441,9 @@ internal sealed partial class AppModel
         ShellLog.Write("usage: new day, reading the period again");
         var read = SelectionRead();
         if (!results.ContainsKey(read.Key)) pendingRead = read;
-        ReadUsage(read);
+        // The cards show the new day's wait now, not yesterday's 今天 until the reply: the
+        // panel's clock no longer redraws them (#161), and the Mac clears the old figures too.
+        ReadUsage(read, selectionChanged: true);
     }
 
     private async void ReadUsage(UsageRead read, bool selectionChanged = false)
@@ -448,25 +452,26 @@ internal sealed partial class AppModel
         var filters = RequestActivity(key);
         bool classic = Classic;
         if (classic && IsConfigured) classicRefreshing = read;
-        if (selectionChanged || classic) NotifyChanged(usageOnly: true);
+        // A new selection draws the card for it; the classic panel's refresh only shows it is reading.
+        if (selectionChanged || classic) NotifyChanged(selectionChanged ? PanelArea.Usage : PanelArea.UsageData);
         try
         {
             results.TryGetValue(read.Key, out var current);
             var data = await backend.SelectPeriodAsync(read.Query, filters, current?.ReadId, ContextFor(read), classic);
-            if (!disposed && data != null && Accept(read, data)) NotifyChanged(usageOnly: true);
+            if (!disposed && data != null && Accept(read, data)) NotifyChanged(PanelArea.UsageData);
         }
         catch (Exception ex)
         {
             if (!IsConfigured) return;
             ShellLog.Write($"select_period failed: {(ex is BackendException b ? b.Code : ex.GetType().Name)}");
-            Set(() => Fail(read, ActionError(ex)), usageOnly: true);
+            Set(() => Fail(read, ActionError(ex)), PanelArea.UsageData);
         }
         finally
         {
             if (ReferenceEquals(classicRefreshing, read))
             {
                 classicRefreshing = null;
-                if (!disposed && Classic) NotifyChanged(usageOnly: true);
+                if (!disposed && Classic) NotifyChanged(PanelArea.UsageData);
             }
         }
     }
@@ -480,7 +485,8 @@ internal sealed partial class AppModel
         Panel.Range = range;
         var read = SelectionRead();
         bool cached = results.ContainsKey(read.Key);
-        ShellLog.Write($"usage period {range.Label}{(range.Period == Period.Custom ? " " + range.ChipLabel : "")} cachedUsage={cached} cachedActivity={reports.ContainsKey(ActivityKey(range))} checkingAccount={accountChecks > 0}");
+        // The kind of period only: a custom range's dates are the user's input (no settings values or input in the log).
+        ShellLog.Write($"usage period {range.Label} cachedUsage={cached} cachedActivity={reports.ContainsKey(ActivityKey(range))} checkingAccount={accountChecks > 0}");
         // A result of this period already here shows at once (Mac paints the cached answer with the selection) while it is read again.
         if (cached) shownKey = read.Key;
         else pendingRead = read;
@@ -508,7 +514,7 @@ internal sealed partial class AppModel
         if (Classic || Panel.Hero == hero) return recentUsageMetricSave;
         Panel.Hero = hero;
         recentUsageMetricSave = SaveRecentUsageMetricAsync(recentUsageMetricSave, hero);
-        ShellLog.Write($"usage hero {hero}");
+        ShellLog.Write("usage hero changed"); // a saved setting (recentUsageMetric): not its value
         NotifyChanged(usageOnly: true);
         return recentUsageMetricSave;
     }

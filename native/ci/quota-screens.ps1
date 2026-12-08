@@ -16,7 +16,9 @@ param(
     # Scene ids to take (regex) and to leave out, within those files.
     [string]$Match = '.',
     [string]$Skip = '^$',
-    [string]$Name = 'quota'
+    [string]$Name = 'quota',
+    # The runner and the app in light (Settings → 外观 → 浅色).
+    [switch]$Light
 )
 
 . "$PSScriptRoot/common.ps1"
@@ -26,7 +28,8 @@ $logDir = Join-Path $OutDir "logs-$Name-$Tag"
 New-Item -ItemType Directory -Force -Path $shots, $logDir | Out-Null
 
 Set-Resolution @('1920x1200', '1920x1080')
-Set-DarkTheme
+if ($Light) { Set-RunnerTheme -Light } else { Set-DarkTheme }
+$appearance = if ($Light) { 'light' } else { 'dark' }
 Write-Host "os: $([Environment]::OSVersion.VersionString)"
 
 # The scene list is the app's own: ids and titles from the card's DemoScenes*.cs.
@@ -44,7 +47,7 @@ foreach ($s in $scenes) {
     Stop-App
     $rect = Join-Path $shots "$($s.Id).rect.txt"
     Remove-Item $rect -ErrorAction SilentlyContinue
-    $proc = Start-App @('--fake-backend', '--test-pin', "--test-demo=$($s.Id)", "--test-rect-file=$rect", "--test-log-dir=$logDir")
+    $proc = Start-App @('--fake-backend', '--test-pin', "--test-demo=$($s.Id)", "--test-rect-file=$rect", "--test-log-dir=$logDir", "--test-appearance=$appearance")
     $end = [DateTime]::UtcNow.AddSeconds(15)
     while (-not (Test-Path $rect) -and [DateTime]::UtcNow -lt $end) { Start-Sleep -Milliseconds 200 }
     # The entrance animation, a relayout for the content's height, the tooltip.
@@ -65,6 +68,7 @@ foreach ($s in $scenes) {
     Remove-Item $rect -ErrorAction SilentlyContinue
 }
 Stop-App
+if ($Light) { Set-DarkTheme }
 $manifest | ConvertTo-Json | Set-Content (Join-Path $shots 'scenes.json') -Encoding utf8
 Write-Host "saved $($manifest.Count) of $($scenes.Count)"
 $logs = @('shell.old.log', 'shell.log') | ForEach-Object { Join-Path $logDir $_ } | Where-Object { Test-Path $_ }

@@ -42,6 +42,30 @@ public class DisplayMappingTests
         Assert.Equal((D.Failure.EndpointHttpStatus, 502), (http.LiveFailure!.Value, http.HttpStatus!.Value));
     }
 
+    [Fact]
+    public void ClaudeOpusAndSonnetWindowsBecomeTheMacFields()
+    {
+        var s = Map("""
+            {"provider":"claudeCode","status":{"kind":"ok"},"sevenDay":{"utilization":31},
+             "meters":[{"id":"on-demand","label":"额外","utilization":18}],
+             "modelScopedMeters":[{"id":"Fable","label":"Fable","utilization":12},
+               {"id":"seven_day_opus","label":"Opus","utilization":61,"resetsAt":1800600000,"windowDuration":604800},
+               {"id":"seven_day_sonnet","label":"Sonnet","utilization":9}]}
+            """);
+        Assert.Equal(["Fable"], s.ModelScopedMeters.Select(m => m.Label));
+        Assert.Equal((61, 604_800d), (s.SevenDayOpus!.Utilization, s.SevenDayOpus.WindowSeconds!.Value));
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_800_600_000), s.SevenDayOpus.ResetsAt);
+        Assert.Equal(9, s.SevenDaySonnet!.Utilization);
+        Assert.Equal(["on-demand"], s.Meters.Select(m => m.Id));
+        Assert.Null(s.ExtraUsage);
+
+        var plain = Map("""{"provider":"claudeCode","status":{"kind":"ok"},"sevenDay":{"utilization":31},"modelScopedMeters":[]}""");
+        Assert.Null(plain.SevenDayOpus);
+        Assert.Null(plain.SevenDaySonnet);
+        Assert.Empty(plain.ModelScopedMeters);
+        Assert.Empty(plain.Meters);
+    }
+
     [Theory]
     [InlineData("claudeBinaryNotFound", D.Failure.ClaudeBinaryNotFound)]
     [InlineData("desktopMixedOrganizations", D.Failure.DesktopMixedOrganizations)]
@@ -140,6 +164,41 @@ public class DemoSceneTests
     }
 
     [Fact]
+    public async Task TheAppearancePicturesReadMacAppearancePanelSample()
+    {
+        var (backend, display) = await Load("appearance-sample");
+        using var _ = backend;
+        Assert.Equal([D.Provider.ClaudeCode, D.Provider.Codex, D.Provider.Cursor, D.Provider.Grok], display.Overview.Rows.Select(r => r.Provider));
+        double[] Used(int i) => display.Subscriptions[i].RowWindows.Select(m => Math.Round(m.UsedPercent!.Value)).ToArray();
+        Assert.Equal([64.0, 69.0], Used(0));
+        Assert.Equal(["5h", "7d"], display.Subscriptions[0].RowWindows.Select(m => m.Label));
+        Assert.Equal("Max", display.Subscriptions[0].PlanLabel);
+        Assert.Equal([88.0, 21.0], Used(1));
+        Assert.Equal(("Plus", 2), (display.Subscriptions[1].PlanLabel, display.Subscriptions[1].ResetCreditsCount));
+        Assert.Equal(["mo"], display.Subscriptions[2].RowWindows.Select(m => m.Label));
+        Assert.Equal([59.0], Used(2));
+        Assert.Null(display.Subscriptions[2].PlanLabel);
+        Assert.Equal([12.0], Used(3));
+
+        // 近期消耗: $44.50, 70.8M, 67.5M cached, 3.7 h active, in the seven hours up to now.
+        var scene = DemoScenes.For(new DemoScenario("appearance-sample"));
+        var zone = TimeZoneInfo.Utc;
+        var now = DemoUsage.FixedNow(zone);
+        var usage = new DemoUsage(scene, now, zone);
+        var buckets = usage.Response(new UsageQuery.Days(1))["buckets"]!.AsArray();
+        Assert.Equal(7, buckets.Count);
+        Assert.Equal(44.5, buckets.Sum(b => (double)b!["estimatedCost"]!), 6);
+        Assert.Equal(70_800_000, buckets.Sum(b => (long)b!["totalTokens"]!));
+        Assert.Equal(67_500_000, buckets.Sum(b => (long)b!["cachedInputTokens"]!));
+        // The classic panel's 活跃时长 comes from the sessions: 3 h 42 m too.
+        var sessions = usage.Response(new UsageQuery.Days(1))["sessions"]!.AsArray();
+        Assert.Equal(13_320, sessions.Sum(x => (int)x!["activeSeconds"]!));
+        Assert.Equal("3h 42m", ClassicUsage.Duration(13_320));
+        var activity = usage.Activity(new UsageRange(Period.RollingDay), new UsageFilters()).Report!;
+        Assert.Equal(13_320, activity.Summary!.ActiveSeconds);
+    }
+
+    [Fact]
     public async Task TheMacSampleReadsTheSameOnWindows()
     {
         var (backend, display) = await Load("01");
@@ -155,6 +214,8 @@ public class DemoSceneTests
         var (b2, claude) = await Load("10");
         using var __ = b2;
         Assert.Equal(["5h", "7d", "Fable", "额外"], claude.Subscriptions[0].Rows.Select(m => m.Label));
+        var claudeRaw = (await b2.GetCachedRateLimitsAsync()).Snapshots.Single(q => q.Provider == B.Provider.ClaudeCode);
+        Assert.Equal(["5h", "7d", "额外"], ClassicQuota.Meters(DisplayMapping.Quota(claudeRaw)).Select(m => m.Label));
         var (b3, eight) = await Load("04");
         using var ___ = b3;
         Assert.Equal([D.Provider.ClaudeCode, D.Provider.Codex, D.Provider.Antigravity], eight.Overview.Rows.Select(r => r.Provider));
@@ -168,6 +229,43 @@ public class DemoSceneTests
         var split = cursor.Subscriptions.Single(s => s.Provider == D.Provider.Cursor);
         Assert.Equal(["自家模型 已用 40%", "第三方模型 已用 20%"], QuotaFormat.BreakdownLines(split.Rows[0]));
         Assert.Equal("额外", split.Rows[^1].Label);
+    }
+
+    [Fact]
+    public async Task ClaudeOpusSonnetAndExtraReadLikeTheMacOnBothCards()
+    {
+        var (backend, display) = await Load("win-claude-models");
+        using var _ = backend;
+        var card = display.Subscriptions.Single(s => s.Provider == D.Provider.ClaudeCode);
+        Assert.Equal(["5h", "7d", "Fable", "Opus", "Sonnet", "额外"], card.Rows.Select(m => m.Label));
+        Assert.Equal([53d, 12, 18], card.Rows.Skip(3).Select(m => Math.Round(m.UsedPercent!.Value)));
+        var raw = (await backend.GetCachedRateLimitsAsync()).Snapshots.Single(q => q.Provider == B.Provider.ClaudeCode);
+        Assert.Equal(["5h", "7d", "Opus", "Sonnet", "额外"], ClassicQuota.Meters(DisplayMapping.Quota(raw)).Select(m => m.Label));
+    }
+
+    [Fact]
+    public async Task ACachedWindowPastItsResetReadsLikeALiveOne()
+    {
+        var (backend, display) = await Load("win-claude-cache-reset");
+        using var _ = backend;
+        var card = display.Subscriptions.Single(s => s.Provider == D.Provider.ClaudeCode);
+        Assert.Equal(["5h", "7d"], card.Rows.Select(m => m.Label));
+        Assert.Equal(("已重置，等下次读取", (double?)null), (card.Rows[0].Message, card.Rows[0].Remaining));
+        Assert.Null(card.Rows[1].Message);
+        Assert.Equal(["7d"], card.RowWindows.Select(m => m.Label));
+        // The failed live read stays on the source line (a scene that lost liveFailure would read 「来源：缓存」).
+        Assert.Equal("来源：缓存 · 读取超时", card.SourceNote);
+
+        // Classic (Mac QuotaRow): the cached percentage stays, without the time bar; the hover says it reset.
+        var now = DemoBackend.Find(backend)!.Now;
+        var raw = (await backend.GetCachedRateLimitsAsync()).Snapshots.Single(q => q.Provider == B.Provider.ClaudeCode);
+        var meters = ClassicQuota.Meters(DisplayMapping.Quota(raw)).ToArray();
+        Assert.Equal(["5h", "7d"], meters.Select(m => m.Label));
+        Assert.Equal(64, meters[0].Window.Utilization);
+        Assert.Equal("来源：缓存 · 读取超时", ClassicQuota.Source(DisplayMapping.Quota(raw)));
+        Assert.Null(VibeUsage.App.Panel.ClassicClock.Elapsed(meters[0].Window, now));
+        Assert.NotNull(VibeUsage.App.Panel.ClassicClock.Elapsed(meters[1].Window, now));
+        Assert.Contains("重置  剩余 已重置", VibeUsage.App.Panel.ClassicClock.Tip(meters[0], D.QuotaDisplayMode.Used, now));
     }
 
     [Fact]

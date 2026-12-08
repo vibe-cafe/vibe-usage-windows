@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The shell's pure parts (open and close rules, tray retry, placement,
        click race, launch options, sync label, path markup, display mapping,
-       demo data and scenes, subscription order, the settings window's rules and model, the colour palette), compiled from the app's sources: no WinUI, runs on macOS. -->
+       demo data and scenes, the open's step times and stall watch, subscription order, the settings window's rules and model, the colour palette and the appearance choice), compiled from the app's sources: no WinUI, runs on macOS. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>disable</ImplicitUsings>
@@ -15,21 +15,29 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../src/VibeUsage.App/State/InterfaceStyle.cs" Link="App/InterfaceStyle.cs" />
+    <Compile Include="../../src/VibeUsage.App/State/AppearancePreference.cs" Link="App/AppearancePreference.cs" />
     <EmbeddedResource Include="../../ci/classic-fixture.json" LogicalName="classic-fixture.json" />
     <Compile Include="../../src/VibeUsage.App/Shell/ShellRules.cs" Link="App/ShellRules.cs" />
     <Compile Include="../../src/VibeUsage.App/Shell/LaunchOptions.cs" Link="App/LaunchOptions.cs" />
     <Compile Include="../../src/VibeUsage.App/Shell/TrayToggleGate.cs" Link="App/TrayToggleGate.cs" />
     <Compile Include="../../src/VibeUsage.App/Shell/OpeningFrame.cs" Link="App/OpeningFrame.cs" />
+    <Compile Include="../../src/VibeUsage.App/Shell/StepTimes.cs" Link="App/StepTimes.cs" />
+    <Compile Include="../../src/VibeUsage.App/Shell/UiStallWatch.cs" Link="App/UiStallWatch.cs" />
     <Compile Include="../../src/VibeUsage.App/Shell/PanelMotion.cs" Link="App/PanelMotion.cs" />
     <Compile Include="../../src/VibeUsage.App/Shell/PanelWindowRegion.cs" Link="App/PanelWindowRegion.cs" />
     <Compile Include="../../src/VibeUsage.App/Shell/Win32.cs" Link="App/Win32.cs" />
     <Compile Include="../../src/VibeUsage.App/Shell/PanelPlacement.cs" Link="App/PanelPlacement.cs" />
     <Compile Include="../../src/VibeUsage.App/Panel/SyncLabel.cs" Link="App/SyncLabel.cs" />
+    <Compile Include="../../src/VibeUsage.App/Panel/QuotaClock.cs" Link="App/QuotaClock.cs" />
+    <Compile Include="../../src/VibeUsage.App/Panel/ClassicClock.cs" Link="App/ClassicClock.cs" />
+    <Compile Include="../../src/VibeUsage.App/Panel/FocusKeys.cs" Link="App/FocusKeys.cs" />
     <Compile Include="../../src/VibeUsage.App/Panel/UsageNumberRoll.cs" Link="App/UsageNumberRoll.cs" />
     <Compile Include="../../src/VibeUsage.App/Panel/PanelWindow.Commands.cs" Link="App/PanelWindow.Commands.cs" />
     <Compile Include="../../src/VibeUsage.App/Panel/PathMarkup.cs" Link="App/PathMarkup.cs" />
     <Compile Include="../../src/VibeUsage.App/Panel/ProviderMarks.cs" Link="App/ProviderMarks.cs" />
     <Compile Include="../../src/VibeUsage.App/Panel/Palette.cs" Link="App/Palette.cs" />
+    <Compile Include="../../src/VibeUsage.App/Panel/ClassicPalette.cs" Link="App/ClassicPalette.cs" />
+    <Compile Include="../../src/VibeUsage.App/Panel/CjkText.cs" Link="App/CjkText.cs" />
     <Compile Include="../../src/VibeUsage.App/State/DisplayMapping.cs" Link="App/DisplayMapping.cs" />
     <Compile Include="../../src/VibeUsage.App/State/DemoBackend.cs" Link="App/DemoBackend.cs" />
     <Compile Include="../../src/VibeUsage.App/State/DemoScenes*.cs" Link="App/%(Filename)%(Extension)" />

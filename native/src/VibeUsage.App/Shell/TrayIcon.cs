@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
@@ -53,6 +54,8 @@ internal sealed partial class TrayIcon : IDisposable
     public event Action<bool>? OpenRequested;           // activate
     public event Action? QuitRequested;
     public event Action? SessionEnding;
+    /// <summary>Windows broadcast 「ImmersiveColorSet」: the app or taskbar mode may have changed.</summary>
+    public event Action? ThemeChanged;
 
     /// <param name="simulatedFailures">CI only: report this many adds as failed without calling Shell_NotifyIcon.</param>
     public TrayIcon(int simulatedFailures = 0)
@@ -94,8 +97,12 @@ internal sealed partial class TrayIcon : IDisposable
         Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, ref nid);
     }
 
+    /// <summary>A rectangle query taking longer is logged (#158); it normally takes a few milliseconds.</summary>
+    private const double SlowRectMs = 200;
+
     /// <summary>The icon's rectangle (physical px), or null when Windows can't tell (e.g. hidden in a closed overflow).</summary>
-    public Win32.RECT? TryGetIconRect()
+    /// <param name="caller">Where it is asked from, for the slow-call line.</param>
+    public Win32.RECT? TryGetIconRect(string caller)
     {
         if (!added) return null;
         var id = new Win32.NOTIFYICONIDENTIFIER
@@ -104,7 +111,12 @@ internal sealed partial class TrayIcon : IDisposable
             hWnd = Hwnd,
             uID = IconId,
         };
-        return Win32.Shell_NotifyIconGetRect(ref id, out var r) == 0 && r.Width > 0 && r.Height > 0 ? r : null;
+        // A call into Explorer on the UI thread: log it when slow (#158).
+        long started = Stopwatch.GetTimestamp();
+        int hr = Win32.Shell_NotifyIconGetRect(ref id, out var r);
+        double tookMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        if (tookMs > SlowRectMs) ShellLog.Write($"tray icon rect slow: Shell_NotifyIconGetRect took {tookMs:F0} ms hr=0x{hr:X8} from={caller}");
+        return hr == 0 && r.Width > 0 && r.Height > 0 ? r : null;
     }
 
     // -- adding, with retry -----------------------------------------------------------------
@@ -253,7 +265,7 @@ internal sealed partial class TrayIcon : IDisposable
             return (anchor.X, anchor.Y, Win32.TPM_BOTTOMALIGN | Win32.TPM_LEFTALIGN, default);
         var m = mi.rcMonitor;
         var w = mi.rcWork;
-        var iconRect = TryGetIconRect();
+        var iconRect = TryGetIconRect("menu");
         uint horizontal = Win32.GetSystemMetrics(Win32.SM_MENUDROPALIGNMENT) != 0 ? Win32.TPM_RIGHTALIGN : Win32.TPM_LEFTALIGN;
         switch (edge)
         {
@@ -345,8 +357,12 @@ internal sealed partial class TrayIcon : IDisposable
                     RefreshIcon(msg == Win32.WM_DPICHANGED ? "dpi" : "display");
                     break;
                 case Win32.WM_SETTINGCHANGE:
-                    RefreshIcon(lParam != IntPtr.Zero && Marshal.PtrToStringUni(lParam) == "ImmersiveColorSet" ? "theme" : "settings");
+                {
+                    bool theme = lParam != IntPtr.Zero && Marshal.PtrToStringUni(lParam) == "ImmersiveColorSet";
+                    RefreshIcon(theme ? "theme" : "settings");
+                    if (theme) ThemeChanged?.Invoke();
                     break;
+                }
                 case Win32.WM_QUERYENDSESSION:
                     return 1;
                 case Win32.WM_ENDSESSION when wParam != IntPtr.Zero:
@@ -394,15 +410,42 @@ internal sealed partial class TrayIcon : IDisposable
         if (Hwnd != IntPtr.Zero) Win32.DestroyWindow(Hwnd);
     }
 
+    /// <summary>The right-click menu in the app's appearance (Settings → 外观), not only the system's app mode.</summary>
+    public void SetMenuAppearance(bool light) => DarkMenus.SetMode(light ? DarkMenus.ForceLight : DarkMenus.ForceDark);
+
     /// <summary>
     /// Classic Win32 menus are light-only unless the process opts in to dark
     /// mode through uxtheme's unnamed exports (ordinals 133/135/136). They are
     /// undocumented but used by many shipping apps; on any failure the menu
-    /// stays light. With "AllowDark" the menu follows the apps theme.
+    /// stays light. "AllowDark" follows the system's app mode until the app's
+    /// own appearance is known; then ForceDark / ForceLight follow that.
     /// </summary>
     private static unsafe class DarkMenus
     {
+        public const int AllowDark = 1, ForceDark = 2, ForceLight = 3;
         private static IntPtr flush;
+        private static IntPtr setPreferredAppMode;
+
+        /// <summary>Logs only whether the menu took the app's appearance, never which one.</summary>
+        public static void SetMode(int mode)
+        {
+            try
+            {
+                if (setPreferredAppMode == IntPtr.Zero)
+                {
+                    ShellLog.Write("tray: menu appearance unavailable (" +
+                        (Environment.OSVersion.Version.Build < 18362 ? "Windows build below 18362" : "uxtheme entry missing") + ")");
+                    return;
+                }
+                ((delegate* unmanaged<int, int>)setPreferredAppMode)(mode);
+                Refresh();
+                ShellLog.Write("tray: menu appearance applied");
+            }
+            catch (Exception ex)
+            {
+                ShellLog.Write("tray: menu appearance unavailable " + ex.Message);
+            }
+        }
 
         public static void Enable(IntPtr hwnd)
         {
@@ -412,10 +455,10 @@ internal sealed partial class TrayIcon : IDisposable
                 var ux = Win32.LoadLibraryW("uxtheme.dll");
                 if (ux == IntPtr.Zero) return;
                 var allowForWindow = Win32.GetProcAddressOrdinal(ux, 133);
-                var setPreferredAppMode = Win32.GetProcAddressOrdinal(ux, 135);
+                setPreferredAppMode = Win32.GetProcAddressOrdinal(ux, 135);
                 flush = Win32.GetProcAddressOrdinal(ux, 136);
                 if (setPreferredAppMode != IntPtr.Zero)
-                    ((delegate* unmanaged<int, int>)setPreferredAppMode)(1); // AllowDark
+                    ((delegate* unmanaged<int, int>)setPreferredAppMode)(AllowDark);
                 if (allowForWindow != IntPtr.Zero && hwnd != IntPtr.Zero)
                     ((delegate* unmanaged<IntPtr, int, int>)allowForWindow)(hwnd, 1);
                 Refresh();

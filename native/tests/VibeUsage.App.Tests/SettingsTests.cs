@@ -275,7 +275,7 @@ public class SettingsModelTests
     [Fact]
     public void HidingTheQuotaSectionWritesOneSettingAndDropsThePickedSubscription()
     {
-        var (app, settings, sent) = Start("appearance");
+        var (app, settings, sent) = Start("appearance-picker");
         Assert.True(app.ShowQuotaSection);
         // An open panel with Codex picked: its active time is read for Codex alone.
         app.PanelOpening();
@@ -302,9 +302,26 @@ public class SettingsModelTests
     }
 
     [Fact]
+    public void ChoosingAnAppearanceRedrawsTheWindowsAndSendsNothing()
+    {
+        var (app, _, sent) = Start("appearance-picker");
+        int changes = 0;
+        app.Changed += () => changes++;
+        bool repainted = false;
+        app.Appearance.Changed += () => repainted = true;
+        app.ChangeAppearance(AppearanceMode.Light);
+        Assert.Equal(AppearanceMode.Light, app.Appearance.Mode);
+        Assert.True(app.Appearance.Light);
+        Assert.True(repainted);
+        Assert.True(changes > 0);
+        Thread.Sleep(50);
+        Assert.Empty(sent);
+    }
+
+    [Fact]
     public void TheAppearancePageReadsNothing()
     {
-        var (_, settings, sent) = Start("appearance");
+        var (_, settings, sent) = Start("appearance-picker");
         settings.Shown(new SettingsDestination.OnPage(SettingsPage.Appearance));
         Assert.Equal(SettingsPage.Appearance, settings.Page);
         Thread.Sleep(50);

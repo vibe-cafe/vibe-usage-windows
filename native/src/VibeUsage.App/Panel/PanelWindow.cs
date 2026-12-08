@@ -18,7 +18,8 @@ namespace VibeUsage.App.Panel;
 /// The tray panel window: the Mac new panel's container (<c>ModernPanelView</c>):
 /// the header on top and the footer stay put, the cards between them
 /// take their natural height and scroll when the screen is too short; 520 DIP
-/// wide; dark only. Window behaviour (where, when it opens and closes) is in
+/// wide; light or dark as Settings → 外观 says, in either style. Window
+/// behaviour (where, when it opens and closes) is in
 /// <see cref="FlyoutController"/>; this class only draws and reports.
 /// No title bar, not resizable, not in the taskbar or Alt+Tab, always on top
 /// while shown, with rounded corners and the Mac panel's faint edge.
@@ -45,7 +46,7 @@ internal sealed partial class PanelWindow : Window
     public bool AllowClose { get; set; }
 
     public event Action? ContentHeightChanged;
-    public event Action<bool>? DetailsToggled;
+    public event Action<DisclosureKind, bool>? DetailsToggled;
     public event Action<Settings.SettingsDestination>? SettingsRequested;
 
     public PanelWindow(AppModel model, LaunchOptions options)
@@ -96,7 +97,7 @@ internal sealed partial class PanelWindow : Window
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => DismissRemainder(e.GetCurrentPoint(root).Position)), true);
         root.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => DismissClassicFilter(e.OriginalSource as DependencyObject)), true);
         root.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => TrackQuotaHover(e.GetCurrentPoint(root).Position)), true);
-        // Leaving the window straight from a row (after a click or the 30 s redraw rebuilt it) puts its light and
+        // Leaving the window straight from a row (after a click or a backend event rebuilt it) puts its light and
         // popover away: the root's own exit, or any exit reported outside the root, is the window's; another
         // child's exit, bubbled up from inside, is checked against the lit row.
         root.AddHandler(UIElement.PointerExitedEvent, new PointerEventHandler((_, e) =>
@@ -121,6 +122,7 @@ internal sealed partial class PanelWindow : Window
             if (!e.IsIntermediate && scroller.VerticalOffset > 0) Note("scroll", $"offset={scroller.VerticalOffset:0}");
         };
         root.SizeChanged += (_, _) => { if (tooltip != null) PlaceTooltip(); };
+        root.LayoutUpdated += (_, _) => FollowUsageFloat();
 
         Hwnd = WindowNative.GetWindowHandle(this);
         var presenter = OverlappedPresenter.Create();
@@ -143,7 +145,7 @@ internal sealed partial class PanelWindow : Window
         Closed += (_, _) => StopPop();
 
         ApplyUsageScene();
-        model.PanelChanged += Render;
+        model.PanelChanged += Refresh;
         Render();
     }
 
@@ -158,16 +160,19 @@ internal sealed partial class PanelWindow : Window
         // The box folding away still sits in 近期消耗 until the animation ends (its margin included).
         if (retainDetails && !model.Panel.DetailsExpanded && detailParent != null)
             height -= detailHost.DesiredSize.Height;
+        // 「其余 N 个」 opening or closing: the box's height at the end, not the one on screen.
+        height += FoldPendingHeight;
         return Math.Ceiling(height);
     }
 
     // Render creates a new header and the main cards. Their hosts keep the
     // previous open's size, so check the current children after arrangement.
-    // Even a usage-only refresh replaces the 近期消耗 card (the first after
-    // the fixed ones), so it identifies the version of the tree that passed
-    // this layout check. With 「显示订阅配额」 off there may be no card
-    // before it. The classic panel rebuilds every card each time: its
-    // second (or only) card.
+    // A usage-only redraw replaces the 近期消耗 card (the first after the
+    // fixed ones), so it identifies the version of the tree that passed this
+    // layout check; a reading changes that card in place (#163), which this
+    // check does not see (at worst the frame is a reading late). With
+    // 「显示订阅配额」 off there may be no card before it. A full classic
+    // redraw rebuilds every card: its second (or only) card.
     public UIElement? ArrangedOpeningCard
     {
         get
@@ -178,6 +183,17 @@ internal sealed partial class PanelWindow : Window
                 if (cards.Children[i].ActualSize.Y <= 0) return null;
             return cards.Children[index];
         }
+    }
+
+    /// <summary>What <see cref="ArrangedOpeningCard"/> looks at, for the log when an open falls back.</summary>
+    public string OpeningCardState()
+    {
+        int index = model.Classic ? Math.Min(1, cards.Children.Count - 1) : fixedCards;
+        var heights = new List<string>();
+        for (int i = 0; i < cards.Children.Count && i <= index; i++) heights.Add(cards.Children[i].ActualSize.Y.ToString("0"));
+        string header = headerHost.Children.Count > 0 ? headerHost.Children[0].ActualSize.Y.ToString("0") : "none";
+        return $"arranged={ArrangedOpeningCard != null} header={header} index={index} cards={cards.Children.Count} heights=[{string.Join(",", heights)}] " +
+               $"root={root.ActualSize.Y:0} loaded={root.IsLoaded}";
     }
 
     /// <summary>
@@ -191,8 +207,9 @@ internal sealed partial class PanelWindow : Window
         focusKey = null;
         hoveredQuotaRow = null;
         quotaFloat = null;
+        quotaSummary = null;
         quotaHoverByKeyboard = false;
-        quotaFoldOpen = false;
+        ResetFold();
         hoveredFigure = null;
         hoveredSlot = null;
         bool scrollEnd = false;
@@ -244,8 +261,9 @@ internal sealed partial class PanelWindow : Window
     }
 
     /// <summary>
-    /// 「N 分钟前同步」 and the quota pace move on while the panel is up (Mac:
-    /// TimelineView every 30 s); past midnight the model reads the selected period again once.
+    /// 「N 分钟前同步」 and the quota pace move on while the panel is up, every
+    /// 30 s from the open (Mac: TimelineView every 30 s on the sync line and on
+    /// 订阅配额); past midnight the model reads the selected period again once.
     /// </summary>
     private void StartClock()
     {
@@ -253,14 +271,48 @@ internal sealed partial class PanelWindow : Window
         {
             clock = DispatcherQueue.CreateTimer();
             clock.Interval = TimeSpan.FromSeconds(30);
-            // Keep date controls mounted while the user is editing in either panel.
             clock.Tick += (_, _) =>
             {
                 model.PanelClockTick();
-                if (!model.Panel.FilterMenuOpen && !editingClassicDates) Render();
+                MoveWithClock();
             };
         }
         clock.Start();
+    }
+
+    /// <summary>
+    /// A tick of the panel's clock. The modern panel changes words and the bars'
+    /// triangles in place and replaces no control, so the keyboard, Narrator, a
+    /// pointer on a row, its popover and a moving disclosure carry on (#161);
+    /// 近期消耗 is not on the clock, as on the Mac. When 订阅配额's shape changed
+    /// (a window passed its reset, a pace alert came or went) the card takes the
+    /// change as for a new reading (<see cref="RefreshQuotaCard"/>: rows change
+    /// in place, only a new frame draws the card again), but not under an open
+    /// filter menu, whose date fields keep what is being typed (the next tick
+    /// tries again).
+    /// The classic panel changes its words and bars in place the same way
+    /// (<see cref="ClassicClockTick"/>); when its usage part moved on to a new hour,
+    /// that part alone is drawn again (the header, quotas and footer stay, with a
+    /// hover line up on a meter). Past midnight, signed in, the model reads the
+    /// selected period again as a new selection (<see cref="AppModel.PanelClockTick"/>),
+    /// which draws the whole classic panel.
+    /// </summary>
+    private void MoveWithClock()
+    {
+        var now = model.Now;
+        if (model.Classic)
+        {
+            // Keep date controls mounted while the user is editing them (the next tick tries again).
+            if (ClassicClockTick(now) || model.Panel.FilterMenuOpen || editingClassicDates) return;
+            ShellLog.Write("panel clock: classic usage moved on, drawing the usage part again");
+            RefreshClassicUsage();
+            return;
+        }
+        // A new sync state between ticks, which its own event redraws anyway: the footer takes it in place.
+        if (!SyncClockTick(now)) RefreshFooter();
+        if (QuotaClockTick(now) || model.Panel.FilterMenuOpen) return;
+        ShellLog.Write("panel clock: 订阅配额 changed shape");
+        RefreshQuotaCard();
     }
 
     /// <summary>
