@@ -1,11 +1,12 @@
 # Saves the settings window at original size (PrintWindow) for every state
 # in src/VibeUsage.App/State/DemoSettings.cs: the whole window with its title
 # bar, and the client area beside the Mac new-style render of the same state
-# (vibe-usage-app SettingsRenderTests, 「modern-<id>.png」, when -MacDir has
-# it) for the side-by-side comparison. With -Light: the runner and the app in
-# light, the states the Mac renders in light (renderLightSettings, named in
-# Chinese, see $lightNames), beside those. One app start per state, on the
-# in-memory fake backend: no network, no credentials, no user data.
+# (vibe-usage-app SettingsRenderTests, 「modern-<id>.png」, or the name in
+# $darkNames, when -MacDir has it) for the side-by-side comparison. With
+# -Light: the runner and the app in light, the states the Mac renders in light
+# (renderLightSettings, named in Chinese, see $lightNames), beside those. One
+# app start per state, on the in-memory fake backend: no network, no
+# credentials, no user data.
 # Runner only (see common.ps1).
 param(
     [Parameter(Mandatory = $true)][string]$AppDir,
@@ -30,6 +31,9 @@ $lightNames = @{
     'quotas-cursor' = '订阅配额-展开Cursor'; 'quotas-menu' = '订阅配额-下拉菜单'; 'sync' = '数据同步'; 'sync-error' = '数据同步-出错'
     'directories-roots' = '数据目录'; 'about' = '关于'
 }
+# Dark states the Mac renders under another name (renderEveryPageInBothStyles): the picker with
+# 经典 chosen is its classic Settings, as 外观-皮肤关闭选了经典 is in light.
+$darkNames = @{ 'appearance-picker-classic' = 'classic-appearance-picker' }
 New-Item -ItemType Directory -Force -Path $shots, $client, $compare, $logDir | Out-Null
 
 Set-Resolution @('1920x1200', '1920x1080')
@@ -126,7 +130,8 @@ foreach ($s in $scenes) {
         Write-Host "::error::the settings caption needs a visible plate and title with centers within one physical pixel"
         $failed++
     }
-    $mac = if (-not $MacDir) { '' } elseif ($Light) { Join-Path $MacDir "$($lightNames[$s.Id]).png" } else { Join-Path $MacDir "modern-$($s.Id).png" }
+    $mac = if (-not $MacDir) { '' } elseif ($Light) { Join-Path $MacDir "$($lightNames[$s.Id]).png" }
+        elseif ($darkNames.ContainsKey($s.Id)) { Join-Path $MacDir "$($darkNames[$s.Id]).png" } else { Join-Path $MacDir "modern-$($s.Id).png" }
     $compared = $false
     if ($mac -and (Test-Path $mac)) {
         Compose $mac (Join-Path $client $file) (Join-Path $compare $file) $s.Title
