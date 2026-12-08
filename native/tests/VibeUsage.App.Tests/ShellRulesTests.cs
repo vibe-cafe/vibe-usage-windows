@@ -82,9 +82,26 @@ public class DismissPolicyTests
     }
 
     [Fact]
+    public void ATrayOpenClosesBeforeShowingOnlyWhenTheForegroundMovedAway()
+    {
+        // In front all along: the taskbar, or another shell's tray, however slow the open (no time goes in).
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Shell_TrayWnd", false));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "RetroBar.Taskbar", false));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false));
+        // Moved to another program or the desktop: closes.
+        Assert.Equal("foreground-changed fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(true, "Notepad", false));
+        Assert.Equal("foreground-changed fg=Progman", DismissPolicy.ClickedAwayBeforeShow(true, "Progman", false));
+        // Moved within the tray (the 「^」 overflow closing, the taskbar) or to the panel's own popups: stays.
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "NotifyIconOverflowWindow", false));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "Shell_TrayWnd", false));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "Microsoft.UI.Content.PopupWindowSiteBridge", true));
+    }
+
+    [Fact]
     public void APressBackInTheWindowThatKeptTheForegroundCloses()
     {
-        // The panel was opened by a start, not by a click in that program: any press there is the user going back.
+        // The panel shows with that program in front (a refused start, or an open that takes no foreground),
+        // not opened by a click in it: any press there is the user going back.
         Assert.Equal("foreground-app-pressed fg=Notepad", DismissPolicy.HideReason(DismissSignal.ForegroundAppPressed, "Notepad", 50, false));
         Assert.Equal("foreground-app-pressed fg=Notepad", DismissPolicy.HideReason(DismissSignal.ForegroundAppPressed, "Notepad", 600, false));
         Assert.Null(DismissPolicy.HideReason(DismissSignal.ForegroundAppPressed, "Shell_TrayWnd", 100, false));

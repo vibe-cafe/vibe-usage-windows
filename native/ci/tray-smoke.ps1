@@ -302,29 +302,43 @@ Focus-Form
 New-LogLines | Out-Null
 
 # B3: the click away lands before the panel shows (found in the VM at 40-70 ms: the panel came up over
-# the other window, in front by then, and nothing closed it). A click on the icon, then on the form a few
-# tens of ms later: the panel ends closed, not left up over the form (its window not shown).
-function Press-At([int]$X, [int]$Y) {
-    Move-Cursor $X $Y
-    [VuNative]::mouse_event(0x02, 0, 0, 0, [UIntPtr]::Zero)
-    Start-Sleep -Milliseconds 20
-    [VuNative]::mouse_event(0x04, 0, 0, 0, [UIntPtr]::Zero)
+# the other window, in front by then, and nothing closed it). A press on the icon, then on the form a few
+# ms later, with no waits between (the hooks are up 45-60 ms into the open, so a press after them is the
+# old foreground hook's): each try ends closed, its window not shown, and at least one closes through the
+# open's own check ("foreground went to ... before the panel showed"). Each try prints which path closed it.
+# A move and a press in one real input event, then the release: no wait between (Move-Cursor waits 30 ms).
+function Press-Now([int]$X, [int]$Y) {
+    $v = [System.Windows.Forms.SystemInformation]::VirtualScreen
+    $nx = [int][Math]::Round(($X - $v.Left) * 65535.0 / ($v.Width - 1))
+    $ny = [int][Math]::Round(($Y - $v.Top) * 65535.0 / ($v.Height - 1))
+    # MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK | MOUSEEVENTF_LEFTDOWN, then LEFTUP
+    [VuNative]::mouse_event(0xC003, $nx, $ny, 0, [UIntPtr]::Zero)
+    [VuNative]::mouse_event(0x0004, 0, 0, 0, [UIntPtr]::Zero)
 }
-Press-At $ix $iy
-Press-At $fx $fy
-Pump 2500
-$l = New-LogLines
-$panelEvents = @($l | Where-Object { $_ -match 'show source=|hide reason=' })
-$lastPanelEvent = $panelEvents | Select-Object -Last 1
-$panelHwnd = (Read-Numbers $rectFile) | Select-Object -First 1
-$panelUp = [bool]($panelHwnd -and ([VuNative]::VisibleWindows($proc.Id) -contains $panelHwnd))
-Add-Result 'B3 点托盘后几十毫秒内点别的窗口：面板最终收起，不留在那个窗口上面' (
-    (Any $l 'tray select .*-> Open') -and $lastPanelEvent -and $lastPanelEvent -match 'hide reason=' -and -not $panelUp) (
-    $l + "panel window shown at the end: $panelUp")
-Save-Screen (Join-Path $OutDir "$Tag-click-away.png")
-if ($panelUp) { Click $ix $iy; Pump 1000 }
-Focus-Form
-New-LogLines | Out-Null
+$clickAway = @()
+foreach ($gap in 15, 25, 35) {
+    Press-Now $ix $iy
+    $gapTimer = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($gapTimer.ElapsedMilliseconds -lt $gap) { }
+    Press-Now $fx $fy
+    [System.Windows.Forms.Application]::DoEvents()
+    Pump 2500
+    $l = New-LogLines
+    $lastPanelEvent = @($l | Where-Object { $_ -match 'show source=|hide reason=' }) | Select-Object -Last 1
+    $panelHwnd = (Read-Numbers $rectFile) | Select-Object -First 1
+    $panelUp = [bool]($panelHwnd -and ([VuNative]::VisibleWindows($proc.Id) -contains $panelHwnd))
+    $closedBy = if (Any $l 'before the panel showed') { 'the open''s own check' }
+        elseif (Any $l 'hide reason=foreground-changed') { 'the foreground hook' }
+        elseif (Any $l 'hide reason=foreground-app-pressed') { 'the press in the program in front' }
+        else { 'nothing' }
+    $clickAway += [pscustomobject]@{ Gap = $gap; Opened = (Any $l 'tray select .*-> Open'); Closed = [bool]($lastPanelEvent -and $lastPanelEvent -match 'hide reason=' -and -not $panelUp); Early = ($closedBy -eq 'the open''s own check'); Path = $closedBy; Lines = $l }
+    if ($panelUp) { Click $ix $iy; Pump 1000 }
+    Focus-Form
+    New-LogLines | Out-Null
+}
+Add-Result 'B3 点托盘后几毫秒到几十毫秒内点别的窗口：每次面板最终都收起，至少一次在显示前就收起' (
+    @($clickAway | Where-Object { -not ($_.Opened -and $_.Closed) }).Count -eq 0 -and @($clickAway | Where-Object { $_.Early }).Count -ge 1) (
+    @($clickAway | ForEach-Object { "gap $($_.Gap) ms: opened=$($_.Opened) closed=$($_.Closed) by $($_.Path)" }) + @($clickAway | ForEach-Object { $_.Lines }))
 
 # TB: the taskbar is already the foreground after a tray open; a click on its empty part closes.
 $tbx = [int]($bounds.Left + $bounds.Width * 0.70)

@@ -31,9 +31,15 @@ namespace VibeUsage.App.Shell;
 ///    an empty part of it changes nothing there. While open, two more
 ///    out-of-context hooks limited to the taskbar's process (Explorer) watch
 ///    mouse capture starting and focus moving inside the taskbar.
-/// 4. When Windows refuses the foreground on a start, a fourth hook watches
-///    mouse captures in the program that stayed in front, so clicking back
-///    into it still closes the panel.
+/// 4. When the panel shows with another program's window in front (Windows
+///    refused the foreground on a start, or an open that takes none found it
+///    there), a fourth hook watches mouse captures in that program, so clicking
+///    back into it still closes the panel. Explorer (the taskbar, the desktop,
+///    its folder windows) and our own windows have their own rules; a click
+///    that starts no capture there goes unseen.
+/// 4a. A tray open whose foreground changed before the panel showed (a click
+///    elsewhere within the open's first steps, before the hooks) closes then,
+///    still cloaked.
 /// 5. The click that opened the panel can still land on the taskbar or the
 ///    「^」 overflow; <see cref="DismissPolicy"/> gives it a short grace.
 /// 6. Click race on the icon: <see cref="TrayToggleGate"/>.
@@ -71,6 +77,8 @@ internal sealed partial class FlyoutController : IDisposable
     private uint shownAtTick;
     private Win32.POINT? anchor;
     private bool openedFromOverflow;
+    /// <summary>The window in front when this open began (for a tray click, the tray's host).</summary>
+    private IntPtr openedWith;
     private readonly PanelMotion motion;
     private bool ticking;
     private PanelLayout layout;
@@ -258,6 +266,7 @@ internal sealed partial class FlyoutController : IDisposable
             return;
         }
 
+        openedWith = Win32.GetForegroundWindow();
         // Each step's time on the UI thread, logged when one or all of them are slow (#158).
         var steps = new StepTimes(step => openPhase = "open step " + step);
         steps.Begin("overflow");
@@ -305,19 +314,20 @@ internal sealed partial class FlyoutController : IDisposable
     }
 
     /// <summary>
-    /// A tray click leaves the taskbar (or the 「^」 overflow) in front. Another window in front by
-    /// the time the open is set up was clicked between the icon and here: the user went elsewhere
-    /// before the panel could show. The hooks only see what comes after them (InstallHooks, during
-    /// the open), so a click within the open's first steps would leave the panel up over that window
-    /// with no foreground change left to close it; it closes now, still cloaked, so it never shows.
+    /// The window in front changed while a tray open was set up: the user clicked elsewhere before
+    /// the panel could show. The hooks only see what comes after them (InstallHooks, during the
+    /// open), so a click within the open's first steps would leave the panel up over that window with
+    /// no foreground change left to close it; it closes now, still cloaked, so it never shows.
+    /// Whatever was in front when the open began stays fine however long the open took (a slow
+    /// machine, a busy UI thread), as does another shell's tray (<see cref="DismissPolicy.ClickedAwayBeforeShow"/>).
     /// </summary>
     private void CloseIfClickedAway()
     {
         if (!visible || options.Pin) return;
         var fg = Win32.GetForegroundWindow();
-        if (fg == IntPtr.Zero || fg == panel.Hwnd) return;
+        if (fg == IntPtr.Zero) return;
         string cls = Win32.ClassName(fg);
-        var reason = DismissPolicy.HideReason(DismissSignal.ForegroundChanged, cls, Now - shownAt, IsOwnTransient(fg), openedFromOverflow);
+        var reason = DismissPolicy.ClickedAwayBeforeShow(fg != openedWith, cls, fg == panel.Hwnd || IsOwnTransient(fg));
         if (reason == null) return;
         ShellLog.Write($"foreground went to {cls} before the panel showed");
         Hide(reason, cls);
