@@ -26,6 +26,11 @@ public enum DemoUsageSet
     /// <summary>Today's split with the costs scaled to <see cref="DemoScene.Spend"/>.</summary>
     Spend,
     /// <summary>
+    /// Mac <c>PanelUsage.billion</c> (vibe-usage-app#298): 1.05B, GPT-6.2 Sol 924M (88%), Astra 63M (6%),
+    /// DeepSeek 31.5M (3%) and four more of 31.5M together (3%); ZCode's 4M reads 「&lt;0.01B」 in the tool card.
+    /// </summary>
+    Billion,
+    /// <summary>
     /// Mac <c>AppearancePanelSample</c>: Codex in the seven hours up to the current one, shares
     /// 1, 3, 2, 5, 4, 2, 3 of $44.50 and 70.8M (3.375M cached, 120K in, 45K out per share), 666 s of
     /// active time per share (3.7 h).
@@ -221,6 +226,16 @@ public sealed class DemoUsage(DemoScene scene, DateTimeOffset now, TimeZoneInfo 
             new("cursor", "gemini-3.5-pro", "MacBook-Pro", 21.6, 7.90),
         ],
         DemoUsageSet.Many => ManyLines(),
+        DemoUsageSet.Billion =>
+        [
+            new("codex", "gpt-6.2-sol", "MacBook-Pro", 924, 520),
+            new("codex", "gpt-6.2-astra", "MacBook-Pro", 63, 41),
+            new("opencode", "deepseek-v4", "Mac-Studio", 31.5, 6.30),
+            new("kimi-code", "kimi-k3", "Mac-Studio", 12, 3.60),
+            new("zcode", "glm-5.1", "Mac-mini", 4, 0.80),
+            new("opencode", "qwen4-coder", "Mac-mini", 6, 1.20),
+            new("opencode", "minimax-m3", "Mac-Studio", 9.5, 2.40),
+        ],
         DemoUsageSet.Spend => TodayLines("claude-opus-5-5").Select(l => l with { Cost = l.Cost * scene.Spend / 41.20 }).ToArray(),
         _ => [],
     };

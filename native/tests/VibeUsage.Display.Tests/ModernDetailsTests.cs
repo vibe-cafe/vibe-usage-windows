@@ -84,10 +84,12 @@ public class ModernDetailsTests
             new[] { 924_000_000, 63_000_000, 31_500_000, 31_500_000.0 }.Select(v => DetailsFormat.Value(v, Metric.Tokens, total)));
         // B: a total that rounds to 1000M opens it; two decimals under 10B, one from there, none for a figure from 100B up.
         // M and K the same way.
-        Assert.Equal(["999M", "1.00B", "9.99B", "10.0B", "120B", "2.50M", "9.99M", "10.0M", "999", "1.00K"],
-            new[] { 999_499_999, 999_500_000, 9_994_000_000, 9_995_000_000, 120_000_000_000, 2_500_000, 9_994_000, 9_996_000, 999, 999.5 }
+        Assert.Equal(["999M", "1.00B", "9.99B", "10.0B", "120B", "2.50M", "9.99M", "9.99M", "10.0M", "10.0M", "999", "1.00K", "9.99K", "10.0K"],
+            new[] { 999_499_999, 999_500_000, 9_994_000_000, 9_995_000_000, 120_000_000_000, 2_500_000, 9_994_000, 9_994_999, 9_995_000,
+                9_996_000, 999, 999.5, 9_994, 9_995 }
                 .Select(t => DetailsFormat.Center(t, Metric.Tokens)));
-        (double value, double total, string text)[] cases = [(4_000_000,total,"<0.01B"),(6_000_000,total,"0.01B"),
+        (double value, double total, string text)[] cases = [(4_000_000,total,"<0.01B"),(4_999_999,total,"<0.01B"),(5_000_000,total,"0.01B"),
+            (6_000_000,total,"0.01B"),(0,total,"0.00B"),
             (31_500_000,12e9,"<0.1B"),(924_000_000,12e9,"0.9B"),(31_500_000,120e9,"<0.1B"),
             (1_234_567,2_500_000,"1.23M"),(4_000,2_500_000,"<0.01M"),(4,5_000,"<0.01K"),(1_234,5_000,"1.23K")];
         foreach (var (value, cardTotal, text) in cases) Assert.Equal(text, DetailsFormat.Value(value, Metric.Tokens, cardTotal));
