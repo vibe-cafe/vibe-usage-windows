@@ -165,11 +165,14 @@ internal sealed partial class PanelWindow
         // Dragging the strip with the mouse (the frozen Tauri panel's finishCardsDrag; a touchpad, touch and
         // the wheel are the ScrollViewer's own). The press, move and release are taken even when something
         // marked them handled (handledEventsToo, as the panel's root does): a button in a card marks its press
-        // handled, and a drag's release never reached the drag's end (#179). Under 4 DIP nothing is taken
-        // from anyone, so a button pressed and let go clicks as before; past it, the strip takes the pointer.
+        // handled, and a drag's release never reached the drag's end (#179). A press on a button in a card
+        // (重试, 另有 N 项, a sign-in card) is the button's alone: it takes the keyboard and the pointer at
+        // once, and the strip could not take them back, so a drag from it would scroll and click. Elsewhere
+        // on a card, past 4 DIP the strip takes the pointer; it scrolls only once it has it.
         scroll.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => {
             if (e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse) return;
             if (scroll.ScrollableWidth <= 0 || !e.GetCurrentPoint(scroll).Properties.IsLeftButtonPressed) return;
+            if (InButton(e.OriginalSource as DependencyObject, scroll)) return;
             classicCodeScroll = null;
             classicPan = (e.GetCurrentPoint(scroll).Position.X, scroll.HorizontalOffset, false, scroll.HorizontalOffset);
         }), true);
@@ -183,7 +186,11 @@ internal sealed partial class PanelWindow
             {
                 if (Math.Abs(point.Position.X - pan.X) < 4) return;
                 classicPan = (pan.X, pan.Offset, true, to);
-                scroll.CapturePointer(e.Pointer);
+                if (!scroll.CapturePointer(e.Pointer))
+                {
+                    classicPan = null; // another control holds the pointer: not a drag of the strip
+                    return;
+                }
             }
             else classicPan = (pan.X, pan.Offset, true, to);
             scroll.ChangeView(to, null, null, true);
@@ -217,6 +224,14 @@ internal sealed partial class PanelWindow
 
     /// <summary>A press on the strip: where it started, the strip's offset then, whether it has dragged past 4 DIP, and where it has dragged the strip to.</summary>
     private (double X, double Offset, bool Moved, double Last)? classicPan;
+
+    /// <summary>The element pressed is a button, or inside one, below <paramref name="strip"/>.</summary>
+    private static bool InButton(DependencyObject? pressed, DependencyObject strip)
+    {
+        for (var node = pressed; node != null && !ReferenceEquals(node, strip); node = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(node))
+            if (node is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase) return true;
+        return false;
+    }
 
     /// <summary>Where a scroll this code asked for is going (before the strip's end clamps it), until the strip gets there.</summary>
     private double? classicCodeScroll;

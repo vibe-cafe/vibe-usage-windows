@@ -639,30 +639,38 @@ if ($pullSpot) {
     # Still holding: has the strip followed the pointer (Kimi's title 16 DIP to the right)?
     $midDrag = Elements $proc.Id
     $kimiMid = $midDrag | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InPanel $_) } | Select-Object -First 1
+    # While held nothing is decided: the front tab waits for the let-go.
+    $holdLines = @(New-LogLines)
     [VuNative]::mouse_event(0x04, 0, 0, 0, [UIntPtr]::Zero)
 }
 Pump 2000
 $pullLines = @(New-LogLines)
 $followed = [bool]($pullSpot -and $kimiMid -and $kimiMid.X - $pullSpot.X -ge 12)
+# Let go, the strip snaps back to its end: Kimi's title where the drag started.
+$kimiBack = Elements $proc.Id | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InPanel $_) } | Select-Object -First 1
+$snappedBack = [bool]($pullSpot -and $kimiBack -and [Math]::Abs($kimiBack.X - $pullSpot.X) -le 2)
 $pullFront = @($pullLines | Where-Object { $_ -match 'classic quotas: front ' }) | Select-Object -Last 1
 $tabsAfter = @(Elements $proc.Id | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern })
 $keptTabs = @($tabsBefore | Where-Object { $b = $_; $tabsAfter | Where-Object { $_.Name -eq $b.Name -and $_.Id -eq $b.Id } })
 $lastFront = @($wheelLines | Where-Object { $_ -match 'classic quotas: front ' }) | Select-Object -Last 1
-$frontLines = @($clickLines) + @($codexLines) + @($wheelLines) + @($cursorLines) + @($tapLines) + @($dragLines) + @($kimiAgainLines) + @($pullLines)
+$frontLines = @($clickLines) + @($codexLines) + @($wheelLines) + @($cursorLines) + @($tapLines) + @($dragLines) + @($kimiAgainLines) + @($holdLines) + @($pullLines)
 $kimiInView = [bool]($kimiFront | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InStrip $_) })
 Add-Result 'Q12n 经典面板换前排只换高亮不重画：点最后一张 Kimi 前排就是 Kimi（不是 Cursor）且卡片在视口里，点 Codex 回到 Codex，滚轮滚到最右边前排是最后一张 Kimi，点 Cursor 后在卡片上单击、向左拖到底都不改前排，再点 Kimi 后从右端拖回 16 DIP 松手前排变成 Cursor、吸附回右端也不变回 Kimi，标签控件都没换' (
     (Any $clickLines 'classic quotas: front KimiCode$') -and -not (Any $clickLines 'classic quotas: front Cursor') -and $kimiInView -and
     (Any $codexLines 'classic quotas: front Codex$') -and $lastFront -and $lastFront -match 'classic quotas: front KimiCode$' -and
     (Any $cursorLines 'classic quotas: front Cursor$') -and $tapSpot -and -not (Any $tapLines 'classic quotas: front ') -and
     -not (Any $dragLines 'classic quotas: front ') -and
-    (Any $kimiAgainLines 'classic quotas: front KimiCode$') -and $pullSpot -and $followed -and $pullFront -and $pullFront -match 'classic quotas: front Cursor$' -and
+    (Any $kimiAgainLines 'classic quotas: front KimiCode$') -and $pullSpot -and $followed -and -not (Any $holdLines 'classic quotas: front ') -and
+    $pullFront -and $pullFront -match 'classic quotas: front Cursor$' -and $snappedBack -and
     -not (Any $frontLines 'classic quotas: drawn again') -and $tabsBefore.Count -eq 8 -and $keptTabs.Count -eq 8) @(
     @($frontLines) + "tabs kept $($keptTabs.Count)/$($tabsBefore.Count)" +
     "panel: $(if ($panelBox) { "($($panelBox[1..4] -join ','))" } else { 'unknown' }), tab row ends at y $tabBottom, period row at y $($periodRow.Y)" +
     "wheel over Codex's 5h label: $(if ($wheelSpot) { "($($wheelSpot.X),$($wheelSpot.Y))" } else { 'not found' })" +
     "click on Cursor's card: $(if ($tapSpot) { "($($tapSpot.X),$($tapSpot.Y))" } else { 'not found' })" +
     "drag from Kimi's card: $(if ($pullSpot) { "($($pullSpot.X),$($pullSpot.Y)) 16 DIP right" } else { 'not found' })" +
-    "Kimi's title while held: $(if ($kimiMid) { "x $($kimiMid.X) (moved $($kimiMid.X - $pullSpot.X))" } else { 'not found' }), strip followed the drag: $followed")
+    "Kimi's title while held: $(if ($kimiMid) { "x $($kimiMid.X) (moved $($kimiMid.X - $pullSpot.X))" } else { 'not found' }), strip followed the drag: $followed" +
+    "Kimi's title after the let-go: $(if ($kimiBack) { "x $($kimiBack.X)" } else { 'not found' }), snapped back: $snappedBack" +
+    "front lines while held: $(@($holdLines | Where-Object { $_ -match 'classic quotas: front ' }).Count)")
 Move-Cursor 0 0
 
 # A new hour on the panel's clock (the classic fixture at 60 times the clock: the first tick, 30 s
