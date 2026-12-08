@@ -30,7 +30,8 @@ Codex 付费套餐（Plus / Pro / Prolite / Business / Business ProLite）没有
 - 新版面板照 macOS 新版：5h、7d、Fable 等命名模型行、Opus、Sonnet、「额外」。经典卡片照 macOS 经典：5h、7d、Opus、Sonnet、「额外」，超过 3 行时折叠；Fable 等命名模型行在经典卡片不显示（#95，维护者决定）。新版的「额外」行不画进度三角、不按节奏变红；经典的「额外」行照 macOS 经典，和其他行一样按用量着色。
 - 返回的模型列表以本次为准，空列表会清空旧行。只有整个 `limits` 字段缺失、账号可核对且模型尚未到重置时间，才沿用上次实时读数。只沿用 Fable 这类命名模型行（同 macOS）；Opus、Sonnet 只看本次读数，本次没有就不显示。缺 `limits` 却带了 Opus 或 Sonnet 的快照，模型列表也算「本次给了」，上次实时读到的命名模型行不再沿用。账号按既有回复中的邮箱与组织名在进程内比对，缓存参与比对时还须匹配缓存和当前账号 UUID。读到套餐变更或关闭 Claude 配额时，清除之前的模型读数。
 - 窗口为 `null` 视为「没有该窗口」，不是坏数据。实时回答、`~/.claude.json` 缓存、Claude Desktop 记录（`crates/core/src/rate_limit/claude_desktop.rs`）三条路径都只跳过该窗口，保留其余窗口。Claude Desktop 记录里非空但不是数字的值仍判整条无效；实时回答和缓存遇到不合法的窗口只丢掉该窗口。
-- 原生版读 `~/.claude.json` 缓存时，5h、7d、Opus、Sonnet 过了重置时间，和实时回答一样保留百分比和重置时间、去掉窗口时长（同 macOS `ClaudeUsageCache.window`），5h、7d 都过了也照样用这份缓存。新版显示「已重置，等下次读取」；经典照 macOS 经典留着百分比、不画时间条，悬停写「重置 剩余 已重置」。缓存超过 7 天不用、账号不符不用，这两条不变。冻结的 Tauri 版仍跳过这种窗口。
+- 原生版读 `~/.claude.json` 缓存时，5h、7d、Opus、Sonnet 过了重置时间，和实时回答一样保留百分比和重置时间、去掉窗口时长（同 macOS `ClaudeUsageCache.window`），5h、7d 都过了也照样用这份缓存。新版浮层里过期的每一行写「已重置，等下次读取」，5h、7d 全过期时卡片这一行写短词「已重置」；经典照 macOS 经典留着百分比、不画时间条，悬停写「重置 剩余 已重置」。缓存超过 7 天不用、账号不符不用，这两条不变。冻结的 Tauri 版仍跳过这种窗口。
+  - 状态随之变化（和 macOS 一致）：实时读取失败、而缓存未满 7 天且 5h、7d 全过期时，以前这份缓存被整个丢掉，卡片是失败说明加「重试」；现在显示这份缓存，不再有「重试」，经典的标签不再有琥珀点，设置里的状态列显示「已检测」，失败原因只写在来源行（例如「来源：缓存 · 读取超时」）。
 - Claude Desktop 记录 `plan-usage-history.json` 在三处查找：普通安装的 `%APPDATA%\Claude`；MSIX 包旧版的 `%LOCALAPPDATA%\Packages\Claude_<包后缀>\LocalCache\Roaming\Claude`；MSIX 包 2026-11 更新后写入的 `%LOCALAPPDATA%\Claude-Data\claude_<包后缀>`（记录直接在这一层，#27）。`Claude_` / `claude_` 前缀不区分大小写，后缀只接受字母和数字。判断「装了多份」按安装而不是按目录：同一个包后缀的新旧两个目录算同一份安装，两处都有记录时取修改时间较新的一份（同样新时取新目录）；只有包后缀不同、或普通安装与 MSIX 包同时有记录，才算多份安装、不猜账号。比较前先解析链接（`canonicalize`，失败时用原路径），用户把旧目录链接到新目录时同一个文件只算一次。
 
 ## Antigravity / AGY 探测约束（与 CLI 查找规则一致）
