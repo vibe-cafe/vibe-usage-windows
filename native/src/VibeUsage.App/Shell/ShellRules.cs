@@ -125,18 +125,21 @@ public static class DismissPolicy
     /// <summary>
     /// Why a tray open closes before it shows, or null: the window in front is not the tray the user
     /// clicked, but something they clicked after it. The taskbar, the 「^」 overflow and our own windows
-    /// never count. Otherwise, when the window under the click is known, the window in front must be
-    /// that one (Explorer's taskbar, or another shell's tray): a click elsewhere landing even before the
-    /// open began (the UI thread busy when the tray's click came) is caught too. Not known, only a
-    /// change since the open began counts. No time goes in: there is no grace to run out.
+    /// never count. Otherwise, when the window under the click was found as the open began (the taskbar,
+    /// the open overflow or another shell's tray, all still in place then), the window in front must be
+    /// that one: a click elsewhere is caught whether it landed before the open began (the UI thread busy
+    /// when the tray's click came) or during it, and so is one back into the window behind the overflow,
+    /// which the overflow's closing uncovers under the click. Not found, only a change since the open
+    /// began counts. No time goes in: there is no grace to run out.
     /// </summary>
     /// <param name="foregroundChanged">The window in front is not the one in front when the open began.</param>
     /// <param name="ours">The panel itself or one of its popups.</param>
-    /// <param name="clickedWindowInFront">The window in front is the one under the tray click (its root); null when the click's place is unknown.</param>
-    public static string? ClickedAwayBeforeShow(bool foregroundChanged, string windowClass, bool ours, bool? clickedWindowInFront = null)
+    /// <param name="foregroundRoot">The root of the window in front.</param>
+    /// <param name="clickedRoot">The root of the window under the tray click as the open began; 0 when not known.</param>
+    public static string? ClickedAwayBeforeShow(bool foregroundChanged, string windowClass, bool ours, nint foregroundRoot = 0, nint clickedRoot = 0)
     {
         if (ours || IsTaskbarOrOverflow(windowClass)) return null;
-        bool away = clickedWindowInFront is bool inFront ? !inFront : foregroundChanged;
+        bool away = clickedRoot != 0 ? foregroundRoot != clickedRoot : foregroundChanged;
         return away ? $"foreground-changed fg={windowClass}" : null;
     }
 }

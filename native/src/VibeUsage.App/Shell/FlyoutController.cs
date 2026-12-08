@@ -37,9 +37,9 @@ namespace VibeUsage.App.Shell;
 ///    back into it still closes the panel. Explorer (the taskbar, the desktop,
 ///    its folder windows) and our own windows have their own rules; a click
 ///    that starts no capture there goes unseen.
-/// 4a. A tray open whose foreground changed before the panel showed (a click
-///    elsewhere within the open's first steps, before the hooks) closes then,
-///    still cloaked.
+/// 4a. A tray open with something in front other than the tray clicked, as it
+///    ends and as it shows (a click elsewhere just after the icon's, before the
+///    hooks, even before the open began), closes then, still cloaked.
 /// 5. The click that opened the panel can still land on the taskbar or the
 ///    「^」 overflow; <see cref="DismissPolicy"/> gives it a short grace.
 /// 6. Click race on the icon: <see cref="TrayToggleGate"/>.
@@ -79,6 +79,8 @@ internal sealed partial class FlyoutController : IDisposable
     private bool openedFromOverflow;
     /// <summary>The window in front when this open began (for a tray click, the tray's host).</summary>
     private IntPtr openedWith;
+    /// <summary>A tray click's: the root of the window under it when this open began (the taskbar, the open overflow, another shell's tray); zero otherwise.</summary>
+    private IntPtr clickedRoot;
     private readonly PanelMotion motion;
     private bool ticking;
     private PanelLayout layout;
@@ -185,6 +187,8 @@ internal sealed partial class FlyoutController : IDisposable
 
     private void OnTraySelected(Win32.POINT at, bool keyboard)
     {
+        // CI: the UI thread busy when the tray's click comes, so a click elsewhere lands before the open (tray-smoke B4).
+        if (options.TraySelectDelayMs > 0) System.Threading.Thread.Sleep(options.TraySelectDelayMs);
         var decision = gate.OnSelect(Now, visible, keyboard);
         ShellLog.Write($"tray select keyboard={keyboard} anchor={at} visible={visible} -> {decision}");
         switch (decision)
@@ -267,6 +271,8 @@ internal sealed partial class FlyoutController : IDisposable
         }
 
         openedWith = Win32.GetForegroundWindow();
+        clickedRoot = source == OpenSource.TrayMouse && at is Win32.POINT click
+            ? Win32.GetAncestor(Win32.WindowFromPoint(click), Win32.GA_ROOT) : IntPtr.Zero;
         // Each step's time on the UI thread, logged when one or all of them are slow (#158).
         var steps = new StepTimes(step => openPhase = "open step " + step);
         steps.Begin("overflow");
@@ -314,26 +320,27 @@ internal sealed partial class FlyoutController : IDisposable
     }
 
     /// <summary>
-    /// The window in front changed while a tray open was set up: the user clicked elsewhere before
-    /// the panel could show. The hooks only see what comes after them (InstallHooks, during the
-    /// open), so a click within the open's first steps would leave the panel up over that window with
-    /// no foreground change left to close it; it closes now, still cloaked, so it never shows.
-    /// Whatever was in front when the open began stays fine however long the open took (a slow
-    /// machine, a busy UI thread), as does another shell's tray (<see cref="DismissPolicy.ClickedAwayBeforeShow"/>).
+    /// The user clicked elsewhere before the panel could show: the window in front is not the tray
+    /// they clicked. The hooks only see what comes after them (InstallHooks, during the open), so a
+    /// click before them, during the open's first steps or even before the open began (a busy UI
+    /// thread), would leave the panel up over that window with no foreground change left to close it;
+    /// it closes now, still cloaked, so it never shows. The taskbar, the overflow and another shell's
+    /// tray in front stay fine however long the open took (<see cref="DismissPolicy.ClickedAwayBeforeShow"/>).
     /// </summary>
     private void CloseIfClickedAway()
     {
         if (!visible || options.Pin || ClickedAwayReason(out string cls) is not string reason) return;
-        ShellLog.Write($"foreground went to {cls} before the panel showed");
+        ShellLog.Write($"foreground went to {cls} before the panel showed, clicked {Win32.ClassName(clickedRoot)}");
         Hide(reason, cls);
     }
 
     /// <summary>
     /// <see cref="DismissPolicy.ClickedAwayBeforeShow"/> for this tray open, now: the window in front
-    /// against the one in front when the open began and the one under the click (the tray icon's place,
-    /// on the taskbar or another shell's tray). A click elsewhere can land before the open even began
-    /// (the UI thread busy when the tray's click arrived), leaving that window both in front at the start
-    /// and unchanged since (#183's 35 ms try on CI).
+    /// against the one under the click, found as the open began (<see cref="clickedRoot"/>), or without
+    /// it against the one in front then. A click elsewhere can land before the open even began (the UI
+    /// thread busy when the tray's click arrived), leaving that window both in front at the start and
+    /// unchanged since (#183's 35 ms try on CI); one back into the window behind the overflow is under
+    /// the click by now, the overflow gone, but was not when the open began.
     /// </summary>
     private string? ClickedAwayReason(out string cls)
     {
@@ -341,10 +348,8 @@ internal sealed partial class FlyoutController : IDisposable
         var fg = Win32.GetForegroundWindow();
         if (fg == IntPtr.Zero) return null;
         cls = Win32.ClassName(fg);
-        bool? clickedInFront = anchor is Win32.POINT at
-            ? Win32.GetAncestor(Win32.WindowFromPoint(at), Win32.GA_ROOT) == Win32.GetAncestor(fg, Win32.GA_ROOT)
-            : null;
-        return DismissPolicy.ClickedAwayBeforeShow(fg != openedWith, cls, fg == panel.Hwnd || IsOwnTransient(fg), clickedInFront);
+        return DismissPolicy.ClickedAwayBeforeShow(fg != openedWith, cls, fg == panel.Hwnd || IsOwnTransient(fg),
+            Win32.GetAncestor(fg, Win32.GA_ROOT), clickedRoot);
     }
 
     /// <summary>
@@ -434,7 +439,7 @@ internal sealed partial class FlyoutController : IDisposable
         // program in front closes still cloaked rather than showing over it.
         if (pending.Source == OpenSource.TrayMouse && !options.Pin && ClickedAwayReason(out string awayClass) is string away)
         {
-            ShellLog.Write($"foreground went to {awayClass} before the panel showed (at the reveal)");
+            ShellLog.Write($"foreground went to {awayClass} before the panel showed (at the reveal), clicked {Win32.ClassName(clickedRoot)}");
             Hide(away, awayClass);
             return;
         }

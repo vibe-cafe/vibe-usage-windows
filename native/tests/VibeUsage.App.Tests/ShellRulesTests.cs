@@ -98,19 +98,26 @@ public class DismissPolicyTests
     }
 
     [Fact]
-    public void ATrayOpenComparesTheWindowInFrontWithTheOneClickedWhenKnown()
+    public void ATrayOpenComparesTheWindowInFrontWithTheOneUnderTheClickAsTheOpenBegan()
     {
+        const nint taskbar = 0x10, overflow = 0x20, notepad = 0x30, folder = 0x40, retroBar = 0x50, desktop = 0x60;
         // The click went elsewhere before the open even began: in front at the start and since, yet not
-        // the tray under the click. Closes.
-        Assert.Equal("foreground-changed fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, clickedWindowInFront: false));
-        Assert.Equal("foreground-changed fg=Progman", DismissPolicy.ClickedAwayBeforeShow(true, "Progman", false, clickedWindowInFront: false));
+        // the taskbar under the click. Closes.
+        Assert.Equal("foreground-changed fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, notepad, taskbar));
+        Assert.Equal("foreground-changed fg=Progman", DismissPolicy.ClickedAwayBeforeShow(true, "Progman", false, desktop, taskbar));
+        // Opened from the overflow, then a click back into the maximized folder behind it: the overflow
+        // closes and the folder is under the click by now, but the overflow was as the open began. Closes.
+        Assert.Equal("foreground-changed fg=CabinetWClass", DismissPolicy.ClickedAwayBeforeShow(true, "CabinetWClass", false, folder, overflow));
         // Another shell's tray is the window clicked: stays, however long the open took, even if it changed.
-        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "RetroBar.Taskbar", false, clickedWindowInFront: true));
-        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "RetroBar.Taskbar", false, clickedWindowInFront: true));
-        // Explorer's taskbar, the overflow and our own windows never count, whatever is under the click.
-        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Shell_TrayWnd", false, clickedWindowInFront: false));
-        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "TopLevelWindowForOverflowXamlIsland", false, clickedWindowInFront: false));
-        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", true, clickedWindowInFront: false));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "RetroBar.Taskbar", false, retroBar, retroBar));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "RetroBar.Taskbar", false, retroBar, retroBar));
+        // Explorer's taskbar, the overflow and our own windows never count, whatever was under the click.
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Shell_TrayWnd", false, taskbar, overflow));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(true, "TopLevelWindowForOverflowXamlIsland", false, overflow, taskbar));
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", true, notepad, taskbar));
+        // Nothing found under the click: only a change since the open began counts.
+        Assert.Null(DismissPolicy.ClickedAwayBeforeShow(false, "Notepad", false, notepad, 0));
+        Assert.Equal("foreground-changed fg=Notepad", DismissPolicy.ClickedAwayBeforeShow(true, "Notepad", false, notepad, 0));
     }
 
     [Fact]
@@ -240,11 +247,11 @@ public class LaunchOptionsTests
     public void ReadsTheSignInSwitchAndTestSwitches()
     {
         var o = LaunchOptions.Parse(["--autostart", "--test-log-dir=C:\\logs", "--test-pin", "--test-expand", "--test-scroll-end",
-            "--test-demo=single", "--test-rect-file=r.txt", "--test-icon-file=i.txt", "--test-tray-add-failures=2", "--unknown"]);
+            "--test-demo=single", "--test-rect-file=r.txt", "--test-icon-file=i.txt", "--test-tray-add-failures=2", "--test-tray-select-delay=150", "--unknown"]);
         Assert.True(o.Autostart);
         Assert.Equal("C:\\logs", o.LogDir);
         Assert.True(o.Pin && o.Expand && o.ScrollEnd);
         Assert.Equal(DemoScenario.Single, o.Demo);
-        Assert.Equal(("r.txt", "i.txt", 2), (o.RectFile, o.IconFile, o.TrayAddFailures));
+        Assert.Equal(("r.txt", "i.txt", 2, 150), (o.RectFile, o.IconFile, o.TrayAddFailures, o.TraySelectDelayMs));
     }
 }

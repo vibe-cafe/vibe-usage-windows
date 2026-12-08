@@ -301,6 +301,32 @@ Pump 1000
 Focus-Form
 New-LogLines | Out-Null
 
+# B0: the control for B3-B5's closing before the panel shows: another program's window in front, the icon
+# alone opens the panel and it stays (the open's own check finds the taskbar, the window clicked, in front).
+function Panel-Up {
+    $h = (Read-Numbers $rectFile) | Select-Object -First 1
+    return [bool]($h -and ([VuNative]::VisibleWindows($proc.Id) -contains $h))
+}
+function Open-Kept([string]$Step) {
+    $kept = @()
+    for ($try = 1; $try -le 3; $try++) {
+        Focus-Form
+        New-LogLines | Out-Null
+        Click $ix $iy
+        Pump 1500
+        $up = Panel-Up
+        Pump 1500
+        $l = New-LogLines
+        $kept += [pscustomobject]@{ Try = $try; Pass = ((Any $l 'show source=TrayMouse') -and -not (Any $l 'hide reason=') -and $up -and (Panel-Up)); Lines = $l }
+        if (Panel-Up) { Click $ix $iy; Pump 1000 }
+    }
+    Focus-Form
+    New-LogLines | Out-Null
+    Add-Result $Step (@($kept | Where-Object { -not $_.Pass }).Count -eq 0) (
+        @($kept | ForEach-Object { "try $($_.Try): $(if ($_.Pass) { 'shown and kept' } else { 'not kept' })" }) + @($kept | ForEach-Object { $_.Lines }))
+}
+Open-Kept 'B0 别的程序窗口在前台时只点托盘图标：三次都弹出并留住'
+
 # B3: the click away lands before the panel shows (found in the VM at 40-70 ms: the panel came up over
 # the other window, in front by then, and nothing closed it). A press on the icon, then on the form a few
 # ms later, with no waits between. The hooks are up 45-60 ms into the open, so a press after them is the
@@ -680,6 +706,38 @@ Add-Result 'S4 面板显示时前台留在别的程序窗口：点那个窗口�
     (Any $l 'show source=Startup.*activate=False') -and (Any $l 'another program in front of the panel: watching presses') -and
     (Any $l2 'hide reason=foreground-app-pressed')) (@("foreground locked: $foregroundLocked") + $l + $l2)
 Close-Panel
+
+# B4: B3 with a set order. The UI thread is held 150 ms when the tray's click comes (--test-tray-select-delay,
+# a busy UI thread), so the press on the form 30 ms after the icon's surely lands before the open begins:
+# the form is in front from the start and stays, and only the window under the click as the open began
+# (the taskbar) tells it from the tray the user clicked. Each try closes through the open's own check and
+# never shows. B5: the control with the same delay, B0's icon alone with the form in front: opens and stays.
+Stop-App
+New-LogLines | Out-Null
+if (Test-Path $iconFile) { Remove-Item $iconFile }
+$proc = Start-App ($base + @('--autostart', '--test-tray-select-delay=150'))
+$ic = Wait-IconCenter 15000
+if ($ic) { $ix = $ic[0]; $iy = $ic[1] }
+Pump 1500
+$early = @()
+for ($try = 1; $try -le 3; $try++) {
+    Focus-Form
+    New-LogLines | Out-Null
+    Press-Now $ix $iy
+    $gapTimer = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($gapTimer.ElapsedMilliseconds -lt 30) { }
+    Press-Now $fx $fy
+    [System.Windows.Forms.Application]::DoEvents()
+    Pump 2500
+    $l = New-LogLines
+    $up = Panel-Up
+    $early += [pscustomobject]@{ Try = $try; Pass = ((Any $l 'tray select .*-> Open') -and (Any $l 'before the panel showed') -and
+        -not (Any $l 'show source=TrayMouse') -and -not $up); Lines = $l }
+    if ($up) { Click $ix $iy; Pump 1000 }
+}
+Add-Result 'B4 托盘点击晚到 150 毫秒（界面线程忙）、点托盘后 30 毫秒点别的窗口：三次都在显示前收起' (@($early | Where-Object { -not $_.Pass }).Count -eq 0) (
+    @($early | ForEach-Object { "try $($_.Try): $(if ($_.Pass) { 'closed before it showed' } else { 'not closed before it showed' })" }) + @($early | ForEach-Object { $_.Lines }))
+Open-Kept 'B5 托盘点击晚到 150 毫秒、别的程序窗口在前台时只点托盘图标：三次都弹出并留住'
 
 # P2: the footer's power button quits.
 $ic = Wait-IconCenter 5000
