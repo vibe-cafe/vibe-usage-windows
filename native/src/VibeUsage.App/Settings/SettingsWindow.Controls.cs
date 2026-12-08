@@ -116,7 +116,7 @@ internal sealed partial class SettingsWindow
     private static Grid PageHeader(string title, string? detail = null, UIElement? trailing = null, bool advanced = false)
     {
         var g = new Grid { Height = 44, Padding = new Thickness(16, 12, 16, 12) };
-        var tb = Theme.Block(Theme.R(title, 13, Face.Text, Wt.SemiBold, Theme.Text, -0.13));
+        var tb = Theme.Block(Theme.Runs(title, 13, Face.Text, Wt.SemiBold, Theme.Text, -0.13));
         if (detail != null)
         {
             tb.Inlines.Add(Theme.Gap(10));

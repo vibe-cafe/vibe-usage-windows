@@ -21,7 +21,8 @@ internal sealed partial class PanelWindow
     {
         FrameworkElement Stat(string label, string value, uint color, Action? toggle = null, string? hint = null)
         {
-            var number = ClassicText(value, 20, color, true);
+            // font-bold in the frozen panel (SummaryCards) and on the Mac (SummaryCardsView): ￥ and 万 as heavy as the digits.
+            var number = ClassicText(value, 20, color, (ushort)700);
             Typography.SetNumeralAlignment(number, FontNumeralAlignment.Tabular);
             var face = ClassicBox(Vertical(6, ClassicText(label, 12, Classic.SectionTitle), number), new Thickness(11, 13, 11, 13));
             if (toggle == null) return face;
