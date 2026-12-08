@@ -150,6 +150,28 @@ public class DemoUsageTests
             Assert.Equal(scene.EmptyUsage || scene.Usage == DemoUsageSet.None, snapshot.Total.TotalTokens == 0 && scene.FilterHosts.Length == 0);
         }
     }
+
+    [Fact]
+    public async Task TheBillionSceneReadsToTheHundredth()
+    {
+        // win-details-billion (Mac 298-billion): vibe-usage-app#298's model card, and ZCode's 4M in the tool card.
+        var (backend, demo) = Start("win-details-billion");
+        using var _ = backend;
+        var range = new UsageRange(DemoScenes.DetailScenes.Single(s => s.Id == "win-details-billion").Period);
+        var data = await backend.FetchUsageAsync(UsageQueries.For(range, demo.Now, TimeZoneInfo.Local));
+        var snapshot = new UsageDisplaySnapshot(DisplayMapping.Buckets(data), range, demo.Now, TimeZoneInfo.Local,
+            new UsageFilters([], [], []), DisplayMapping.Names(data.Names));
+        string Card(Dimension dimension)
+        {
+            var r = snapshot.Ranking(dimension, Metric.Tokens);
+            var rows = r.Listed.Select(row => $"{row.Name} {DetailsFormat.Value(row.Value, Metric.Tokens, r.Total)} {DetailsFormat.Share(row.Share)}");
+            if (r.RemainderLabel is { } label)
+                rows = rows.Append($"{label} {DetailsFormat.Value(r.RemainderValue, Metric.Tokens, r.Total)} {DetailsFormat.Share(r.RemainderValue / r.Total)}");
+            return DetailsFormat.Center(r.Total, Metric.Tokens) + " | " + string.Join(" | ", rows);
+        }
+        Assert.Equal("1.05B | GPT-6.2 Sol 0.92B 88% | GPT-6.2 Astra 0.06B 6% | DeepSeek V4 0.03B 3% | 其余 4 个 0.03B 3%", Card(Dimension.Model));
+        Assert.Equal("1.05B | Codex 0.99B 94% | OpenCode 0.05B 4% | Kimi Code 0.01B 1% | ZCode <0.01B <1%", Card(Dimension.Tool));
+    }
 }
 
 /// <summary>The model's usage reads against a scripted backend (no WinUI): across midnight, another account, quick round trips.</summary>

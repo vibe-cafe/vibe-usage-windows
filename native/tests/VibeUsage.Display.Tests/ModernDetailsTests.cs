@@ -1,3 +1,4 @@
+using System.Globalization;
 using static VibeUsage.Display.Tests.UsageDisplayRulesTests;
 
 namespace VibeUsage.Display.Tests;
@@ -67,9 +68,51 @@ public class ModernDetailsTests
     {
         (double value, double total, string text)[] cases = [(65500000,65500000,"65.5M"),(700000,65500000,"0.7M"),
             (104000000,104000000,"104M"),(98800000,104000000,"98.8M"),(1000000,104000000,"1.0M"),
-            (20000,65500000,"<0.1M"),(1.5e9,2.1e9,"1.5B"),(999600,999600,"1.0M"),(48000,120000,"48.0K"),(850,850,"850"),(0,0,"0")];
+            (20000,65500000,"<0.1M"),(1.5e9,21e9,"1.5B"),(1.5e9,2.1e9,"1.50B"),(999600,999600,"1.00M"),(48000,120000,"48.0K"),
+            (850,850,"850"),(0,0,"0")];
         foreach (var (value, total, text) in cases) Assert.Equal(text, DetailsFormat.Value(value, Metric.Tokens, total));
         Assert.Equal("$41.20", DetailsFormat.Value(41.2, Metric.Cost, 41.2));
+    }
+
+    [Fact]
+    public void aCardUnderTenOfItsUnitReadsToTheHundredth()
+    {
+        // #298: 1.05B of models read 1.1B / 0.9B / 0.1B / <0.1B / <0.1B beside 88% / 6% / 3% / 3%.
+        const double total = 1_050_000_000;
+        Assert.Equal("1.05B", DetailsFormat.Center(total, Metric.Tokens));
+        Assert.Equal(["0.92B", "0.06B", "0.03B", "0.03B"],
+            new[] { 924_000_000, 63_000_000, 31_500_000, 31_500_000.0 }.Select(v => DetailsFormat.Value(v, Metric.Tokens, total)));
+        // B: a total that rounds to 1000M opens it; two decimals under 10B, one from there, none for a figure from 100B up.
+        // M and K the same way.
+        Assert.Equal(["999M", "1.00B", "9.99B", "10.0B", "120B", "2.50M", "9.99M", "9.99M", "10.0M", "10.0M", "999", "1.00K", "9.99K", "10.0K"],
+            new[] { 999_499_999, 999_500_000, 9_994_000_000, 9_995_000_000, 120_000_000_000, 2_500_000, 9_994_000, 9_994_999, 9_995_000,
+                9_996_000, 999, 999.5, 9_994, 9_995 }
+                .Select(t => DetailsFormat.Center(t, Metric.Tokens)));
+        (double value, double total, string text)[] cases = [(4_000_000,total,"<0.01B"),(4_999_999,total,"<0.01B"),(5_000_000,total,"0.01B"),
+            (6_000_000,total,"0.01B"),(0,total,"0.00B"),
+            (31_500_000,12e9,"<0.1B"),(924_000_000,12e9,"0.9B"),(31_500_000,120e9,"<0.1B"),
+            (1_234_567,2_500_000,"1.23M"),(4_000,2_500_000,"<0.01M"),(4,5_000,"<0.01K"),(1_234,5_000,"1.23K")];
+        foreach (var (value, cardTotal, text) in cases) Assert.Equal(text, DetailsFormat.Value(value, Metric.Tokens, cardTotal));
+    }
+
+    [Fact]
+    public void everyFigureAgreesWithItsShareWithinAPoint()
+    {
+        static double Number(string text) => double.Parse(new string(text.Where(c => char.IsDigit(c) || c == '.').ToArray()), CultureInfo.InvariantCulture);
+        double[] totals = [1_000, 5_000, 9_994, 10_000, 120_000, 999_500, 2_500_000, 9_994_000, 9_996_000, 65_500_000,
+            104_000_000, 999_400_000, 999_500_000, 1_050_000_000, 9_994_000_000, 9_996_000_000, 12_000_000_000, 120_000_000_000];
+        foreach (var total in totals)
+        {
+            var center = Number(DetailsFormat.Center(total, Metric.Tokens));
+            // From 1% to the whole card, by half a percent.
+            for (int step = 2; step <= 200; step++)
+            {
+                var share = step / 200.0;
+                var text = DetailsFormat.Value(total * share, Metric.Tokens, total);
+                Assert.False(text.StartsWith('<'), $"{text} of {total}");
+                Assert.True(Math.Abs(Number(text) / center - share) <= 0.01, $"{text} of {total}");
+            }
+        }
     }
 
     [Fact]

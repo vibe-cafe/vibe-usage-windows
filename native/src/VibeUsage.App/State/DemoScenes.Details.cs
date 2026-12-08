@@ -26,8 +26,8 @@ public static partial class DemoScenes
     /// 「› 详情」 and the footer, as the Mac renderer draws them
     /// (PanelSnapshotTests 11–13, 30–31, 55–56, same numbers and titles), plus
     /// the Windows-only states (win-details-*): the cards counting a period, a
-    /// tool, a terminal or a subscription, long names, many entries and where
-    /// 「其余 N 个」 opens.
+    /// tool, a terminal or a subscription, long names, many entries, where
+    /// 「其余 N 个」 opens and a card over a billion Token (two decimals).
     /// </summary>
     private static DemoScene[] Details()
     {
@@ -51,6 +51,7 @@ public static partial class DemoScenes
             new("win-details-many", "模型、工具很多：前三名加其余") { Usage = DemoUsageSet.Many, DetailsExpanded = true, SyncMovesUsage = true },
             new("win-details-remainder-up", "工具的其余：下面放不下时开在上面") { Usage = DemoUsageSet.Many, DetailsExpanded = true, OpenRemainder = Dimension.Tool },
             new("win-details-remainder-scroll", "模型的其余很长：列表滚动") { Usage = DemoUsageSet.Many, DetailsExpanded = true, OpenRemainder = Dimension.Model },
+            new("win-details-billion", "过 10 亿：两位小数（Mac 298-billion）") { Usage = DemoUsageSet.Billion, DetailsExpanded = true },
         ];
     }
 }

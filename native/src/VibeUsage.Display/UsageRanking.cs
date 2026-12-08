@@ -72,6 +72,13 @@ public static class DetailsFormat
         return percent == 0 && share > 0 ? "<1%" : $"{percent}%";
     }
 
+    /// <summary>
+    /// A figure of the card's metric (Mac <c>DetailsFormat.value</c>). Token figures take the unit of
+    /// the card's total (K, M or B) and its decimals: two while the total reads under 10 of the unit,
+    /// so a step of the last digit stays within 1% of the card like the share column (#298: 1.05B,
+    /// 0.92B, 0.06B), otherwise one, none for a figure from 100 up. A figure below the last digit
+    /// reads as present: "&lt;0.01B", "&lt;0.1M".
+    /// </summary>
     public static string Value(double value, Metric metric, double cardTotal)
     {
         if (metric == Metric.Cost) return RecentUsageNumber.Cost(value);
@@ -82,9 +89,12 @@ public static class DetailsFormat
             >= 999.5 => (1e3, "K"),
             _ => (1, "")
         };
+        if (divisor == 1) return value.ToString("F0", CultureInfo.InvariantCulture);
+        var decimals = cardTotal / divisor < 9.995 ? 2 : 1;
+        var step = decimals == 2 ? 0.01 : 0.1;
         var scaled = value / divisor;
-        if (divisor > 1 && scaled is > 0 and < 0.05) return "<0.1" + suffix;
-        return scaled.ToString(divisor == 1 || scaled >= 99.95 ? "F0" : "F1", CultureInfo.InvariantCulture) + suffix;
+        if (scaled > 0 && scaled < step / 2) return "<" + step.ToString("F" + decimals, CultureInfo.InvariantCulture) + suffix;
+        return scaled.ToString(scaled >= 99.95 ? "F0" : "F" + decimals, CultureInfo.InvariantCulture) + suffix;
     }
 
     public static string Center(double total, Metric metric)
