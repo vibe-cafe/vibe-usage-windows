@@ -145,10 +145,12 @@ internal sealed partial class PanelWindow
                 return;
             }
             if (scroll.ScrollableWidth == 0 || classicPan != null) return;
+            // Until a scroll this code asked for gets there, a view change on the way (the last step of
+            // a drag the snap took over) is not the user's either.
             if (classicCodeScroll is double asked)
             {
-                classicCodeScroll = null;
-                if (Math.Abs(scroll.HorizontalOffset - Math.Min(asked, scroll.ScrollableWidth)) < 0.5) return;
+                if (Math.Abs(scroll.HorizontalOffset - Math.Min(asked, scroll.ScrollableWidth)) < 0.5) classicCodeScroll = null;
+                return;
             }
             PersistLeadingTab(visible[ClassicClock.FrontCard(scroll.HorizontalOffset, scroll.ScrollableWidth, visible.Length, QuotaStep)]);
         };
@@ -163,7 +165,7 @@ internal sealed partial class PanelWindow
         scroll.PointerPressed += (_, e) => {
             if (scroll.ScrollableWidth <= 0 || !e.GetCurrentPoint(scroll).Properties.IsLeftButtonPressed) return;
             classicCodeScroll = null;
-            classicPan = (e.GetCurrentPoint(scroll).Position.X, scroll.HorizontalOffset, false);
+            classicPan = (e.GetCurrentPoint(scroll).Position.X, scroll.HorizontalOffset, false, scroll.HorizontalOffset);
         };
         scroll.PointerMoved += (_, e) => {
             if (classicPan is not { } pan) return;
@@ -172,10 +174,12 @@ internal sealed partial class PanelWindow
             if (!pan.Moved)
             {
                 if (Math.Abs(point.Position.X - pan.X) < 4) return;
-                classicPan = (pan.X, pan.Offset, true);
                 scroll.CapturePointer(e.Pointer);
             }
-            scroll.ChangeView(pan.Offset + pan.X - point.Position.X, null, null, true);
+            // Where the user has dragged the strip to, as far as it scrolls (its offset follows a step behind).
+            double to = Math.Clamp(pan.Offset + pan.X - point.Position.X, 0, scroll.ScrollableWidth);
+            classicPan = (pan.X, pan.Offset, true, to);
+            scroll.ChangeView(to, null, null, true);
         };
         scroll.PointerReleased += (_, e) => {
             if (classicPan is not { } pan) return;
@@ -184,10 +188,11 @@ internal sealed partial class PanelWindow
             // (didLiveScroll only) and in the frozen panel (finishCardsDrag acts on drag.moved).
             if (!pan.Moved) return;
             scroll.ReleasePointerCapture(e.Pointer);
-            var index = Math.Clamp((int)Math.Round(scroll.HorizontalOffset / QuotaStep), 0, visible.Length - 1);
-            scroll.ChangeView(index * QuotaStep, null, null, true);
-            // Snapped to the right edge, the last card is in front (Mac).
-            PersistLeadingTab(visible[ClassicClock.FrontCard(Math.Min(index * QuotaStep, scroll.ScrollableWidth), scroll.ScrollableWidth, visible.Length, QuotaStep)]);
+            // The front card is where the user let go, as Mac judges the user's own scroll; the snap to the
+            // nearest card is this code's scroll. A drag against the strip's end moved nothing: nothing changes.
+            ScrollClassicStrip(scroll, ClassicClock.SnapCard(pan.Last, visible.Length, QuotaStep));
+            if (ClassicClock.FrontAfterDrag(pan.Offset, pan.Last, scroll.ScrollableWidth, visible.Length, QuotaStep) is int front)
+                PersistLeadingTab(visible[front]);
         };
         scroll.PointerCaptureLost += (_, _) => classicPan = null;
         section.Children.Add(scroll);
@@ -195,8 +200,8 @@ internal sealed partial class PanelWindow
         return section;
     }
 
-    /// <summary>A press on the strip: where it started, the strip's offset then, and whether it has dragged past 4 DIP.</summary>
-    private (double X, double Offset, bool Moved)? classicPan;
+    /// <summary>A press on the strip: where it started, the strip's offset then, whether it has dragged past 4 DIP, and where it has dragged the strip to.</summary>
+    private (double X, double Offset, bool Moved, double Last)? classicPan;
 
     /// <summary>Where a scroll this code asked for is going (before the strip's end clamps it), until the strip gets there.</summary>
     private double? classicCodeScroll;

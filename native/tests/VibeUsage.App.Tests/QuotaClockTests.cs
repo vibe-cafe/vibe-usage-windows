@@ -130,6 +130,24 @@ public class ClassicClockTests
     }
 
     [Fact]
+    public void ADragJudgesTheFrontCardWhereItWasLetGo()
+    {
+        const double step = 248, scrollable = 496;
+        // Dragged against the right end (the strip stays at 496): nothing changes.
+        Assert.Null(ClassicClock.FrontAfterDrag(496, 496, scrollable, 4, step));
+        Assert.Null(ClassicClock.FrontAfterDrag(0, 0.2, scrollable, 4, step));
+        // Let go at 480: Cursor (the third) is nearest; the snap to 496 is the code's own scroll.
+        Assert.Equal(2, ClassicClock.FrontAfterDrag(496, 480, scrollable, 4, step));
+        Assert.Equal(2, ClassicClock.SnapCard(480, 4, step));
+        // Let go at the right end: the last card.
+        Assert.Equal(3, ClassicClock.FrontAfterDrag(248, 496, scrollable, 4, step));
+        Assert.Equal(1, ClassicClock.FrontAfterDrag(0, 300, scrollable, 4, step));
+        Assert.Equal(1, ClassicClock.SnapCard(300, 4, step));
+        Assert.Equal(0, ClassicClock.SnapCard(-5, 4, step));
+        Assert.Equal(-1, ClassicClock.SnapCard(0, 0, step));
+    }
+
+    [Fact]
     public void AReadingWithNewFiguresKeepsTheCardShape()
     {
         var before = new QuotaSnapshot(Provider.Codex) { PlanLabel = "Plus", FiveHour = new(88, Now.AddHours(2), 5 * 3600), SevenDay = new(21, Now.AddDays(3), 7 * 86400) };
