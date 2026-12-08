@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
@@ -106,7 +107,12 @@ internal sealed partial class TrayIcon : IDisposable
             hWnd = Hwnd,
             uID = IconId,
         };
-        return Win32.Shell_NotifyIconGetRect(ref id, out var r) == 0 && r.Width > 0 && r.Height > 0 ? r : null;
+        // A call into Explorer on the UI thread: log it when slow (#158).
+        long started = Stopwatch.GetTimestamp();
+        int hr = Win32.Shell_NotifyIconGetRect(ref id, out var r);
+        double tookMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        if (tookMs > StepTimes.SlowMs) ShellLog.Write($"tray icon rect slow: Shell_NotifyIconGetRect took {tookMs:F0} ms hr=0x{hr:X8}");
+        return hr == 0 && r.Width > 0 && r.Height > 0 ? r : null;
     }
 
     // -- adding, with retry -----------------------------------------------------------------
