@@ -505,7 +505,7 @@ Add-Result 'Q12l 经典面板指着 Codex 的 5h 时读到新额度（88% → 93
 # Under the row, as on Mac, so it covers neither the card's title nor the tabs. Across, WinUI centres
 # a pointer's tooltip on the pointer (Mac starts it at the row's left): not checked.
 Add-Result 'Q12p 经典进度条的悬停提示挂在这一行下方，不挡卡片标题和标签' (
-    [bool]($tipShown -and $tipRect -and $meterLabel -and $tipRect[1] -ge $meterLabel.Y + $meterLabel.H)) @(
+    [bool]((Any $hoverLines 'panel meter-tooltip classic-meter-Codex-0') -and $tipRect -and $meterLabel -and $tipRect[1] -ge $meterLabel.Y + $meterLabel.H)) @(
     "meter label: $(if ($meterLabel) { "x $($meterLabel.X), y $($meterLabel.Y)..$($meterLabel.Y + $meterLabel.H)" } else { 'not found' })",
     "panel: $(if ($panelBox) { "x $($panelBox[1])..$($panelBox[1] + $panelBox[3])" } else { 'unknown' })",
     "hover line window: $(if ($tipRect) { "($($tipRect -join ',')), $($tipRect[1] - $meterLabel.Y - $meterLabel.H) px under the label" } else { 'none' })")
@@ -570,7 +570,10 @@ Move-Cursor 0 0
 # at the right edge). Then Cursor's tab (the strip at its right end, Cursor in front), a real click on
 # Cursor's card that never drags, and a real drag of 20 DIP to the left, against the strip's end, which
 # cannot scroll further: neither changes the front tab (Mac acts on the user's actual scroll only, the
-# frozen panel on a drag that moved). The tabs keep their controls throughout.
+# frozen panel on a drag that moved). Last, Kimi's tab (the strip at its right end, Kimi in front) and a
+# real drag of 16 DIP to the right, letting go with the strip at 480 DIP: Cursor's card is nearest, so
+# Cursor is in front, and the strip snapping back to its end does not make it Kimi again. The tabs keep
+# their controls throughout.
 # The wheel goes to the window under the pointer, so the pointer goes onto Codex's card in the strip:
 # its 5h meter's label, found below the tab row. A tab invoked through UI Automation takes the
 # keyboard and shows its own tooltip, whose words (the tab's name) hang over the tabs, near the panel's
@@ -618,21 +621,41 @@ if ($tapSpot) {
 }
 Pump 1500
 $dragLines = @(New-LogLines)
+Move-Cursor 0 0
+Invoke-Named $proc.Id 'Kimi Code · 数据异常'
+$kimiAgain = Wait-Ui $proc.Id { param($ui) [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InStrip $_) }) } 10
+Pump 1500
+$kimiAgainLines = @(New-LogLines)
+$pullSpot = $kimiAgain | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InStrip $_) } | Select-Object -First 1
+if ($pullSpot) {
+    $c = Center $pullSpot
+    Move-Cursor $c[0] $c[1]
+    Pump 120
+    [VuNative]::mouse_event(0x02, 0, 0, 0, [UIntPtr]::Zero)
+    Pump 80
+    for ($step = 1; $step -le 4; $step++) { Move-Cursor ($c[0] + 4 * $step) $c[1]; Pump 40 }
+    [VuNative]::mouse_event(0x04, 0, 0, 0, [UIntPtr]::Zero)
+}
+Pump 2000
+$pullLines = @(New-LogLines)
+$pullFront = @($pullLines | Where-Object { $_ -match 'classic quotas: front ' }) | Select-Object -Last 1
 $tabsAfter = @(Elements $proc.Id | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern })
 $keptTabs = @($tabsBefore | Where-Object { $b = $_; $tabsAfter | Where-Object { $_.Name -eq $b.Name -and $_.Id -eq $b.Id } })
 $lastFront = @($wheelLines | Where-Object { $_ -match 'classic quotas: front ' }) | Select-Object -Last 1
-$frontLines = @($clickLines) + @($codexLines) + @($wheelLines) + @($cursorLines) + @($tapLines) + @($dragLines)
+$frontLines = @($clickLines) + @($codexLines) + @($wheelLines) + @($cursorLines) + @($tapLines) + @($dragLines) + @($kimiAgainLines) + @($pullLines)
 $kimiInView = [bool]($kimiFront | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InStrip $_) })
-Add-Result 'Q12n 经典面板换前排只换高亮不重画：点最后一张 Kimi 前排就是 Kimi（不是 Cursor）且卡片在视口里，点 Codex 回到 Codex，滚轮滚到最右边前排是最后一张 Kimi，点 Cursor 后在卡片上单击、向左拖到底都不改前排，标签控件都没换' (
+Add-Result 'Q12n 经典面板换前排只换高亮不重画：点最后一张 Kimi 前排就是 Kimi（不是 Cursor）且卡片在视口里，点 Codex 回到 Codex，滚轮滚到最右边前排是最后一张 Kimi，点 Cursor 后在卡片上单击、向左拖到底都不改前排，再点 Kimi 后从右端拖回 16 DIP 松手前排变成 Cursor、吸附回右端也不变回 Kimi，标签控件都没换' (
     (Any $clickLines 'classic quotas: front KimiCode$') -and -not (Any $clickLines 'classic quotas: front Cursor') -and $kimiInView -and
     (Any $codexLines 'classic quotas: front Codex$') -and $lastFront -and $lastFront -match 'classic quotas: front KimiCode$' -and
     (Any $cursorLines 'classic quotas: front Cursor$') -and $tapSpot -and -not (Any $tapLines 'classic quotas: front ') -and
     -not (Any $dragLines 'classic quotas: front ') -and
+    (Any $kimiAgainLines 'classic quotas: front KimiCode$') -and $pullSpot -and $pullFront -and $pullFront -match 'classic quotas: front Cursor$' -and
     -not (Any $frontLines 'classic quotas: drawn again') -and $tabsBefore.Count -eq 8 -and $keptTabs.Count -eq 8) @(
     @($frontLines) + "tabs kept $($keptTabs.Count)/$($tabsBefore.Count)" +
     "panel: $(if ($panelBox) { "($($panelBox[1..4] -join ','))" } else { 'unknown' }), tab row ends at y $tabBottom, period row at y $($periodRow.Y)" +
     "wheel over Codex's 5h label: $(if ($wheelSpot) { "($($wheelSpot.X),$($wheelSpot.Y))" } else { 'not found' })" +
-    "click on Cursor's card: $(if ($tapSpot) { "($($tapSpot.X),$($tapSpot.Y))" } else { 'not found' })")
+    "click on Cursor's card: $(if ($tapSpot) { "($($tapSpot.X),$($tapSpot.Y))" } else { 'not found' })" +
+    "drag from Kimi's card: $(if ($pullSpot) { "($($pullSpot.X),$($pullSpot.Y)) 16 DIP right" } else { 'not found' })")
 Move-Cursor 0 0
 
 # A new hour on the panel's clock (the classic fixture at 60 times the clock: the first tick, 30 s
