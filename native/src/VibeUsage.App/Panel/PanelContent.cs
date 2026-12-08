@@ -391,6 +391,7 @@ internal sealed partial class PanelWindow
         footerStatus = null;
         footerUpdate = null;
         footerUpdateText = null;
+        footerUpdateRelight = null;
         var g = new Grid { Height = 38, Padding = new Thickness(Theme.TextInset, 10, Theme.TextInset, 10) };
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -406,13 +407,14 @@ internal sealed partial class PanelWindow
             string title = label is SyncLabel.Failed ? "重试更新" : "更新数据";
             // The whole error also on the button, which the keyboard reaches (the status line is not focusable).
             string? help = label is SyncLabel.Failed { Detail.Length: > 0 } failed ? failed.Detail : null;
-            var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData, help, out var words, () => SyncBusy);
+            var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData, help, out var words, out var relight, () => SyncBusy);
             SetSyncWaiting(update, syncing, dim: true);
             right.Children.Add(update);
             footerGrid = g;
             footerStatus = status;
             footerUpdate = update;
             footerUpdateText = words;
+            footerUpdateRelight = relight;
             var sep = VRule(12);
             sep.Margin = new Thickness(10, 0, 10, 0);
             right.Children.Add(sep);
@@ -465,11 +467,12 @@ internal sealed partial class PanelWindow
 
     /// <summary>A footer button: a 10 DIP icon in a 12 DIP column, 4 DIP, the 11 DIP title; light grey, white under the pointer.</summary>
     private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip = null) =>
-        FooterAction(title, glyph, key, name, action, tooltip, out _);
+        FooterAction(title, glyph, key, name, action, tooltip, out _, out _);
 
     /// <param name="waiting">While true the button does not light under the pointer (<see cref="SetSyncWaiting"/>).</param>
+    /// <param name="relight">Lights it again as the pointer is now, for when <paramref name="waiting"/> changes under a resting pointer.</param>
     private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip, out TextBlock text,
-        Func<bool>? waiting = null)
+        out Action relight, Func<bool>? waiting = null)
     {
         var icon = Icons.Fluent(glyph, 10, Theme.Strong);
         var iconBox = new Grid { Width = 12, Height = 18 };
@@ -480,7 +483,10 @@ internal sealed partial class PanelWindow
         content.Children.Add(iconBox);
         content.Children.Add(Theme.AtBaseline(words, Theme.BaselineIn(18, (11, Face.Text))));
         var light = Lights(Theme.Strong, b => words.Foreground = b, b => icon.Foreground = b);
-        return Bare(Sized(content, 18), key, name, action, on => light(on && waiting?.Invoke() != true), tooltip);
+        void Hover(bool on) => light(on && waiting?.Invoke() != true);
+        var button = Bare(Sized(content, 18), key, name, action, Hover, tooltip);
+        relight = () => Hover(button.IsPointerOver);
+        return button;
     }
 
     // -- a change reaching one part of the panel (#163) ------------------------------------------
@@ -490,6 +496,7 @@ internal sealed partial class PanelWindow
     private FrameworkElement? footerStatus;
     private Button? footerUpdate;
     private TextBlock? footerUpdateText;
+    private Action? footerUpdateRelight;
 
     /// <summary>
     /// A change reached these parts of the panel (Mac: SwiftUI redraws only the
@@ -578,6 +585,8 @@ internal sealed partial class PanelWindow
             ToolTipService.SetToolTip(update, tip);
         }
         SetSyncWaiting(update, syncing, dim: true);
+        // A click leaves the pointer resting on it: unlit while it waits, lit again when the sync ends.
+        footerUpdateRelight?.Invoke();
     }
 
     /// <summary>The footer drawn again alone (the account changed under it).</summary>
