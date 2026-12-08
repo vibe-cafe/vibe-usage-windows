@@ -150,12 +150,12 @@ Add-Result 'U4 点曲线画的数字：费用换成人民币' ((Any $l 'usage un
 Tap (FindButton $ui '^缓存 Token 62\.5M$')
 $l = New-LogLines
 $ui = Elements $proc.Id
-Add-Result 'U4b 点缓存：曲线画缓存' ((Any $l 'usage hero changed') -and (FindButton $ui '^缓存 Token 62\.5M$').Status -eq '已选中') $l
+Add-Result 'U4b 点缓存：曲线画缓存' ((Any $l '\] usage hero changed$') -and (FindButton $ui '^缓存 Token 62\.5M$').Status -eq '已选中') $l
 Shot 'cached-curve'
 Tap (FindButton $ui '^总 Token 65\.5M$')
 $l = New-LogLines
 $ui = Elements $proc.Id
-Add-Result 'U5 点 Token：曲线画 Token' ((Any $l 'usage hero changed') -and (FindButton $ui '^总 Token 65\.5M$').Status -eq '已选中') $l
+Add-Result 'U5 点 Token：曲线画 Token' ((Any $l '\] usage hero changed$') -and (FindButton $ui '^总 Token 65\.5M$').Status -eq '已选中') $l
 # A period.
 Tap (FindButton $ui '^7D$')
 Pump 600
@@ -188,8 +188,10 @@ $ui = Elements $proc.Id
 Shot 'menu-custom'
 Tap (FindButton $ui '^应用$')
 $l = New-LogLines
-# The log names the kind of period, not the dates picked (native/README.md: no input or settings values).
-Add-Result 'U9 自定义日期：点应用，按所选日期读，日志不写日期' (Any $l 'usage period 自定义日期 cachedUsage=') $l
+# The log names the kind of period, not the dates picked (native/README.md: no input or settings values):
+# the whole line is matched, so a value added to it fails.
+Add-Result 'U9 自定义日期：点应用，切到自定义日期，日志只记周期种类、不写日期' (
+    Any $l '\] usage period 自定义日期 cachedUsage=(True|False) cachedActivity=(True|False) checkingAccount=(True|False)$') $l
 Shot 'custom-applied'
 
 # 「› 详情」: AI 工时 and the four distributions in the box, then the one Token / 费用 switch.
