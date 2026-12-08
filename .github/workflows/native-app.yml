@@ -19,7 +19,10 @@
 #   usage — the same for 近期消耗 and 展开详情 (DemoScenes.Usage.cs, DemoScenes.Details.cs), light included;
 #   mac-settings — the Mac new-style Settings rendered off screen by
 #           vibe-usage-app's own SettingsRenderTests (fixtures only) at the
-#           commit the native shell is checked against;
+#           commit the native shell is checked against; only its render cases
+#           (`render…`), which write every picture the comparison reads, not
+#           the suite's behaviour tests, whose flakes at that old commit are not
+#           this repository's to fix (vibe-usage-app#292);
 #   mac-reference — the Mac panels at that commit, off screen, by the Mac's own
 #           renderers on fixtures (no network, no account, no credentials):
 #           every new-style scene (PanelSnapshotTests, 01–64) and the classic
@@ -344,7 +347,7 @@ jobs:
         working-directory: mac
         run: |
           mkdir -p "$RUNNER_TEMP/mac-settings"
-          VIBE_USAGE_RENDER_SETTINGS="$RUNNER_TEMP/mac-settings" swift test --filter SettingsRenderTests
+          VIBE_USAGE_RENDER_SETTINGS="$RUNNER_TEMP/mac-settings" swift test --filter 'SettingsRenderTests/render'
           count=$(ls "$RUNNER_TEMP/mac-settings" | grep -c '^modern-' || true)
           echo "modern renders: $count"
           test "$count" -gt 0
