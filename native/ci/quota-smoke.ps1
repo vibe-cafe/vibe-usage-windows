@@ -567,21 +567,27 @@ Move-Cursor 0 0
 # stopping where Cursor's would): Kimi is in front, not Cursor. Codex's tab: Codex. Then the wheel over
 # the strip until it reaches its right edge: the last card, Kimi, is in front (Mac picks the last card
 # at the right edge). The tabs keep their controls throughout.
+# The wheel goes to the window under the pointer, so the pointer goes onto Codex's card in the strip:
+# its 5h meter's label, found below the tab row. A tab invoked through UI Automation takes the
+# keyboard and shows its own tooltip, whose words (the tab's name) hang over the tabs, near the panel's
+# top edge: a 「Codex」 text there is that tooltip, not the card (#179: the wheel once went there).
 Move-Cursor 0 0
 $proc = Start-Scene '05' @('--test-style=classic')
 $panelBox = Read-Numbers $rectFile
 $tabsBefore = @(Elements $proc.Id | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern })
+$tabBottom = ($tabsBefore | ForEach-Object { $_.Y + $_.H } | Measure-Object -Maximum).Maximum
+function InStrip($E) { return [bool]((InPanel $E) -and $tabBottom -and $E.Y -gt $tabBottom -and $E.Y + $E.H -le $panelBox[2] + $panelBox[4]) }
 New-LogLines | Out-Null
 Invoke-Named $proc.Id 'Kimi Code · 数据异常'
-$kimiFront = Wait-Ui $proc.Id { param($ui) [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InPanel $_) }) } 10
+$kimiFront = Wait-Ui $proc.Id { param($ui) [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InStrip $_) }) } 10
 Pump 1500
 $clickLines = @(New-LogLines)
 Invoke-Named $proc.Id 'Codex'
-$codexFront = Wait-Ui $proc.Id { param($ui) [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Codex' -and (InPanel $_) }) } 10
+$codexFront = Wait-Ui $proc.Id { param($ui) [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '5h' -and (InStrip $_) }) } 10
 Pump 1500
 $codexLines = @(New-LogLines)
-$codexTitle = $codexFront | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Codex' -and (InPanel $_) } | Select-Object -First 1
-if ($codexTitle) { $c = Center $codexTitle; Move-Cursor $c[0] $c[1] }
+$wheelSpot = $codexFront | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '5h' -and (InStrip $_) } | Select-Object -First 1
+if ($wheelSpot) { $c = Center $wheelSpot; Move-Cursor $c[0] $c[1] }
 Pump 300
 Wheel -15
 Pump 2500
@@ -594,7 +600,9 @@ Add-Result 'Q12n 经典面板换前排只换高亮不重画：点最后一张 Ki
     (Any $clickLines 'classic quotas: front KimiCode$') -and -not (Any $clickLines 'classic quotas: front Cursor') -and
     (Any $codexLines 'classic quotas: front Codex$') -and $lastFront -and $lastFront -match 'classic quotas: front KimiCode$' -and
     -not (Any $frontLines 'classic quotas: drawn again') -and $tabsBefore.Count -eq 8 -and $keptTabs.Count -eq 8) @(
-    @($frontLines) + "tabs kept $($keptTabs.Count)/$($tabsBefore.Count)" + "Codex title: $(if ($codexTitle) { "($($codexTitle.X),$($codexTitle.Y))" } else { 'not found' })")
+    @($frontLines) + "tabs kept $($keptTabs.Count)/$($tabsBefore.Count)" +
+    "panel: $(if ($panelBox) { "($($panelBox[1..4] -join ','))" } else { 'unknown' }), tab row ends at y $tabBottom" +
+    "wheel over Codex's 5h label: $(if ($wheelSpot) { "($($wheelSpot.X),$($wheelSpot.Y))" } else { 'not found' })")
 Move-Cursor 0 0
 
 # A new hour on the panel's clock (the classic fixture at 60 times the clock: the first tick, 30 s
