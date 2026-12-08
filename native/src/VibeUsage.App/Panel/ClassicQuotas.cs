@@ -162,39 +162,54 @@ internal sealed partial class PanelWindow
             scroll.ChangeView(next, null, null, true);
             e.Handled = true;
         };
-        scroll.PointerPressed += (_, e) => {
+        // Dragging the strip with the mouse (the frozen Tauri panel's finishCardsDrag; a touchpad, touch and
+        // the wheel are the ScrollViewer's own). The press, move and release are taken even when something
+        // marked them handled (handledEventsToo, as the panel's root does): a button in a card marks its press
+        // handled, and a drag's release never reached the drag's end (#179). Under 4 DIP nothing is taken
+        // from anyone, so a button pressed and let go clicks as before; past it, the strip takes the pointer.
+        scroll.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler((_, e) => {
+            if (e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse) return;
             if (scroll.ScrollableWidth <= 0 || !e.GetCurrentPoint(scroll).Properties.IsLeftButtonPressed) return;
             classicCodeScroll = null;
             classicPan = (e.GetCurrentPoint(scroll).Position.X, scroll.HorizontalOffset, false, scroll.HorizontalOffset);
-        };
-        scroll.PointerMoved += (_, e) => {
+        }), true);
+        scroll.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler((_, e) => {
             if (classicPan is not { } pan) return;
             var point = e.GetCurrentPoint(scroll);
             if (!point.Properties.IsLeftButtonPressed) { classicPan = null; return; }
+            // Where the user has dragged the strip to, as far as it scrolls (its offset follows a step behind).
+            double to = Math.Clamp(pan.Offset + pan.X - point.Position.X, 0, scroll.ScrollableWidth);
             if (!pan.Moved)
             {
                 if (Math.Abs(point.Position.X - pan.X) < 4) return;
+                classicPan = (pan.X, pan.Offset, true, to);
                 scroll.CapturePointer(e.Pointer);
             }
-            // Where the user has dragged the strip to, as far as it scrolls (its offset follows a step behind).
-            double to = Math.Clamp(pan.Offset + pan.X - point.Position.X, 0, scroll.ScrollableWidth);
-            classicPan = (pan.X, pan.Offset, true, to);
+            else classicPan = (pan.X, pan.Offset, true, to);
             scroll.ChangeView(to, null, null, true);
-        };
-        scroll.PointerReleased += (_, e) => {
+        }), true);
+        // The drag ends on the release, or on the strip losing the pointer it took, whichever comes first
+        // (#179: the release never reached the drag's end, so a drag scrolled but neither snapped nor
+        // changed the front tab). A press that never dragged (a click, a tap, a move under 4 DIP) changes
+        // nothing, as on Mac (didLiveScroll only) and in the frozen panel (finishCardsDrag acts on drag.moved).
+        void EndDrag()
+        {
             if (classicPan is not { } pan) return;
             classicPan = null;
-            // A press that never dragged (a click, a tap, a move under 4 DIP) changes nothing, as on Mac
-            // (didLiveScroll only) and in the frozen panel (finishCardsDrag acts on drag.moved).
             if (!pan.Moved) return;
-            scroll.ReleasePointerCapture(e.Pointer);
             // The front card is where the user let go, as Mac judges the user's own scroll; the snap to the
             // nearest card is this code's scroll. A drag against the strip's end moved nothing: nothing changes.
             ScrollClassicStrip(scroll, ClassicClock.SnapCard(pan.Last, visible.Length, QuotaStep));
             if (ClassicClock.FrontAfterDrag(pan.Offset, pan.Last, scroll.ScrollableWidth, visible.Length, QuotaStep) is int front)
                 PersistLeadingTab(visible[front]);
-        };
-        scroll.PointerCaptureLost += (_, _) => classicPan = null;
+        }
+        scroll.AddHandler(UIElement.PointerReleasedEvent, new PointerEventHandler((_, e) => {
+            bool held = classicPan?.Moved == true;
+            EndDrag();
+            if (held) scroll.ReleasePointerCapture(e.Pointer);
+        }), true);
+        // Only the strip's own capture ending ends a drag: a button losing the pointer to the strip bubbles up here too.
+        scroll.PointerCaptureLost += (_, e) => { if (ReferenceEquals(e.OriginalSource, scroll)) EndDrag(); };
         section.Children.Add(scroll);
         if (model.ClassicQuotaError is { } error) section.Children.Add(ClassicText(error, 11, Classic.QuotaError));
         return section;
