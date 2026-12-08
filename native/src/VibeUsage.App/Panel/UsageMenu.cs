@@ -215,11 +215,58 @@ internal sealed partial class PanelWindow
         if (redraw) Render(usageOnly: true);
     }
 
-    /// <summary>Draws the open menu under the filter icon (right edges aligned), the submenu 4 DIP to its left, inside the panel.</summary>
-    private void RenderMenu()
+    /// <summary>
+    /// What the open menu shows from the readings (Mac <c>UsageFilterSubmenu</c> reads
+    /// <c>appState.buckets</c>): the main menu's values and the open submenu's list of
+    /// terminals, tools or model families.
+    /// </summary>
+    private string MenuContent()
     {
+        var names = model.UsageNames;
+        var chips = model.Panel.Chips(model.Enabled, names);
+        var buckets = model.LoadedBuckets;
+        string list = submenu switch
+        {
+            "terminal" => string.Join(",", buckets.Select(b => b.Hostname).Distinct().OrderBy(h => h, Reading)),
+            "tool" => string.Join(",", buckets.Select(b => b.Source).Distinct().Select(s => s + "=" + (names?.ToolName(s) ?? s)).OrderBy(s => s, StringComparer.Ordinal)),
+            "model" => string.Join(",", (names ?? new UsageNames()).FilterGroups(buckets).Select(g => g.Key + "=" + g.Label + ":" + string.Join("/", g.Models))),
+            _ => "",
+        };
+        return string.Join("|", submenu, string.Join(",", chips.Chips.Select(c => c.Dimension + ":" + c.Title)), chips.LockedTool, list);
+    }
+
+    /// <summary><see cref="MenuContent"/> of the menu as drawn.</summary>
+    private string? shownMenuContent;
+    /// <summary>The open submenu's list, whose scroll a reading keeps.</summary>
+    private ScrollViewer? submenuScroll;
+
+    /// <summary>
+    /// A reading reached the panel with the menu open (#163, #168): when what it shows
+    /// changed, it is drawn again in its place, the keyboard on the same row (rows are
+    /// keyed by what they name) and the submenu's list where it was scrolled. Not with
+    /// 时间 open: its list reads no figures, and taking a date field away commits what is
+    /// half typed (its LostFocus), so the menu waits for the next redraw.
+    /// </summary>
+    private void RefreshMenu()
+    {
+        if (!model.Panel.FilterMenuOpen || submenu == "time" || menuLayer.Children.Count == 0 || MenuContent() == shownMenuContent) return;
+        var previousKey = focusKey;
+        bool previousKeyboard = focusByKeyboard, had = HasFocusWithin(menuLayer);
+        RenderMenu(keepScroll: true);
+        if (had) RestoreFocus(previousKey, previousKeyboard);
+    }
+
+    /// <summary>Draws the open menu under the filter icon (right edges aligned), the submenu 4 DIP to its left, inside the panel.</summary>
+    private void RenderMenu() => RenderMenu(keepScroll: false);
+
+    private void RenderMenu(bool keepScroll)
+    {
+        double scrolled = keepScroll && submenuScroll != null ? submenuScroll.VerticalOffset : 0;
         menuLayer.Children.Clear();
+        submenuScroll = null;
+        shownMenuContent = null;
         if (!model.Panel.FilterMenuOpen || filterButton?.XamlRoot == null) return;
+        shownMenuContent = MenuContent();
         Rect anchor;
         try
         {
@@ -254,6 +301,8 @@ internal sealed partial class PanelWindow
                 Content = list, Width = subWidth, Height = listHeight,
                 VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Disabled,
             };
+            submenuScroll = scroll;
+            if (scrolled > 0) scroll.Loaded += (_, _) => scroll.ChangeView(null, scrolled, null, true);
             var holder = MenuSurface(scroll, subWidth, listHeight);
             Canvas.SetLeft(holder, sx);
             Canvas.SetTop(holder, sy);

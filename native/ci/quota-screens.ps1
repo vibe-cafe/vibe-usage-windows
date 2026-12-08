@@ -17,7 +17,7 @@ param(
     [string]$Match = '.',
     [string]$Skip = '^$',
     [string]$Name = 'quota',
-    # The runner and the app in light (Settings → 外观 → 浅色); the classic panel stays dark.
+    # The runner and the app in light (Settings → 外观 → 浅色).
     [switch]$Light
 )
 

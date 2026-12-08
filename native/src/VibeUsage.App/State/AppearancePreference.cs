@@ -8,7 +8,7 @@ namespace VibeUsage.App.State;
 internal enum AppearanceMode { System, Light, Dark }
 
 /// <summary>
-/// The appearance the new panel and the settings window draw in (Mac
+/// The appearance the panel, in either style, and the settings window draw in (Mac
 /// <c>AppearancePreference</c>). The choice lives in the shell's own
 /// <c>appearance.txt</c> next to <c>interface-style.txt</c>, outside
 /// <c>settings.json</c>, so neither a Tauri rollback nor an older native

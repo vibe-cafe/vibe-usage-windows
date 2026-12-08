@@ -63,12 +63,14 @@ internal sealed partial class PanelWindow
     /// <summary>
     /// The window's own chrome in the appearance the panel shows: the XAML
     /// theme of what the system draws in it (tool tips, scroll bars, text
-    /// boxes), the backdrop under the rounded corners, the outline and the
-    /// drop shadow. The classic panel is dark only.
+    /// boxes, the classic date fields), the backdrop under the rounded
+    /// corners, the outline and the drop shadow. Both styles share it, as both
+    /// share the one window on the Mac; the classic panel paints its own
+    /// background over the backdrop.
     /// </summary>
     private void ApplyChrome()
     {
-        var p = model.Classic ? Palette.Dark : Theme.Palette;
+        var p = Theme.Palette;
         if (p == chromePalette) return;
         chromePalette = p;
         root.RequestedTheme = Theme.ElementThemeOf(p);

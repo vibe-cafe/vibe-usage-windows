@@ -158,4 +158,15 @@ public sealed class AppearanceTests : IDisposable
         Assert.Equal("light", LaunchOptions.Parse(["--test-appearance=light"]).Appearance);
         Assert.Null(LaunchOptions.Parse([]).Appearance);
     }
+
+    [Fact]
+    public void TheThumbnailsCanAskForTheClassicPanelOnScene01()
+    {
+        var options = LaunchOptions.Parse(["--fake-backend", "--test-demo=01", "--test-style=classic"]);
+        Assert.True(options.ClassicStyle);
+        Assert.False(options.Demo.Classic);
+        Assert.False(LaunchOptions.Parse(["--test-demo=01"]).ClassicStyle);
+        Assert.True(DemoSettings.Find("appearance-picker-classic")!.Classic);
+        Assert.False(DemoSettings.Find("appearance-picker")!.Classic);
+    }
 }

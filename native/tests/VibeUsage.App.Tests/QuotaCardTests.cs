@@ -140,6 +140,41 @@ public class DemoSceneTests
     }
 
     [Fact]
+    public async Task TheAppearancePicturesReadMacAppearancePanelSample()
+    {
+        var (backend, display) = await Load("appearance-sample");
+        using var _ = backend;
+        Assert.Equal([D.Provider.ClaudeCode, D.Provider.Codex, D.Provider.Cursor, D.Provider.Grok], display.Overview.Rows.Select(r => r.Provider));
+        double[] Used(int i) => display.Subscriptions[i].RowWindows.Select(m => Math.Round(m.UsedPercent!.Value)).ToArray();
+        Assert.Equal([64.0, 69.0], Used(0));
+        Assert.Equal(["5h", "7d"], display.Subscriptions[0].RowWindows.Select(m => m.Label));
+        Assert.Equal("Max", display.Subscriptions[0].PlanLabel);
+        Assert.Equal([88.0, 21.0], Used(1));
+        Assert.Equal(("Plus", 2), (display.Subscriptions[1].PlanLabel, display.Subscriptions[1].ResetCreditsCount));
+        Assert.Equal(["mo"], display.Subscriptions[2].RowWindows.Select(m => m.Label));
+        Assert.Equal([59.0], Used(2));
+        Assert.Null(display.Subscriptions[2].PlanLabel);
+        Assert.Equal([12.0], Used(3));
+
+        // 近期消耗: $44.50, 70.8M, 67.5M cached, 3.7 h active, in the seven hours up to now.
+        var scene = DemoScenes.For(new DemoScenario("appearance-sample"));
+        var zone = TimeZoneInfo.Utc;
+        var now = DemoUsage.FixedNow(zone);
+        var usage = new DemoUsage(scene, now, zone);
+        var buckets = usage.Response(new UsageQuery.Days(1))["buckets"]!.AsArray();
+        Assert.Equal(7, buckets.Count);
+        Assert.Equal(44.5, buckets.Sum(b => (double)b!["estimatedCost"]!), 6);
+        Assert.Equal(70_800_000, buckets.Sum(b => (long)b!["totalTokens"]!));
+        Assert.Equal(67_500_000, buckets.Sum(b => (long)b!["cachedInputTokens"]!));
+        // The classic panel's 活跃时长 comes from the sessions: 3 h 42 m too.
+        var sessions = usage.Response(new UsageQuery.Days(1))["sessions"]!.AsArray();
+        Assert.Equal(13_320, sessions.Sum(x => (int)x!["activeSeconds"]!));
+        Assert.Equal("3h 42m", ClassicUsage.Duration(13_320));
+        var activity = usage.Activity(new UsageRange(Period.RollingDay), new UsageFilters()).Report!;
+        Assert.Equal(13_320, activity.Summary!.ActiveSeconds);
+    }
+
+    [Fact]
     public async Task TheMacSampleReadsTheSameOnWindows()
     {
         var (backend, display) = await Load("01");

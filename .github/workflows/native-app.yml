@@ -195,6 +195,10 @@ jobs:
               Get-Item "C:\vu\out\$scale-$scene.png" -ErrorAction Stop | Out-Null
             }
           }
+      - name: How the opens were revealed (warns on the fallback)
+        if: always()
+        shell: pwsh
+        run: ./native/ci/reveal-fallbacks.ps1 -OutDir C:\vu\out
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -215,6 +219,10 @@ jobs:
       - name: Start → count usage and activity reads at the local fake service → panel → quit
         shell: pwsh
         run: ./native/ci/chain.ps1 -Package C:\vu\package -OutDir C:\vu\chain
+      - name: How the opens were revealed (warns on the fallback)
+        if: always()
+        shell: pwsh
+        run: ./native/ci/reveal-fallbacks.ps1 -OutDir C:\vu\chain
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -262,6 +270,10 @@ jobs:
         if: always() && matrix.percent == 100
         shell: pwsh
         run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag 100 -Files 'DemoScenes.Quota.cs' -Name quota-light -Light
+      - name: How the opens were revealed (warns on the fallback)
+        if: always()
+        shell: pwsh
+        run: ./native/ci/reveal-fallbacks.ps1 -OutDir C:\vu\out
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -305,6 +317,10 @@ jobs:
         if: always() && matrix.percent == 100
         shell: pwsh
         run: ./native/ci/quota-screens.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag 100 -Files 'DemoScenes.Usage.cs,DemoScenes.Details.cs' -Name usage-light -Light
+      - name: How the opens were revealed (warns on the fallback)
+        if: always()
+        shell: pwsh
+        run: ./native/ci/reveal-fallbacks.ps1 -OutDir C:\vu\out
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -446,6 +462,10 @@ jobs:
         if: always() && matrix.percent == 100
         shell: pwsh
         run: ./native/ci/settings-smoke.ps1 -AppDir C:\vu\app -OutDir C:\vu\out
+      - name: How the opens were revealed (warns on the fallback)
+        if: always()
+        shell: pwsh
+        run: ./native/ci/reveal-fallbacks.ps1 -OutDir C:\vu\out
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -510,6 +530,19 @@ jobs:
               ./native/ci/panel-compare.ps1 -WinDir $dirs -MacDir C:\vu\mac\panel-light -OutDir "C:\vu\out\panel-compare-light-$tag" -Tag $tag -Label 'Mac 新版浅色'
               if ($LASTEXITCODE -ne 0) { $failed++ }
             } catch { Write-Host "::error::light $tag %: $_"; $failed++ }
+          }
+          # Classic: the ui job's classic screenshots (top and scrolled to the end) beside Mac
+          # ClassicPanelSnapshotTests 01 and 09, dark and light. Pictures only: the data differ (the
+          # Windows classic demo replays the frozen panel's fixture).
+          "### Windows beside Mac (classic)" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+          foreach ($tag in 100, 150) {
+            foreach ($look in @(@('dark', 'classic', 'Mac 经典'), @('light', 'classic-light', 'Mac 经典浅色'))) {
+              $map = @{ "$tag-$($look[1])" = '01'; "$tag-$($look[1])-end" = '09' }
+              try {
+                ./native/ci/panel-compare.ps1 -WinDir C:\vu\win\native-ui-results -MacDir "C:\vu\mac\classic-$($look[0])" -OutDir "C:\vu\out\classic-compare-$($look[0])-$tag" -Tag $tag -Label $look[2] -PairMap $map -MacMargin 0
+                if ($LASTEXITCODE -ne 0) { $failed++ }
+              } catch { Write-Host "::error::classic $($look[0]) $tag %: $_"; $failed++ }
+            }
           }
           if ($failed -gt 0) { exit 1 }
       - uses: actions/upload-artifact@v7

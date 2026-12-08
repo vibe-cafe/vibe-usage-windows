@@ -16,6 +16,12 @@ public enum DemoQuotas
     CursorBreakdown, KimiIncompatible, FoldedWeekly,
     /// <summary>Nothing read yet: every snapshot without a time (the start-up wait for the proxy).</summary>
     NeverRead,
+    /// <summary>
+    /// Mac <c>AppearancePanelSample</c>, the readings behind Settings → 外观's panel pictures: Claude
+    /// 5h 64 % (3 h to go) and 7d 69 % (64 h), Max; Codex 5h 88 % (3 h) and 7d 21 % (88 h), Plus, two
+    /// reset credits; Cursor's month 59 % (300 h of 720); Grok 7d 12 % (105 h).
+    /// </summary>
+    AppearanceSample,
     /// <summary>One provider replaced by <see cref="DemoScene.Reading"/> (the Windows state scenes).</summary>
     Custom,
 }
@@ -40,6 +46,8 @@ public sealed partial record DemoScene
     public Provider? HoveredBadge { get; init; }
     /// <summary>「其余 N 个」 opened.</summary>
     public bool FoldOpen { get; init; }
+    /// <summary>Each 「刷新额度」 answers with Codex's 5h five points further on (CI: a reading that changes rows in place, #163).</summary>
+    public bool RefreshMoves { get; init; }
 }
 
 public static partial class DemoScenes
@@ -71,7 +79,7 @@ public static partial class DemoScenes
             new("04", "8 个订阅：收起成其余 5 个") { Subscriptions = eight },
             new("05", "用完了、要登录、读不到、不走订阅") { Subscriptions = ["codex", "claudeCode", "cursor", "kimi-code"], Quotas = DemoQuotas.Special },
             new("06", "还没有订阅") { Subscriptions = [] },
-            new("07", "8 个订阅：点开其余") { Subscriptions = eight, FoldOpen = true },
+            new("07", "8 个订阅：点开其余") { Subscriptions = eight, FoldOpen = true, RefreshMoves = true },
             new("08", "点开其余后指着 Kimi") { Subscriptions = eight, FoldOpen = true, HoveredBadge = Provider.KimiCode },
             new("09", "指着 Codex：浮层") { HoveredBadge = Provider.Codex },
             new("10", "指着 Claude：5h、7d、Fable、额外") { Quotas = DemoQuotas.ClaudeExtra, HoveredBadge = Provider.ClaudeCode },
@@ -120,6 +128,7 @@ public static partial class DemoScenes
             // Settings → 外观 → 显示订阅配额 off: neither panel draws the 订阅配额 card.
             new("win-quotas-hidden", "显示订阅配额关闭：没有订阅配额卡") { ShowQuotaSection = false },
             new("classic-quotas-hidden", "经典：显示订阅配额关闭") { Subscriptions = ["codex", "claudeCode"], ShowQuotaSection = false },
+            new("classic-sync", "经典：同步后用量变多") { Subscriptions = ["codex", "claudeCode"], SyncMovesUsage = true },
 
             // docs/SUBSCRIPTION_QUOTAS.md 「空态判定（不猜）」, row by row.
             State("win-empty-nowindow", "没有生效的额度窗口", "codex", b => b.Empty("codex", reason: "noWindow")),
@@ -315,6 +324,16 @@ public sealed class DemoReadings(DateTimeOffset now)
         foreach (var q in all.Values) q["fetchedAt"] ??= Now;
         switch (scene.Quotas)
         {
+            case DemoQuotas.AppearanceSample:
+                Set(Snapshot("claudeCode", Window(36, 5, 60), Window(31, 168, 64.0 / 168 * 100), "Max"));
+                var sampleCodex = Snapshot("codex", Window(12, 5, 60), Window(79, 168, 88.0 / 168 * 100), "Plus");
+                sampleCodex["resetCreditsCount"] = 2;
+                Set(sampleCodex);
+                var sampleCursor = Snapshot("cursor", null, null);
+                sampleCursor["meters"] = Array(Meter("month", "mo", Window(41, 720, 300.0 / 720 * 100)));
+                Set(sampleCursor);
+                Set(Snapshot("grok", null, Window(88, 168, 105.0 / 168 * 100)));
+                break;
             case DemoQuotas.Normal:
                 Set(ClaudeNormal());
                 Set(CodexNormal());

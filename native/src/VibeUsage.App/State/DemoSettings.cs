@@ -41,6 +41,8 @@ public sealed record DemoSettingsScene(string Id, string Title, string Page, dou
     public bool TestBuild { get; init; }
     /// <summary>Opened from the panel's Cursor sign-in line and focused on the Cursor row.</summary>
     public bool FromCursorSignIn { get; init; }
+    /// <summary>The panel style is classic: 外观's pictures show the classic panel (Mac 「外观-皮肤关闭选了经典」).</summary>
+    public bool Classic { get; init; }
 }
 
 public static class DemoSettings
@@ -55,6 +57,7 @@ public static class DemoSettings
         new("general", "通用", "general"),
         // 外观 (Mac 0.10.0 SettingsAppearancePage with the 浅色 / 深色 / 跟随系统 choice, without skins)
         new("appearance-picker", "外观", "appearance"),
+        new("appearance-picker-classic", "外观：样式选了经典", "appearance") { Classic = true },
         // 订阅配额 (Mac 138b, 140)
         new("quotas", "订阅配额", "quotas", 560),
         new("quotas-zcode", "ZCode 展开：区域和 Key", "quotas", 600) { Expanded = ["zcode"] },
