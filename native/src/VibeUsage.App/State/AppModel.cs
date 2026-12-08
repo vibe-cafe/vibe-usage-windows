@@ -338,6 +338,18 @@ internal sealed partial class AppModel : IDisposable
             Run(() => backend.GetRateLimitsAsync(force: true), "get_rate_limits");
     }
 
+    /// <summary>
+    /// The footer's 「更新数据」 (Mac #258 <c>updatePanelData</c>): the usage sync and a
+    /// refresh of every enabled quota together, the requests 「立即同步」 and 「刷新额度」
+    /// already send. A quota read in flight is not asked twice.
+    /// </summary>
+    public void UpdatePanelData()
+    {
+        ShellLog.Write("update data requested");
+        TriggerSync();
+        RefreshQuotas(null);
+    }
+
     public void TriggerSync()
     {
         ShellLog.Write("sync requested");

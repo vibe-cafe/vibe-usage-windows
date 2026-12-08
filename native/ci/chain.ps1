@@ -107,14 +107,18 @@ function Set-TestHosts([string[]]$Names) {
 function Get-ManagedNode {
     return @(Get-CimInstance Win32_Process -Filter "Name='node.exe'" | Where-Object { $_.ExecutablePath -like "$Install\*" })
 }
-# Every managed node seen while waiting, with its start time and whether it is the CLI sync.
+# Every managed node seen while waiting, with its start time and what it runs: any CLI child
+# (cli-bootstrap), the usage sync among them, or Kimi's quota read (`quota fetch`).
 $script:NodeSeen = @{}
 function Watch-Wait([int]$Ms) {
     $end = [DateTime]::UtcNow.AddMilliseconds($Ms)
     while ([DateTime]::UtcNow -lt $end) {
         foreach ($p in Get-ManagedNode) {
             if (-not $script:NodeSeen.ContainsKey($p.ProcessId)) {
-                $script:NodeSeen[$p.ProcessId] = [pscustomobject]@{ pid = $p.ProcessId; started = $p.CreationDate; sync = "$($p.CommandLine)" -match 'cli-bootstrap'; kimi = "$($p.CommandLine)" -match 'quota fetch --product kimi-code' }
+                $line = "$($p.CommandLine)"
+                $script:NodeSeen[$p.ProcessId] = [pscustomobject]@{ pid = $p.ProcessId; started = $p.CreationDate
+                    cli = $line -match 'cli-bootstrap'; sync = $line -match 'cli-bootstrap' -and $line -notmatch 'quota fetch'
+                    kimi = $line -match 'quota fetch --product kimi-code' }
             }
         }
         Pump 250
@@ -270,7 +274,8 @@ try {
     $events = @(Get-Content $shellA -Encoding utf8 | Where-Object {
         $_ -match 'usage: (read failed|\d+ buckets)|sync: (syncing|error|success)|quotas: refreshing=False .*Codex=(ok|\w+/\w+)' })
     $beforeProxy = @($events | Where-Object { (Get-LogStamp $_) -lt $tProxy })
-    $syncChildren = @($script:NodeSeen.Values | Where-Object { $_.sync })
+    # Any CLI child counts here, the quota reads' included: nothing starts before the proxy.
+    $syncChildren = @($script:NodeSeen.Values | Where-Object { $_.cli })
     $earlyChildren = @($syncChildren | Where-Object { $_.started -lt $tProxy })
     Show-Rows '后端报告的读取和同步（开机自启这一轮）' $events
     Show-Rows '这一轮出现过的托管 node' @($script:NodeSeen.Values)
@@ -466,8 +471,9 @@ try {
         $codexProxy.Count -eq 1 -and $kimiProxy.Count -gt 0 -and $otherProxy -eq 0 -and
         $activity.fake.Count -eq 0 -and $activity.direct.Count -eq 0)
 
-    # The footer's 「更新数据」 (Mac #258 layout): a usage sync through the managed CLI, like the
-    # tray menu's 「立即同步」; no quota is read. The sync is let finish before the settings round.
+    # The footer's 「更新数据」 (Mac #258): the usage sync through the managed CLI and every
+    # enabled quota, the same reads as 「立即同步」 and 「刷新额度」: Codex once with its account
+    # through the proxy, Kimi through its CLI. The sync is let finish before the settings round.
     New-LogLines | Out-Null
     $tU = Get-Date
     # After a failed sync (the start-up one here: the held registry) the button reads 「重试更新」.
@@ -478,17 +484,24 @@ try {
     do {
         Watch-Wait 500
         $updateLines += @(New-LogLines)
-    } while ((Get-Date) -lt $deadline -and -not (($updateLines -join "`n") -match 'sync: (success|error)'))
+        $joined = $updateLines -join "`n"
+    } while ((Get-Date) -lt $deadline -and -not ($joined -match 'sync: (success|error)' -and $joined -match '(?s)quotas: refreshing=True scope=all .*quotas: refreshing=False scope=all '))
     Watch-Wait 1500
     $updateActivity = Get-Activity $tU (Get-Date)
     $syncNodes = @($updateActivity.nodes | Where-Object sync)
-    $quotaNodes = @($updateActivity.nodes | Where-Object kimi)
-    $vendor = @($updateActivity.https | Where-Object { $_.sni -eq 'chatgpt.com' }) + @($updateActivity.proxy | Where-Object { $_.host -eq 'chatgpt.com' })
+    $kimiNodes = @($updateActivity.nodes | Where-Object kimi)
+    $updateTls = @(Read-Jsonl $httpsLog $tU (Get-Date))
+    $codexUpdate = @($updateTls | Where-Object { $_.sni -eq 'chatgpt.com' -and $_.path -eq '/backend-api/wham/usage' -and $_.authorization -and $_.account -and $_.process -match '^python' })
+    $codexUpdateProxy = @($updateActivity.proxy | Where-Object { $_.host -eq 'chatgpt.com' -and $_.process -eq 'vibe-usage-app.exe' })
+    $kimiUpdatePids = @($script:NodeSeen.Values | Where-Object kimi | ForEach-Object { $_.pid })
+    $kimiUpdateProxy = @($updateActivity.proxy | Where-Object { $_.host -eq 'registry.npmjs.org' -and $_.pid -in $kimiUpdatePids })
     Show-Rows 'Q2 外壳日志' $updateLines
     Show-Activity 'Q2 页脚更新数据' $updateActivity
-    Add-Result "Q2 页脚「更新数据」只同步用量：同步子进程 $($syncNodes.Count) 个，额度请求 $($vendor.Count) 次、额度 CLI $($quotaNodes.Count) 个（都应为 0），防火墙外连 $($updateActivity.direct.Count)" (
-        $updated -eq 'invoked' -and (Any $updateLines 'sync requested') -and -not (Any $updateLines 'quota refresh requested') -and
-        $syncNodes.Count -ge 1 -and $vendor.Count -eq 0 -and $quotaNodes.Count -eq 0 -and $updateActivity.direct.Count -eq 0) $updateLines
+    Add-Result "Q2 页脚「更新数据」同步用量并刷新全部额度：同步子进程 $($syncNodes.Count) 个、Kimi 额度 CLI $($kimiNodes.Count) 个（各应为 1），Codex 带账号请求 $($codexUpdate.Count) 次（经代理 $($codexUpdateProxy.Count) 次），Kimi 的 CLI 经代理 $($kimiUpdateProxy.Count) 次，防火墙外连 $($updateActivity.direct.Count)" (
+        $updated -eq 'invoked' -and (Any $updateLines 'update data requested') -and (Any $updateLines 'quota refresh requested scope=all') -and
+        (Any $updateLines 'sync: (success|error)') -and $syncNodes.Count -eq 1 -and $kimiNodes.Count -eq 1 -and
+        $codexUpdate.Count -eq 1 -and $codexUpdateProxy.Count -eq 1 -and $kimiUpdateProxy.Count -gt 0 -and
+        $updateActivity.direct.Count -eq 0) $updateLines
     Key 0x1B
     Pump 500
 

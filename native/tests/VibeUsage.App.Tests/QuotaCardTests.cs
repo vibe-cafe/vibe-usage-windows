@@ -379,6 +379,36 @@ public class DemoSceneTests
     }
 
     [Fact]
+    public async Task UpdateDataSyncsAndRefreshesEveryQuotaOnce()
+    {
+        ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
+        var backend = DemoBackend.Create(new DemoScenario("win-usage-today"), new Inline());
+        var answer = backend.Respond!;
+        var calls = new List<string>();
+        var forced = new List<bool>();
+        backend.Respond = (name, args) =>
+        {
+            if (name is "trigger_sync" or "get_rate_limits" or "refresh_quota") calls.Add(name);
+            if (name == "get_rate_limits") forced.Add(args.GetProperty("force").GetBoolean());
+            return answer(name, args);
+        };
+        using var model = new AppModel(backend);
+        await model.StartAsync();
+        calls.Clear();
+        forced.Clear();
+        model.UpdatePanelData();
+        Assert.Equal(new[] { "trigger_sync", "get_rate_limits" }, calls);
+        Assert.Equal(new[] { true }, forced);
+
+        // Pressed again while that read is still going (Mac ModernPanelTests
+        // footerUpdateSyncsAndJoinsTheQuotaCardsFullRefresh): the sync starts again,
+        // the quotas join the read in flight.
+        Assert.True(model.QuotasBusy);
+        model.UpdatePanelData();
+        Assert.Equal(new[] { "trigger_sync", "get_rate_limits", "trigger_sync" }, calls);
+    }
+
+    [Fact]
     public async Task DraggedOrderIsKeptInMemory()
     {
         var backend = DemoBackend.Create(DemoScenario.Subscriptions, new SynchronizationContext());

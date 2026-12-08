@@ -437,8 +437,8 @@ internal sealed partial class PanelWindow
         return true;
     }
 
-    /// <summary>「更新数据」: syncs usage, like the tray menu's 「立即同步」.</summary>
-    private void UpdateData() => model.TriggerSync();
+    /// <summary>「更新数据」: syncs usage and refreshes every enabled quota (Mac #258).</summary>
+    private void UpdateData() => model.UpdatePanelData();
 
     /// <summary>A footer button: a 10 DIP icon in a 12 DIP column, 4 DIP, the 11 DIP title; light grey, white under the pointer.</summary>
     private Button FooterAction(string title, string glyph, string key, string name, Action action, string? tooltip = null) =>

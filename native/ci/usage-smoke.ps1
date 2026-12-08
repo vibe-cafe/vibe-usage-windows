@@ -209,11 +209,12 @@ $l = Tap-Logged $proc.Id '^费用$' 'click metric-Cost'
 Add-Result 'U11 详情的开关换成费用：三块分布一起换' (Any $l 'details metric Cost') $l
 Shot 'details'
 
-# The footer's 「更新数据」: a usage sync, like the tray menu's 「立即同步」, no quota read.
+# The footer's 「更新数据」 (Mac #258): the usage sync and every enabled quota, once each.
 $l = Tap-Logged $proc.Id '^更新数据$' 'click update-data'
 Pump 1500
 $l = @($l) + @(New-LogLines)
-Add-Result 'U18 页脚「更新数据」：同步用量，不刷新额度' ((Any $l 'sync requested') -and (Any $l 'sync: syncing') -and -not (Any $l 'quota refresh requested')) $l
+Add-Result 'U18 页脚「更新数据」：同步用量，同时刷新全部额度' ((Any $l 'update data requested') -and (Any $l 'sync requested') -and (Any $l 'sync: syncing') -and
+    @($l | Where-Object { $_ -match 'sync requested' }).Count -eq 1 -and @($l | Where-Object { $_ -match 'quota refresh requested scope=all' }).Count -eq 1) $l
 Shot 'footer-update'
 
 # --- win-details-many: 其余 N 个 ------------------------------------------------------------
