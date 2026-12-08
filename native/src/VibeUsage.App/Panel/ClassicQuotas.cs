@@ -360,8 +360,10 @@ internal sealed partial class PanelWindow
         Grid.SetColumn((FrameworkElement)row.Children[1], 2);
         row.Children.Add(label);
         row.Height = 16;
-        // Under the row, as Mac's classic tooltip hangs below it, rather than over the card's title and the tabs.
+        // Under the row, as Mac's classic tooltip hangs below it, rather than over the card's title and the tabs
+        // (WinUI's flips it above when it does not fit below); its left side placed when the pointer comes on.
         var tip = new ToolTip { Content = ClassicClock.Tip(meter, mode, now), Placement = Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Bottom };
+        row.PointerEntered += (_, _) => PlaceClassicTip(row, tip);
         // The first meter hover line up and the first to close in each open, for the CI's hover
         // checks: kinds of their own, so a tab's tooltip (one comes up when a tab takes the keyboard)
         // does not take the panel's first 「tooltip」 line; keyed by the card and the meter's place
@@ -374,6 +376,26 @@ internal sealed partial class PanelWindow
         classicClockMeters.Add(parts);
         drawn.Add(parts);
         return row;
+    }
+
+    /// <summary>The ToolTip's own sides (its padding and border) around the text, and its widest (WinUI's ToolTip style).</summary>
+    private const double TipChrome = 20, TipMaxWidth = 320;
+
+    /// <summary>
+    /// Mac's place for a classic meter's hover line (<see cref="ClassicClock.TipLeft"/>): its left
+    /// side at the row's, inside the panel, <see cref="ClassicClock.TipGap"/> under the row. WinUI
+    /// puts a pointer's tooltip around the pointer; a placement rectangle as wide as the tooltip,
+    /// starting where it should, puts it there instead. Set as the pointer comes on, before it opens.
+    /// </summary>
+    private void PlaceClassicTip(FrameworkElement row, ToolTip tip)
+    {
+        if (tip.Content is not string lines || row.ActualWidth <= 0) return;
+        var probe = new TextBlock { Text = lines, FontSize = 12 };
+        probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
+        double width = Math.Min(Math.Ceiling(probe.DesiredSize.Width) + TipChrome, TipMaxWidth);
+        double rowLeft = row.TransformToVisual(root).TransformPoint(new Windows.Foundation.Point(0, 0)).X;
+        double x = ClassicClock.TipLeft(rowLeft, width, root.ActualWidth) - rowLeft;
+        tip.PlacementRect = new Windows.Foundation.Rect(x, 0, width, row.ActualHeight + ClassicClock.TipGap);
     }
 
     /// <summary>

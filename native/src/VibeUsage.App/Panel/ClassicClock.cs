@@ -60,6 +60,20 @@ internal static class ClassicClock
         return Math.Clamp((int)Math.Round(Math.Max(0, offset) / step), 0, count - 1);
     }
 
+    /// <summary>Space between a classic meter's row and its hover line, and the least it keeps from the panel's sides (Mac <c>QuotaTooltipPlacement</c>).</summary>
+    public const double TipGap = 6, TipInset = 8;
+
+    /// <summary>
+    /// Where a classic meter's hover line starts across the panel (Mac
+    /// <c>QuotaTooltipPlacement.origin</c>): at the row's left, moved left as far as it must to
+    /// end <see cref="TipInset"/> inside the panel, and never closer than that to its left side.
+    /// </summary>
+    public static double TipLeft(double rowLeft, double tipWidth, double panelWidth)
+    {
+        double most = Math.Max(TipInset, panelWidth - tipWidth - TipInset);
+        return Math.Min(Math.Max(rowLeft, TipInset), most);
+    }
+
     /// <summary>
     /// What a classic quota card draws that only drawing it again can change: its title, its
     /// plan and reset credits, which meters it lists and whether each has an elapsed bar, its

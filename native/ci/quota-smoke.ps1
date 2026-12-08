@@ -502,10 +502,15 @@ Add-Result 'Q12l 经典面板指着 Codex 的 5h 时读到新额度（88% → 93
     "tooltip windows: $($tipWindows.Count), still up after the reading: $($stillUp.Count)" +
     "hover line before: '$tipTextBefore'" + "hover line after: '$tipTextAfter'" +
     "figure: '$($figure.Name)' ($($figure.Id)) -> '$($figureAfter.Name)'")
-Add-Result 'Q12p 经典进度条的悬停提示挂在这一行下方，不挡卡片标题和标签' (
-    [bool]($tipRect -and $meterLabel -and $tipRect[1] -ge $meterLabel.Y + $meterLabel.H)) @(
-    "meter label: $(if ($meterLabel) { "y $($meterLabel.Y)..$($meterLabel.Y + $meterLabel.H)" } else { 'not found' })" +
-    "hover line window: $(if ($tipRect) { "($($tipRect -join ','))" } else { 'none' })")
+# Mac's place (QuotaTooltipPlacement): under the row, its left side at the row's (the meter's label
+# starts the row), inside the panel; 4 px of slack for the window's own edge.
+Add-Result 'Q12p 经典进度条的悬停提示挂在这一行下方，左边和这一行对齐，不出面板，不挡卡片标题和标签' (
+    [bool]($tipRect -and $meterLabel -and $panelBox -and $tipRect[1] -ge $meterLabel.Y + $meterLabel.H -and
+        $tipRect[0] -ge $meterLabel.X - 4 -and $tipRect[0] -le $meterLabel.X + 8 -and
+        $tipRect[0] -ge $panelBox[1] -and $tipRect[2] -le $panelBox[1] + $panelBox[3])) @(
+    "meter label: $(if ($meterLabel) { "x $($meterLabel.X), y $($meterLabel.Y)..$($meterLabel.Y + $meterLabel.H)" } else { 'not found' })" +
+    "panel: $(if ($panelBox) { "x $($panelBox[1])..$($panelBox[1] + $panelBox[3])" } else { 'unknown' })" +
+    "hover line window: $(if ($tipRect) { "($($tipRect -join ',')), $($tipRect[1] - $meterLabel.Y - $meterLabel.H) px under the label" } else { 'none' })")
 Move-Cursor 0 0
 
 # A reading that changes a card's or a tab's words draws that one again alone, as every start does
