@@ -112,6 +112,27 @@ public class ClassicClockTests
     }
 
     [Fact]
+    public void AReadingWithNewFiguresKeepsTheCardShape()
+    {
+        var before = new QuotaSnapshot(Provider.Codex) { PlanLabel = "Plus", FiveHour = new(88, Now.AddHours(2), 5 * 3600), SevenDay = new(21, Now.AddDays(3), 7 * 86400) };
+        var after = before with { FiveHour = new(93, Now.AddHours(1), 5 * 3600), SevenDay = new(22, Now.AddDays(2), 7 * 86400), FetchedAt = Now };
+        string Shape(QuotaSnapshot q, bool expanded = false, string? status = null, DateTimeOffset? at = null) =>
+            ClassicClock.CardShape(q, "Codex", false, expanded, null, status, at ?? Now);
+
+        // New figures, reset times and the time passing: the card takes them on its own controls.
+        Assert.Equal(Shape(before), Shape(after));
+        Assert.Equal(Shape(before), Shape(after, at: Now.AddHours(3)));
+        // Another meter, a meter losing its elapsed bar, another plan, other words: drawn again.
+        Assert.NotEqual(Shape(before), Shape(before with { SevenDay = null }));
+        Assert.NotEqual(Shape(before), Shape(before with { FiveHour = new(88, Now.AddHours(2)) }));
+        Assert.NotEqual(Shape(before), Shape(before with { PlanLabel = "Pro" }));
+        var failed = new QuotaSnapshot(Provider.Codex, QuotaStatus.RetryableError);
+        Assert.NotEqual(Shape(failed, status: "暂时读不到额度"), Shape(failed, status: "正在读取订阅配额…"));
+        // 「另有 N 项」 opened or closed: drawn again.
+        Assert.NotEqual(Shape(before), Shape(before, expanded: true));
+    }
+
+    [Fact]
     public void TheElapsedBarFollowsTheWindow()
     {
         var window = new QuotaWindow(42, Now.AddHours(1), 5 * 3600);

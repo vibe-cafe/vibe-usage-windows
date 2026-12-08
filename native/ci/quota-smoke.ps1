@@ -451,6 +451,108 @@ Add-Result 'Q12i 经典面板点更新数据：页脚原地换成新的同步时
     (Any $l 'sync: success') -and $kept.Count -eq $watch.Count -and $syncAfter -and $syncAfter.Name -eq '上次同步: 刚刚') @(
     @($l) + "kept $($kept.Count)/$($watch.Count): $($kept -join ' ')" + "sync: '$($syncBefore.Name)' -> '$($syncAfter.Name)' (id $($syncBefore.Id))")
 
+# The classic panel takes a reading in place (Mac's classic panel; until now its quotas were drawn
+# again, closing a hover line that was up). Scene 07 in the classic style: Codex's card to the front
+# (its tab), the real pointer on its 5h meter until the hover line is up, then 「更新数据」 through UI
+# Automation so the pointer stays. The quotas read (Codex's 5h answers 93% instead of 88%): the hover
+# line stays up (its window still shown, never closed) and its words turn from 88% to 93%, the figure
+# reads 93% on the same element, and the quotas are not drawn again as a whole (a card or tab whose
+# words change may be, alone). The hover line's words are read through UI Automation from its own
+# window; should that read none of them, a warning says so and the rest is still judged.
+Move-Cursor 0 0
+$proc = Start-Scene '07' @('--test-style=classic')
+Invoke-Named $proc.Id 'Codex'
+$panelBox = Read-Numbers $rectFile
+function InPanel($E) { return [bool]($panelBox -and $E.X -ge $panelBox[1] -and $E.X + $E.W -le $panelBox[1] + $panelBox[3]) }
+function TipText([long]$Handle) {
+    return (@(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-window-text.ps1" -Handle $Handle 2>&1 | ForEach-Object { "$_" }) -join ' | ')
+}
+$front = Wait-Ui $proc.Id { param($ui) [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '88%' -and (InPanel $_) }) } 10
+$figure = $front | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '88%' -and (InPanel $_) } | Select-Object -First 1
+$meterLabel = $front | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '5h' -and (InPanel $_) } | Select-Object -First 1
+$tipBefore = [VuNative]::VisibleWindows($proc.Id)
+New-LogLines | Out-Null
+if ($meterLabel) { $c = Center $meterLabel; Move-Cursor $c[0] $c[1] }
+# Codex's first meter (its 5h): the hover line's key names the card and the meter's place on it.
+$tipShown = Wait-LogLine 'panel tooltip classic-meter-Codex-0' 5000
+Pump 300
+$tipWindows = @([VuNative]::VisibleWindows($proc.Id) | Where-Object { $_ -notin $tipBefore })
+$tipTextBefore = if ($tipWindows.Count -eq 1) { TipText $tipWindows[0] } else { '' }
+$hoverLines = New-LogLines
+Invoke-Named $proc.Id '更新数据'
+$after = Wait-Ui $proc.Id { param($ui) [bool]($figure -and ($ui | Where-Object { $_.Id -eq $figure.Id -and $_.Name -eq '93%' })) }
+Pump 500
+$l = New-LogLines
+$stillUp = @($tipWindows | Where-Object { $_ -in [VuNative]::VisibleWindows($proc.Id) })
+$figureAfter = if ($figure) { $after | Where-Object { $_.Id -eq $figure.Id } | Select-Object -First 1 }
+$tipTextAfter = if ($stillUp.Count -eq 1) { TipText $stillUp[0] } else { '' }
+$tipWords = if ($tipTextBefore -match '已使用') { $tipTextBefore -match '已使用 88%' -and $tipTextAfter -match '已使用 93%' } else {
+    Write-Host '::warning::Q12l: UI Automation read no words from the hover line''s window; its words were not checked'
+    $true
+}
+$n = Read-Numbers $rectFile
+if ($n -and $stillUp.Count -eq 1) { Save-Window $n[0] @([int]$n[1], [int]$n[2], [int]$n[3], [int]$n[4]) (Join-Path $shots 'classic-hover-after-reading.png') -Popup $stillUp[0] | Out-Null }
+Add-Result 'Q12l 经典面板指着 Codex 的 5h 时读到新额度（88% → 93%）：悬停提示一直开着、文字换成 93%，数字在同一个元素上换成 93%，额度区没有整块重画' (
+    $tipShown -and $tipWindows.Count -eq 1 -and $stillUp.Count -eq 1 -and $tipWords -and (Any $l 'quotas: refreshing=False') -and
+    -not (Any (@($hoverLines) + @($l)) 'panel tooltip-closed') -and -not (Any $l 'classic quotas: drawn again$') -and
+    $figureAfter -and $figureAfter.Name -eq '93%') @(
+    @($hoverLines) + @($l) + "meter label: $(if ($meterLabel) { "($($meterLabel.X),$($meterLabel.Y))" } else { 'not found' })" +
+    "tooltip windows: $($tipWindows.Count), still up after the reading: $($stillUp.Count)" +
+    "hover line before: '$tipTextBefore'" + "hover line after: '$tipTextAfter'" +
+    "figure: '$($figure.Name)' ($($figure.Id)) -> '$($figureAfter.Name)'")
+Move-Cursor 0 0
+
+# A reading that changes a card's or a tab's words draws that one again alone, as every start does
+# (reading, then figures): scene 05 in the classic style has Claude unauthorized, Cursor unreadable
+# and Kimi without plan limits, whose tabs drop their warning dot while reading and whose Kimi card
+# says 「正在读取订阅配额…」. Cursor's card goes to the front first, through its tab: the strip shows two
+# cards, Cursor's and Kimi's then (Kimi's own tab would ask for more than the strip can scroll, and
+# the strip would settle on Cursor's), and UI Automation reads only the cards in view. Then 「更新数据」
+# through UI Automation: the log names what was drawn again alone, Kimi's card among them; nothing
+# drew the quotas again as a whole or failed; once read every tab is back as it was and the two cards
+# in view read as before (their titles and words, no 「正在读取」 left).
+Move-Cursor 0 0
+$proc = Start-Scene '05' @('--test-style=classic')
+Invoke-Named $proc.Id 'Cursor · 数据异常'
+# The new front tab is a settings change, which draws the quotas again: wait for it to be done.
+$frontLines = @()
+$end = [DateTime]::UtcNow.AddSeconds(8)
+do { Pump 200; $frontLines += @(New-LogLines) } while (-not (Any $frontLines 'classic quotas: drawn again$') -and [DateTime]::UtcNow -lt $end)
+$panelBox = Read-Numbers $rectFile
+$tabPattern = '^(Codex|Claude|Cursor|Kimi Code|Grok|OpenCode Go|ZCode|Antigravity / AGY)( · .+)?$'
+# The words of the cards in view: every text in the panel from the cards' title row down to their foot.
+function CardTexts($Ui) {
+    $title = $Ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq 'Kimi Code' -and (InPanel $_) } | Select-Object -First 1
+    if (-not $title) { return @() }
+    return @($Ui | Where-Object { $_.Type -eq 'Text' -and (InPanel $_) -and $_.Y -ge $title.Y - 4 -and $_.Y -le $title.Y + 90 } |
+        ForEach-Object { $_.Name } | Sort-Object)
+}
+$before = Wait-Ui $proc.Id { param($ui) (CardTexts $ui).Count -gt 0 } 10
+Pump 1000
+$frontLines += @(New-LogLines)
+$tabsBefore = @($before | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern } | ForEach-Object { $_.Name } | Sort-Object)
+$cardsBefore = CardTexts $before
+New-LogLines | Out-Null
+Invoke-Named $proc.Id '更新数据'
+$l = @()
+$end = [DateTime]::UtcNow.AddSeconds(15)
+do { Pump 300; $l += @(New-LogLines) } while (-not (Any $l 'quotas: refreshing=False') -and [DateTime]::UtcNow -lt $end)
+Pump 800
+$l += @(New-LogLines)
+$after = Elements $proc.Id
+$tabsAfter = @($after | Where-Object { $_.Type -eq 'Button' -and $_.Name -match $tabPattern } | ForEach-Object { $_.Name } | Sort-Object)
+$cardsAfter = CardTexts $after
+Add-Result 'Q12m 经典面板读额度时有卡片和标签变字：只单独重画变了的（含 Kimi 那张卡），额度区没有整块重画，读完标签和视口里的卡片都和读之前一样' (
+    (Any $frontLines 'classic quotas: drawn again$') -and (Any $l 'quotas: refreshing=False') -and (Any $l 'classic quotas: drawn again alone .*card KimiCode') -and
+    -not (Any $l 'classic quotas: drawn again$') -and -not (Any $l 'unhandled') -and
+    $tabsAfter.Count -eq 8 -and ($tabsAfter -join '|') -eq ($tabsBefore -join '|') -and
+    ($cardsAfter -contains 'Cursor') -and ($cardsAfter -contains 'Kimi Code') -and ($cardsAfter -join '|') -eq ($cardsBefore -join '|') -and
+    -not (Find $after '^正在读取订阅配额…$')) @(
+    @($frontLines | Select-Object -Last 3) + @($l) + "tabs before: $($tabsBefore -join ', ')" + "tabs after: $($tabsAfter -join ', ')" +
+    "cards in view before: $($cardsBefore -join ' | ')" + "cards in view after: $($cardsAfter -join ' | ')")
+Shot 'classic-05-after-reading'
+Move-Cursor 0 0
+
 # 「刷新额度」 used with the keyboard and with the mouse (#164): the button waits disabled while quotas
 # read, so Windows hands the keyboard on to the next control (Claude's row); once it takes clicks again
 # it gets the keyboard back. Claude's row, only passed the keyboard, neither lights nor hangs its popover.
