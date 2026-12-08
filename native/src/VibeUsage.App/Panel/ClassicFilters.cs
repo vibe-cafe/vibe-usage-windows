@@ -60,8 +60,9 @@ internal sealed partial class PanelWindow
                 picker.DateChanged += (_, e) => { if (e.NewDate is { } date) set(DateOnly.FromDateTime(date.DateTime)); };
                 return picker;
             }
+            // The frozen panel's 应用 is font-semibold.
             var apply = ClassicButton("应用", "date-apply", () => model.ApplyClassicRange(new UsageRange(classicFrom.Value, classicTo.Value)),
-                Classic.ProminentLabel, Classic.ProminentFill, 12, 12);
+                Classic.ProminentLabel, Classic.ProminentFill, 12, 12, bold: true);
             apply.IsEnabled = !model.ClassicLoading;
             stack.Children.Add(ClassicBox(Split(Across(6, DateField(classicFrom.Value, d => classicFrom = d), ClassicText("–", 12, Classic.DateSeparator),
                 DateField(classicTo.Value, d => classicTo = d)), apply), new Thickness(8, 4, 8, 4), Classic.DateRange, line: Classic.InsetBorder));

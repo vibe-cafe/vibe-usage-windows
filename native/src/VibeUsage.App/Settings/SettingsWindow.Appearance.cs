@@ -4,7 +4,6 @@ using System.IO;
 using System.Numerics;
 using System.Threading.Tasks;
 using Microsoft.UI;
-using Microsoft.UI.Text;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
@@ -70,11 +69,8 @@ internal sealed partial class SettingsWindow
             framed.Children.Add(AppearancePicture(mode, model.App.Classic));
             framed.Children.Add(new Border { Height = 78, CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1), BorderBrush = Theme.Solid(Theme.TextC(0.12)) });
             if (on) framed.Children.Add(new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(2), BorderBrush = Theme.Text, Margin = new Thickness(-3) });
-            var label = Theme.T(title, 11, Face.Text, on ? Wt.SemiBold : Wt.Regular, Theme.Text);
-            // Mac: PingFang semibold. The Chinese falls back to Microsoft YaHei UI, whose bold face only
-            // shows reliably asked for as bold (at semibold it barely thickens, light on dark least).
-            if (on) foreach (var run in label.Inlines) run.FontWeight = FontWeights.Bold;
-            var name = TextLine(label, (11, Face.Text));
+            // Mac: PingFang semibold; the Chinese comes out bold (Theme.Runs, #167).
+            var name = TextLine(Theme.T(title, 11, Face.Text, on ? Wt.SemiBold : Wt.Regular, Theme.Text), (11, Face.Text));
             name.HorizontalAlignment = HorizontalAlignment.Center;
             var tile = new StackPanel { Spacing = 5 };
             tile.Children.Add(framed);
