@@ -242,8 +242,10 @@ internal sealed partial class PanelWindow
 
     /// <summary>
     /// A reading reached the panel with the menu open (#163, #168): when what it shows
-    /// changed, it is drawn again in its place, the keyboard on the same row (rows are
-    /// keyed by what they name) and the submenu's list where it was scrolled. Not with
+    /// changed, it is drawn again in its place, the keyboard on the same row (most rows are
+    /// keyed by what they name; a terminal or model row by its place in the list, so when
+    /// that list gains or loses a row the keyboard stays at the same place) and the
+    /// submenu's list where it was scrolled. Not with
     /// 时间 open: its list reads no figures, and taking a date field away commits what is
     /// half typed (its LostFocus), so the menu waits for the next redraw.
     /// </summary>
