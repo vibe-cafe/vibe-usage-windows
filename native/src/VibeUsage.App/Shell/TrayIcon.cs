@@ -426,13 +426,20 @@ internal sealed partial class TrayIcon : IDisposable
         private static IntPtr flush;
         private static IntPtr setPreferredAppMode;
 
+        /// <summary>Logs only whether the menu took the app's appearance, never which one.</summary>
         public static void SetMode(int mode)
         {
             try
             {
-                if (setPreferredAppMode == IntPtr.Zero) return;
+                if (setPreferredAppMode == IntPtr.Zero)
+                {
+                    ShellLog.Write("tray: menu appearance unavailable (" +
+                        (Environment.OSVersion.Version.Build < 18362 ? "Windows build below 18362" : "uxtheme entry missing") + ")");
+                    return;
+                }
                 ((delegate* unmanaged<int, int>)setPreferredAppMode)(mode);
                 Refresh();
+                ShellLog.Write("tray: menu appearance applied");
             }
             catch (Exception ex)
             {
