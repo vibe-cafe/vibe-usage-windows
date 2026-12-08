@@ -48,6 +48,32 @@ internal static class ClassicClock
     }
 
     /// <summary>
+    /// The card a scroll of the classic quota strip leaves in front (Mac
+    /// <c>selectTabAfterUserScroll</c>): at the right edge the last card, which the strip
+    /// cannot bring to the leading edge; otherwise the card nearest the leading edge.
+    /// <paramref name="scrollable"/> is how far the strip scrolls, <paramref name="step"/> a card and its gap.
+    /// </summary>
+    public static int FrontCard(double offset, double scrollable, int count, double step)
+    {
+        if (count <= 0) return -1;
+        if (scrollable > 0 && offset >= scrollable - 0.5) return count - 1;
+        return Math.Clamp((int)Math.Round(Math.Max(0, offset) / step), 0, count - 1);
+    }
+
+    /// <summary>
+    /// The card in front after a drag on the classic strip let go at <paramref name="letGo"/>
+    /// (the user's own scroll, before the strip snaps to a card): <see cref="FrontCard"/> there,
+    /// or null when the strip never moved from <paramref name="start"/> (dragged against its
+    /// end), which changes nothing.
+    /// </summary>
+    public static int? FrontAfterDrag(double start, double letGo, double scrollable, int count, double step) =>
+        Math.Abs(letGo - start) < 0.5 ? null : FrontCard(letGo, scrollable, count, step);
+
+    /// <summary>The card a drag let go at <paramref name="letGo"/> snaps to: the nearest card's leading edge.</summary>
+    public static int SnapCard(double letGo, int count, double step) =>
+        count <= 0 ? -1 : Math.Clamp((int)Math.Round(Math.Max(0, letGo) / step), 0, count - 1);
+
+    /// <summary>
     /// What a classic quota card draws that only drawing it again can change: its title, its
     /// plan and reset credits, which meters it lists and whether each has an elapsed bar, its
     /// status words and notes. The reading spinner, the meters' figures, bars and hover lines
