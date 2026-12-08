@@ -220,7 +220,7 @@ public partial class ShellApp : Application
         iconFileTimer.Interval = TimeSpan.FromMilliseconds(500);
         iconFileTimer.Tick += (_, _) =>
         {
-            var r = tray?.TryGetIconRect();
+            var r = tray?.TryGetIconRect("ci-icon-file");
             try
             {
                 File.WriteAllText(file, r is Win32.RECT x ? $"{x.Left} {x.Top} {x.Width} {x.Height}" : "none");
