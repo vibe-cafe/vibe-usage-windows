@@ -301,6 +301,26 @@ internal sealed partial class FlyoutController : IDisposable
         openPhase = "first frame";
         if (steps.Slow)
             ShellLog.Write($"open steps slow: totalMs={steps.TotalMs:F0} {steps} source={source} alreadyShown={alreadyShown}");
+        if (source == OpenSource.TrayMouse) CloseIfClickedAway();
+    }
+
+    /// <summary>
+    /// A tray click leaves the taskbar (or the 「^」 overflow) in front. Another window in front by
+    /// the time the open is set up was clicked between the icon and here: the user went elsewhere
+    /// before the panel could show. The hooks only see what comes after them (InstallHooks, during
+    /// the open), so a click within the open's first steps would leave the panel up over that window
+    /// with no foreground change left to close it; it closes now, still cloaked, so it never shows.
+    /// </summary>
+    private void CloseIfClickedAway()
+    {
+        if (!visible || options.Pin) return;
+        var fg = Win32.GetForegroundWindow();
+        if (fg == IntPtr.Zero || fg == panel.Hwnd) return;
+        string cls = Win32.ClassName(fg);
+        var reason = DismissPolicy.HideReason(DismissSignal.ForegroundChanged, cls, Now - shownAt, IsOwnTransient(fg), openedFromOverflow);
+        if (reason == null) return;
+        ShellLog.Write($"foreground went to {cls} before the panel showed");
+        Hide(reason, cls);
     }
 
     /// <summary>
@@ -397,7 +417,9 @@ internal sealed partial class FlyoutController : IDisposable
         if (activate) panel.FocusFirst(OpenPolicy.ShowsFocusRing(source));
 
         var fg = Win32.GetForegroundWindow();
-        if (activate && !granted) WatchForegroundApp(fg);
+        // Another program in front of a panel that is not (Windows refused it the foreground on a start, or
+        // the open does not take it): going back to that window changes no foreground, so watch its presses.
+        if (fg != panel.Hwnd) WatchForegroundApp(fg);
         var actual = card;
         ShellLog.Write($"show source={source} anchor={(anchor?.ToString() ?? "none")} overflow={openedFromOverflow} " +
                        $"edge={edge} dpi={dpi} contentDip={panel.MeasureDesiredHeightDip()} rect={actual} " +
@@ -518,10 +540,11 @@ internal sealed partial class FlyoutController : IDisposable
     }
 
     /// <summary>
-    /// Windows refused the foreground on a start (logged as activate=False):
-    /// the user's window stays in front, so going back to it changes no
-    /// foreground. Watch mouse captures in that program while the panel is up
-    /// (out of context, removed on hide); most clicks in a window start one.
+    /// Another program's window stays in front of the shown panel: Windows refused the foreground
+    /// on a start (logged as activate=False), or an open that does not take it found that window in
+    /// front. Going back to it changes no foreground. Watch mouse captures in that program while the
+    /// panel is up (out of context, removed on hide); most clicks in a window start one. The taskbar
+    /// and the 「^」 overflow (Explorer) and our own windows have their own rules.
     /// </summary>
     private void WatchForegroundApp(IntPtr foreground)
     {
@@ -530,7 +553,7 @@ internal sealed partial class FlyoutController : IDisposable
         if (owner == 0 || owner == pid || (taskbar != IntPtr.Zero && owner == Win32.ProcessOf(taskbar)) || appCaptureHook != IntPtr.Zero) return;
         appCaptureHook = Win32.SetWinEventHook(Win32.EVENT_SYSTEM_CAPTURESTART, Win32.EVENT_SYSTEM_CAPTURESTART, IntPtr.Zero,
             appProc, owner, 0, Win32.WINEVENT_OUTOFCONTEXT);
-        ShellLog.Write($"no foreground on open: watching presses in {Win32.ClassName(foreground)} hook={appCaptureHook != IntPtr.Zero}");
+        ShellLog.Write($"another program in front of the panel: watching presses in {Win32.ClassName(foreground)} hook={appCaptureHook != IntPtr.Zero}");
     }
 
     private void OnForegroundAppEvent(IntPtr hook, uint eventType, IntPtr hwnd, int idObject, int idChild, uint thread, uint eventTime)

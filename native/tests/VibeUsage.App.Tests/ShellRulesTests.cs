@@ -57,6 +57,11 @@ public class DismissPolicyTests
     {
         Assert.Equal("foreground-changed fg=Notepad", DismissPolicy.HideReason(DismissSignal.ForegroundChanged, "Notepad", 50, false));
         Assert.Equal("deactivated fg=CabinetWClass", DismissPolicy.HideReason(DismissSignal.Deactivated, "CabinetWClass", 10, false));
+        // The desktop clicked before the panel showed (the open's own check, a few ms in): it closes too.
+        Assert.Equal("foreground-changed fg=Progman", DismissPolicy.HideReason(DismissSignal.ForegroundChanged, "Progman", 5, false));
+        Assert.Equal("foreground-changed fg=WorkerW", DismissPolicy.HideReason(DismissSignal.ForegroundChanged, "WorkerW", 5, false));
+        // Within the grace the 「^」 overflow, still closing after the click, keeps it open.
+        Assert.Null(DismissPolicy.HideReason(DismissSignal.ForegroundChanged, "NotifyIconOverflowWindow", 5, false, openedFromOverflow: true));
     }
 
     [Fact]

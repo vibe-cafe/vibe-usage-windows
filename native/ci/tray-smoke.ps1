@@ -301,6 +301,31 @@ Pump 1000
 Focus-Form
 New-LogLines | Out-Null
 
+# B3: the click away lands before the panel shows (found in the VM at 40-70 ms: the panel came up over
+# the other window, in front by then, and nothing closed it). A click on the icon, then on the form a few
+# tens of ms later: the panel ends closed, not left up over the form (its window not shown).
+function Press-At([int]$X, [int]$Y) {
+    Move-Cursor $X $Y
+    [VuNative]::mouse_event(0x02, 0, 0, 0, [UIntPtr]::Zero)
+    Start-Sleep -Milliseconds 20
+    [VuNative]::mouse_event(0x04, 0, 0, 0, [UIntPtr]::Zero)
+}
+Press-At $ix $iy
+Press-At $fx $fy
+Pump 2500
+$l = New-LogLines
+$panelEvents = @($l | Where-Object { $_ -match 'show source=|hide reason=' })
+$lastPanelEvent = $panelEvents | Select-Object -Last 1
+$panelHwnd = (Read-Numbers $rectFile) | Select-Object -First 1
+$panelUp = [bool]($panelHwnd -and ([VuNative]::VisibleWindows($proc.Id) -contains $panelHwnd))
+Add-Result 'B3 点托盘后几十毫秒内点别的窗口：面板最终收起，不留在那个窗口上面' (
+    (Any $l 'tray select .*-> Open') -and $lastPanelEvent -and $lastPanelEvent -match 'hide reason=' -and -not $panelUp) (
+    $l + "panel window shown at the end: $panelUp")
+Save-Screen (Join-Path $OutDir "$Tag-click-away.png")
+if ($panelUp) { Click $ix $iy; Pump 1000 }
+Focus-Form
+New-LogLines | Out-Null
+
 # TB: the taskbar is already the foreground after a tray open; a click on its empty part closes.
 $tbx = [int]($bounds.Left + $bounds.Width * 0.70)
 $tby = [int](($work.Bottom + $bounds.Bottom) / 2)
@@ -610,6 +635,33 @@ if ($denied) {
 } else {
     Write-Host 'S3 skipped: the start got the foreground this time'
 }
+Close-Panel
+
+# S4: the panel shown while another program's window stays in front (here: this script's form, which
+# locks the foreground first, so the start's request for it is refused for sure): a click in that
+# window closes the panel. S3 depends on Windows refusing on its own, which CI rarely does.
+if (-not ('VuForegroundLock' -as [type])) {
+    Add-Type -TypeDefinition @"
+using System.Runtime.InteropServices;
+public static class VuForegroundLock {
+    [DllImport("user32.dll")] public static extern bool LockSetForegroundWindow(uint code);
+}
+"@
+}
+Stop-App
+Focus-Form
+New-LogLines | Out-Null
+$foregroundLocked = [VuForegroundLock]::LockSetForegroundWindow(1)
+$proc = Start-App $base
+Pump 5000
+$l = New-LogLines
+Click $fx $fy
+Pump 1500
+$l2 = New-LogLines
+[VuForegroundLock]::LockSetForegroundWindow(2) | Out-Null
+Add-Result 'S4 面板显示时前台留在别的程序窗口：点那个窗口，面板收起' (
+    (Any $l 'show source=Startup.*activate=False') -and (Any $l 'another program in front of the panel: watching presses') -and
+    (Any $l2 'hide reason=foreground-app-pressed')) (@("foreground locked: $foregroundLocked") + $l + $l2)
 Close-Panel
 
 # P2: the footer's power button quits.
