@@ -290,7 +290,7 @@ pub async fn fetch(
         // without a retry; the next refresh checks again).
         Err(pause @ crate::egress_check::Pause::SocksUnusable) => {
             remember(record);
-            return Ok(after_live_failure(pause.live_failure(), None));
+            return Ok(after_live_failure(pause.live_failure(), None, None));
         }
         Err(pause) => {
             remember(record);
@@ -443,14 +443,28 @@ pub fn cached_snapshot() -> Option<ProviderRateLimit> {
     cached_snapshot_from(&claude_config_file(), now_epoch())
 }
 
-/// What the card shows after the live read failed: Claude Code's own cache
-/// when it has a usable entry, annotated with why live failed; otherwise the
-/// failure itself. No program at all is not something a retry fixes, so it
-/// stays an empty state; every other failure is retryable, as on macOS.
+/// What the card shows after the live read failed, annotated with why: the
+/// numbers it already shows unless Claude Code's own cache is newer, then that
+/// cache; with neither, the failure itself. No program at all is not something
+/// a retry fixes, so it stays an empty state; every other failure is
+/// retryable, as on macOS. `shown` is the card's current snapshot (None for a
+/// result that must not keep numbers).
 pub fn after_live_failure(
     failure: RateLimitLiveFailure,
     cached: Option<ProviderRateLimit>,
+    shown: Option<&ProviderRateLimit>,
 ) -> ProviderRateLimit {
+    // macOS `RateLimitCoordinator`: the disk cache replaces the card only when
+    // it was produced later (`isNewerSnapshot`); otherwise the card keeps its
+    // numbers, source and plan and takes the reason (`markLiveFailure`), so a
+    // timeout cannot turn a reading from a minute ago into an older cached one.
+    if let Some(shown) = shown.filter(|s| s.status == RateLimitStatus::Ok) {
+        if !cached.as_ref().is_some_and(|cached| is_newer(cached, shown)) {
+            let mut kept = shown.clone();
+            kept.live_failure = Some(failure);
+            return kept;
+        }
+    }
     if let Some(mut snapshot) = cached {
         snapshot.live_failure = Some(failure);
         return snapshot;
@@ -470,6 +484,22 @@ pub fn after_live_failure(
         Some(RateLimitSource::Live),
         failure,
     )
+}
+
+/// macOS `isNewerSnapshot`: an ok reading produced strictly later, by its data
+/// time or else its fetch time; one with a time beats one without.
+fn is_newer(candidate: &ProviderRateLimit, current: &ProviderRateLimit) -> bool {
+    if candidate.status != RateLimitStatus::Ok {
+        return false;
+    }
+    match (
+        candidate.data_as_of.or(candidate.fetched_at),
+        current.data_as_of.or(current.fetched_at),
+    ) {
+        (Some(candidate), Some(current)) => candidate > current,
+        (Some(_), None) => true,
+        _ => false,
+    }
 }
 
 /// The probe's command line and environment. An npm shim resolved to a
@@ -1196,7 +1226,7 @@ mod tests {
         });
         std::fs::write(&file, config.to_string()).unwrap();
         let cached = cached_snapshot_from(&file, now).unwrap();
-        let paused = after_live_failure(RateLimitLiveFailure::ProxyNotDetected, Some(cached));
+        let paused = after_live_failure(RateLimitLiveFailure::ProxyNotDetected, Some(cached), None);
         assert_eq!(paused.meter_count(), 1);
         assert_eq!(paused.source, Some(RateLimitSource::Cache));
         assert_eq!(paused.model_scoped_meters, live.model_scoped_meters);
@@ -1244,7 +1274,7 @@ mod tests {
         let cached = cached_snapshot_from(&file, now).unwrap();
         assert_eq!(cached.source, Some(RateLimitSource::Cache));
 
-        let shown = after_live_failure(RateLimitLiveFailure::ClaudeTimedOut, Some(cached));
+        let shown = after_live_failure(RateLimitLiveFailure::ClaudeTimedOut, Some(cached), None);
         assert_eq!(shown.status, RateLimitStatus::Ok);
         assert_eq!(shown.source, Some(RateLimitSource::Cache));
         assert_eq!(shown.live_failure, Some(RateLimitLiveFailure::ClaudeTimedOut));
@@ -1259,12 +1289,12 @@ mod tests {
             RateLimitLiveFailure::ClaudeNoResponse,
             RateLimitLiveFailure::ClaudeNoWindows,
         ] {
-            let shown = after_live_failure(failure, None);
+            let shown = after_live_failure(failure, None, None);
             assert_eq!(shown.status, RateLimitStatus::RetryableError);
             assert_eq!(shown.source, Some(RateLimitSource::Live));
             assert_eq!(shown.live_failure, Some(failure));
         }
-        let missing = after_live_failure(RateLimitLiveFailure::ClaudeBinaryNotFound, None);
+        let missing = after_live_failure(RateLimitLiveFailure::ClaudeBinaryNotFound, None, None);
         assert_eq!(missing.status, RateLimitStatus::NoData);
         assert_eq!(missing.source, None);
         assert_eq!(
@@ -1277,7 +1307,7 @@ mod tests {
             RateLimitLiveFailure::EgressUnconfirmed,
             RateLimitLiveFailure::ProxyNotDetected,
         ] {
-            let shown = after_live_failure(paused, None);
+            let shown = after_live_failure(paused, None, None);
             assert_eq!(shown.status, RateLimitStatus::NoData);
             assert_eq!(shown.live_failure, Some(paused));
         }
@@ -1302,12 +1332,14 @@ mod tests {
         assert!(snapshot_from_payload(&json!({"rate_limits": null}), 1_800_000_000.0, None).is_none());
     }
 
-    /// The coordinator stores whole snapshots: a cache fallback replaces the
-    /// live numbers together with its `source` and `liveFailure`, and the next
-    /// live success replaces all three again — no annotation outlives the
-    /// read that produced it.
+    /// The coordinator stores whole snapshots, so no annotation outlives the
+    /// read that produced it: a failed live read marks the card with its
+    /// reason, and the next live success clears it. Like macOS
+    /// (`isNewerSnapshot`, `markLiveFailure`), the disk cache replaces the card
+    /// only when it is newer than what the card shows; an older cache leaves
+    /// the newer numbers, their source and plan in place.
     #[test]
-    fn coordinator_replaces_numbers_source_and_failure_together() {
+    fn coordinator_keeps_the_newer_reading_and_marks_why_live_failed() {
         let now = 1_800_000_000.0;
         let live = |five_hour: f64| {
             snapshot_from_payload(
@@ -1320,48 +1352,102 @@ mod tests {
             )
             .unwrap()
         };
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude.json");
+        let cache_written = |at: f64| {
+            std::fs::write(
+                &file,
+                json!({"cachedUsageUtilization": {
+                    "fetchedAtMs": at * 1000.0,
+                    "utilization": {"seven_day": {"utilization": 47, "resets_at": "2030-01-05T00:00:00Z"}}
+                }})
+                .to_string(),
+            )
+            .unwrap();
+            cached_snapshot_from(&file, now + 120.0)
+        };
         let mut cache = crate::state::RateLimitCache::default();
         let generation = cache.generation();
         let shown = |cache: &crate::state::RateLimitCache| {
             cache.snapshots[&RateLimitProvider::ClaudeCode].0.clone()
+        };
+        let fail = |cache: &mut crate::state::RateLimitCache, failure, cached| {
+            let current = shown(cache);
+            cache.store(after_live_failure(failure, cached, Some(&current)), generation);
         };
 
         cache.store(live(14.0), generation);
         let first = shown(&cache);
         assert_eq!(first.source, Some(RateLimitSource::Live));
         assert_eq!(first.live_failure, None);
-        assert_eq!(first.five_hour.unwrap().utilization, 14.0);
 
+        // A cache written ten minutes before the live read: the live 14 % stays.
+        fail(&mut cache, RateLimitLiveFailure::ClaudeTimedOut, cache_written(now - 600.0));
+        let kept = shown(&cache);
+        assert_eq!(kept.source, Some(RateLimitSource::Live));
+        assert_eq!(kept.live_failure, Some(RateLimitLiveFailure::ClaudeTimedOut));
+        assert_eq!(kept.five_hour.unwrap().utilization, 14.0);
+        assert!(kept.seven_day.is_none(), "the older cached 7d must not appear");
+        assert_eq!(kept.plan_label.as_deref(), Some("Pro"));
+
+        // No cache at all: still the live numbers, now with this reason.
+        fail(&mut cache, RateLimitLiveFailure::ClaudeNoResponse, None);
+        let again = shown(&cache);
+        assert_eq!(again.live_failure, Some(RateLimitLiveFailure::ClaudeNoResponse));
+        assert_eq!(again.five_hour.unwrap().utilization, 14.0);
+
+        // Claude Code fetched after our read: the newer cache replaces it whole.
+        fail(&mut cache, RateLimitLiveFailure::ClaudeTimedOut, cache_written(now + 60.0));
+        let newer = shown(&cache);
+        assert_eq!(newer.source, Some(RateLimitSource::Cache));
+        assert_eq!(newer.live_failure, Some(RateLimitLiveFailure::ClaudeTimedOut));
+        assert!(newer.five_hour.is_none(), "the older live 5h must not linger");
+        assert_eq!(newer.seven_day.unwrap().utilization, 47.0);
+        assert_eq!(newer.plan_label, None);
+
+        // The same cache again is not newer than itself: kept, reason updated.
+        fail(&mut cache, RateLimitLiveFailure::ClaudeNoResponse, cache_written(now + 60.0));
+        let same = shown(&cache);
+        assert_eq!((same.source, same.live_failure), (Some(RateLimitSource::Cache), Some(RateLimitLiveFailure::ClaudeNoResponse)));
+
+        cache.store(live(20.0), generation);
+        let recovered = shown(&cache);
+        assert_eq!(recovered.source, Some(RateLimitSource::Live));
+        assert_eq!(recovered.live_failure, None, "a good read clears the failure");
+        assert_eq!(recovered.five_hour.unwrap().utilization, 20.0);
+        assert!(recovered.seven_day.is_none(), "the cached 7d number must not linger");
+        assert_eq!(recovered.plan_label.as_deref(), Some("Pro"));
+    }
+
+    /// A card that is not showing numbers takes any usable cache, older or not.
+    #[test]
+    fn a_failure_card_takes_the_cache_whatever_its_age() {
+        let now = 1_800_000_000.0;
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join(".claude.json");
         std::fs::write(
             &file,
             json!({"cachedUsageUtilization": {
-                "fetchedAtMs": (now - 600.0) * 1000.0,
+                "fetchedAtMs": (now - 3600.0) * 1000.0,
                 "utilization": {"seven_day": {"utilization": 47, "resets_at": "2030-01-05T00:00:00Z"}}
             }})
             .to_string(),
         )
         .unwrap();
-        let fallback = after_live_failure(
-            RateLimitLiveFailure::ClaudeTimedOut,
+        let mut failed = after_live_failure(RateLimitLiveFailure::ClaudeTimedOut, None, None);
+        failed.fetched_at = Some(now);
+        let shown = after_live_failure(
+            RateLimitLiveFailure::ClaudeNoResponse,
             cached_snapshot_from(&file, now),
+            Some(&failed),
         );
-        cache.store(fallback, generation);
-        let second = shown(&cache);
-        assert_eq!(second.source, Some(RateLimitSource::Cache));
-        assert_eq!(second.live_failure, Some(RateLimitLiveFailure::ClaudeTimedOut));
-        assert!(second.five_hour.is_none(), "the live 5h number must not linger");
-        assert_eq!(second.seven_day.unwrap().utilization, 47.0);
-        assert_eq!(second.plan_label, None);
-
-        cache.store(live(20.0), generation);
-        let third = shown(&cache);
-        assert_eq!(third.source, Some(RateLimitSource::Live));
-        assert_eq!(third.live_failure, None, "a good read clears the failure");
-        assert_eq!(third.five_hour.unwrap().utilization, 20.0);
-        assert!(third.seven_day.is_none(), "the cached 7d number must not linger");
-        assert_eq!(third.plan_label.as_deref(), Some("Pro"));
+        assert_eq!(shown.status, RateLimitStatus::Ok);
+        assert_eq!(shown.source, Some(RateLimitSource::Cache));
+        assert_eq!(shown.live_failure, Some(RateLimitLiveFailure::ClaudeNoResponse));
+        assert_eq!(shown.seven_day.unwrap().utilization, 47.0);
+        // And with no cache, the failure itself.
+        let none = after_live_failure(RateLimitLiveFailure::ClaudeNoResponse, None, Some(&failed));
+        assert_eq!(none.status, RateLimitStatus::RetryableError);
     }
 
     #[test]

@@ -232,7 +232,11 @@ pub(crate) async fn read_group(
                     .await
                     .ok()
                     .flatten();
-                claude_usage::after_live_failure(failure, cached)
+                let shown = app.ctx().rate_limits.lock().unwrap()
+                    .snapshots
+                    .get(&RateLimitProvider::ClaudeCode)
+                    .map(|(snapshot, _)| snapshot.clone());
+                claude_usage::after_live_failure(failure, cached, shown.as_ref())
             }
         };
         return vec![snapshot];
