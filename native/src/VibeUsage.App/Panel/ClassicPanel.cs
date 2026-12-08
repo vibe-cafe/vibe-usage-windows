@@ -357,8 +357,9 @@ internal sealed partial class PanelWindow
     /// A tick of the panel's clock on the classic panel, as the frozen Tauri
     /// panel's React re-render did it: 「上次同步: N 分钟前」 and each quota
     /// meter's elapsed bar and hover lines change in place. False when the
-    /// usage part's slots or totals moved on (a new hour, the 24 hours sliding,
-    /// a new day): that part needs drawing again.
+    /// usage part's slots or totals moved on (a new hour, the 24 hours sliding):
+    /// that part needs drawing again. A new day, signed in, is read again as a new
+    /// selection, which draws the whole panel (<see cref="AppModel.PanelClockTick"/>).
     /// </summary>
     private bool ClassicClockTick(DateTimeOffset now)
     {

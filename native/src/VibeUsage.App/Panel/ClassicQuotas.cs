@@ -163,19 +163,26 @@ internal sealed partial class PanelWindow
         scroll.PointerPressed += (_, e) => {
             if (scroll.ScrollableWidth <= 0 || !e.GetCurrentPoint(scroll).Properties.IsLeftButtonPressed) return;
             classicCodeScroll = null;
-            classicPan = (e.GetCurrentPoint(scroll).Position.X, scroll.HorizontalOffset);
+            classicPan = (e.GetCurrentPoint(scroll).Position.X, scroll.HorizontalOffset, false);
         };
         scroll.PointerMoved += (_, e) => {
             if (classicPan is not { } pan) return;
             var point = e.GetCurrentPoint(scroll);
             if (!point.Properties.IsLeftButtonPressed) { classicPan = null; return; }
-            if (Math.Abs(point.Position.X - pan.X) < 4) return;
-            scroll.CapturePointer(e.Pointer);
+            if (!pan.Moved)
+            {
+                if (Math.Abs(point.Position.X - pan.X) < 4) return;
+                classicPan = (pan.X, pan.Offset, true);
+                scroll.CapturePointer(e.Pointer);
+            }
             scroll.ChangeView(pan.Offset + pan.X - point.Position.X, null, null, true);
         };
         scroll.PointerReleased += (_, e) => {
-            if (classicPan == null) return;
+            if (classicPan is not { } pan) return;
             classicPan = null;
+            // A press that never dragged (a click, a tap, a move under 4 DIP) changes nothing, as on Mac
+            // (didLiveScroll only) and in the frozen panel (finishCardsDrag acts on drag.moved).
+            if (!pan.Moved) return;
             scroll.ReleasePointerCapture(e.Pointer);
             var index = Math.Clamp((int)Math.Round(scroll.HorizontalOffset / QuotaStep), 0, visible.Length - 1);
             scroll.ChangeView(index * QuotaStep, null, null, true);
@@ -188,7 +195,8 @@ internal sealed partial class PanelWindow
         return section;
     }
 
-    private (double X, double Offset)? classicPan;
+    /// <summary>A press on the strip: where it started, the strip's offset then, and whether it has dragged past 4 DIP.</summary>
+    private (double X, double Offset, bool Moved)? classicPan;
 
     /// <summary>Where a scroll this code asked for is going (before the strip's end clamps it), until the strip gets there.</summary>
     private double? classicCodeScroll;
