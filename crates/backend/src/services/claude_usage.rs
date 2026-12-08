@@ -733,7 +733,7 @@ fn parse_payload(
     Some(ProviderRateLimit {
         provider: RateLimitProvider::ClaudeCode,
         meters: extra_usage_meter(limits.get("extra_usage")).into_iter().collect(),
-        model_scoped_meters: model_meters(limits, now, parse_window),
+        model_scoped_meters: model_meters(limits, now),
         claude_account: None,
         five_hour,
         seven_day,
@@ -770,14 +770,10 @@ fn parse_window(raw: Option<&Value>, duration: f64, now: f64) -> Option<RateLimi
 /// their reserved ids (macOS `sevenDayOpus` / `sevenDaySonnet`, read with the
 /// same window rule as 5h and 7d). They ride in the model list so the shared
 /// snapshot type, and with it the frozen Tauri app, stays as it is.
-fn model_meters(
-    limits: &Value,
-    now: f64,
-    window: fn(Option<&Value>, f64, f64) -> Option<RateLimitWindow>,
-) -> Option<Vec<RateLimitMeter>> {
+fn model_meters(limits: &Value, now: f64) -> Option<Vec<RateLimitMeter>> {
     let mut meters = weekly_meters(limits.get("limits"), now);
     for (key, label) in SEVEN_DAY_MODELS {
-        if let Some(found) = window(limits.get(key), SEVEN_DAYS, now) {
+        if let Some(found) = parse_window(limits.get(key), SEVEN_DAYS, now) {
             meters.get_or_insert_with(Vec::new).push(RateLimitMeter {
                 id: key.into(),
                 label: label.into(),
@@ -842,8 +838,11 @@ fn cached_snapshot_from(path: &Path, now: f64) -> Option<ProviderRateLimit> {
         return None;
     }
     let limits = cached.get("utilization")?;
-    let five_hour = parse_cache_window(limits.get("five_hour"), FIVE_HOURS, now);
-    let seven_day = parse_cache_window(limits.get("seven_day"), SEVEN_DAYS, now);
+    // Same window rule as the live answer (macOS `ClaudeUsageCache.window`): a
+    // window past its reset keeps its percentage without its length, so the card
+    // reads 「已重置，等下次读取」 instead of losing the row or the whole cache.
+    let five_hour = parse_window(limits.get("five_hour"), FIVE_HOURS, now);
+    let seven_day = parse_window(limits.get("seven_day"), SEVEN_DAYS, now);
     if five_hour.is_none() && seven_day.is_none() {
         return None;
     }
@@ -858,7 +857,7 @@ fn cached_snapshot_from(path: &Path, now: f64) -> Option<ProviderRateLimit> {
     Some(ProviderRateLimit {
         provider: RateLimitProvider::ClaudeCode,
         meters: Vec::new(),
-        model_scoped_meters: model_meters(limits, now, parse_cache_window),
+        model_scoped_meters: model_meters(limits, now),
         claude_account,
         five_hour,
         seven_day,
@@ -875,14 +874,6 @@ fn cached_snapshot_from(path: &Path, now: f64) -> Option<ProviderRateLimit> {
         sign_in: None,
         status: RateLimitStatus::Ok,
     })
-}
-
-fn parse_cache_window(raw: Option<&Value>, duration: f64, now: f64) -> Option<RateLimitWindow> {
-    let window = parse_window(raw, duration, now)?;
-    if window.resets_at.is_some_and(|at| at <= now) {
-        return None;
-    }
-    Some(window)
 }
 
 fn parse_iso_epoch(raw: &str) -> Option<f64> {
@@ -1544,7 +1535,7 @@ mod tests {
     }
 
     /// macOS `ClaudeUsageCache` reads the two model windows too, but not the
-    /// spend; a window past its reset is dropped like the cache's 5h and 7d.
+    /// spend; a window past its reset keeps its percentage like 5h and 7d.
     #[test]
     fn cache_reads_opus_and_sonnet_but_not_extra_usage() {
         let dir = tempfile::tempdir().unwrap();
@@ -1565,9 +1556,65 @@ mod tests {
         });
         std::fs::write(&file, value.to_string()).unwrap();
         let snapshot = cached_snapshot_from(&file, now).unwrap();
-        let models = snapshot.model_scoped_meters.unwrap();
-        assert_eq!(models.len(), 1);
-        assert_eq!((models[0].id.as_str(), models[0].utilization), ("seven_day_opus", 61.0));
+        let models: Vec<_> = snapshot
+            .model_scoped_meters
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.id, m.utilization, m.window_duration))
+            .collect();
+        assert_eq!(
+            models,
+            [
+                ("seven_day_opus".into(), 61.0, Some(SEVEN_DAYS)),
+                ("seven_day_sonnet".into(), 9.0, None),
+            ]
+        );
         assert!(snapshot.meters.is_empty());
+    }
+
+    /// macOS `ClaudeUsageCache.window`, the live answer's rule: a cached window
+    /// past its reset keeps its percentage and reset time but not its length,
+    /// so the card says 「已重置，等下次读取」. With both past, the cache still
+    /// paints the card instead of being thrown away.
+    #[test]
+    fn cached_windows_past_their_reset_stay_without_their_length() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(".claude.json");
+        let now = 1_800_000_000.0;
+        let write = |five: Value, seven: Value| {
+            let value = json!({
+                "oauthAccount": {"accountUuid": "same"},
+                "cachedUsageUtilization": {
+                    "fetchedAtMs": (now - 6.0 * 3600.0) * 1000.0,
+                    "accountUuid": "same",
+                    "utilization": {"five_hour": five, "seven_day": seven}
+                }
+            });
+            std::fs::write(&file, value.to_string()).unwrap();
+        };
+        let past = "2027-01-15T06:00:00Z"; // 1_799_992_800, two hours before `now`
+        let future = "2027-01-18T08:00:00Z";
+        write(
+            json!({"utilization": 64, "resets_at": past}),
+            json!({"utilization": 69, "resets_at": future}),
+        );
+        let mixed = cached_snapshot_from(&file, now).unwrap();
+        let five = mixed.five_hour.unwrap();
+        assert_eq!((five.utilization, five.resets_at, five.window_duration), (64.0, Some(1_799_992_800.0), None));
+        assert_eq!(mixed.seven_day.unwrap().window_duration, Some(SEVEN_DAYS));
+        assert_eq!(mixed.source, Some(RateLimitSource::Cache));
+        assert_eq!(mixed.data_as_of, Some(now - 6.0 * 3600.0));
+
+        write(
+            json!({"utilization": 64, "resets_at": past}),
+            json!({"utilization": 69, "resets_at": past}),
+        );
+        let both = cached_snapshot_from(&file, now).unwrap();
+        assert_eq!(both.meter_count(), 2);
+        assert_eq!(both.five_hour.unwrap().window_duration, None);
+        assert_eq!(both.seven_day.unwrap().utilization, 69.0);
+
+        // Still bounded as before: a cache over seven days old is not used at all.
+        assert!(cached_snapshot_from(&file, now + 7.0 * 86_400.0).is_none());
     }
 }
