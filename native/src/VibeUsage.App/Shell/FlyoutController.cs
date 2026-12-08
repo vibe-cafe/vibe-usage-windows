@@ -37,9 +37,9 @@ namespace VibeUsage.App.Shell;
 ///    back into it still closes the panel. Explorer (the taskbar, the desktop,
 ///    its folder windows) and our own windows have their own rules; a click
 ///    that starts no capture there goes unseen.
-/// 4a. A tray open whose foreground changed before the panel showed (a click
-///    elsewhere within the open's first steps, before the hooks) closes then,
-///    still cloaked.
+/// 4a. A tray open with something clicked after the tray in front, as it ends
+///    and again as it shows (a click elsewhere just after the icon's, before
+///    the hooks, even before the open began), closes then, still cloaked.
 /// 5. The click that opened the panel can still land on the taskbar or the
 ///    「^」 overflow; <see cref="DismissPolicy"/> gives it a short grace.
 /// 6. Click race on the icon: <see cref="TrayToggleGate"/>.
@@ -77,8 +77,10 @@ internal sealed partial class FlyoutController : IDisposable
     private uint shownAtTick;
     private Win32.POINT? anchor;
     private bool openedFromOverflow;
-    /// <summary>The window in front when this open began (for a tray click, the tray's host).</summary>
+    /// <summary>The window in front when this open began: for a tray click usually the taskbar or the overflow, but a click elsewhere before the open began (a busy UI thread) leaves that window here.</summary>
     private IntPtr openedWith;
+    /// <summary>A tray click's: the class of the root window under it when this open began (the taskbar, the open overflow, another shell's tray); null otherwise.</summary>
+    private string? clickedClass;
     private readonly PanelMotion motion;
     private bool ticking;
     private PanelLayout layout;
@@ -185,6 +187,8 @@ internal sealed partial class FlyoutController : IDisposable
 
     private void OnTraySelected(Win32.POINT at, bool keyboard)
     {
+        // CI: the UI thread busy when the tray's click comes, so a click elsewhere lands before the open (tray-smoke B4).
+        if (options.TraySelectDelayMs > 0) System.Threading.Thread.Sleep(options.TraySelectDelayMs);
         var decision = gate.OnSelect(Now, visible, keyboard);
         ShellLog.Write($"tray select keyboard={keyboard} anchor={at} visible={visible} -> {decision}");
         switch (decision)
@@ -267,6 +271,10 @@ internal sealed partial class FlyoutController : IDisposable
         }
 
         openedWith = Win32.GetForegroundWindow();
+        clickedClass = null;
+        if (source == OpenSource.TrayMouse && at is Win32.POINT click
+            && Win32.GetAncestor(Win32.WindowFromPoint(click), Win32.GA_ROOT) is var clickedRoot && clickedRoot != IntPtr.Zero)
+            clickedClass = Win32.ClassName(clickedRoot);
         // Each step's time on the UI thread, logged when one or all of them are slow (#158).
         var steps = new StepTimes(step => openPhase = "open step " + step);
         steps.Begin("overflow");
@@ -314,23 +322,44 @@ internal sealed partial class FlyoutController : IDisposable
     }
 
     /// <summary>
-    /// The window in front changed while a tray open was set up: the user clicked elsewhere before
-    /// the panel could show. The hooks only see what comes after them (InstallHooks, during the
-    /// open), so a click within the open's first steps would leave the panel up over that window with
-    /// no foreground change left to close it; it closes now, still cloaked, so it never shows.
-    /// Whatever was in front when the open began stays fine however long the open took (a slow
-    /// machine, a busy UI thread), as does another shell's tray (<see cref="DismissPolicy.ClickedAwayBeforeShow"/>).
+    /// The user clicked elsewhere before the panel could show. The hooks only see what comes after them
+    /// (InstallHooks, during the open), so a click before them, during the open's first steps or even
+    /// before the open began (a busy UI thread), would leave the panel up over that window with no
+    /// foreground change left to close it; it closes now, still cloaked, so it never shows. It is looked
+    /// at again as the panel is about to show (<see cref="RevealPanel"/>). The taskbar or the overflow in
+    /// front, and another shell's tray in front since the open began, stay fine however long the open took
+    /// (<see cref="DismissPolicy.ClickedAwayBeforeShow"/>).
     /// </summary>
     private void CloseIfClickedAway()
     {
-        if (!visible || options.Pin) return;
-        var fg = Win32.GetForegroundWindow();
-        if (fg == IntPtr.Zero) return;
-        string cls = Win32.ClassName(fg);
-        var reason = DismissPolicy.ClickedAwayBeforeShow(fg != openedWith, cls, fg == panel.Hwnd || IsOwnTransient(fg));
-        if (reason == null) return;
-        ShellLog.Write($"foreground went to {cls} before the panel showed");
+        if (!visible || options.Pin || ClickedAwayReason(out string cls) is not string reason) return;
+        CloseClickedAway(reason, cls, "");
+    }
+
+    /// <summary>Logs which way the click away was told (Explorer's tray clicked, or the foreground changed), then closes still cloaked.</summary>
+    private void CloseClickedAway(string reason, string cls, string when)
+    {
+        ShellLog.Write(reason.StartsWith("clicked-away", StringComparison.Ordinal)
+            ? $"{cls} in front, not the {clickedClass} clicked, before the panel showed{when}"
+            : $"foreground went to {cls} before the panel showed{when}");
         Hide(reason, cls);
+    }
+
+    /// <summary>
+    /// <see cref="DismissPolicy.ClickedAwayBeforeShow"/> for this tray open, now. The window under the
+    /// click is taken as the open began (<see cref="clickedClass"/>), while the taskbar or the overflow
+    /// is still in place: looked up later, a click back into the window behind the overflow would find
+    /// that window there, the overflow gone. Explorer's tray clicked, a click elsewhere before the open
+    /// even began (the UI thread busy when the tray's click arrived) leaves that window in front from the
+    /// start and unchanged since (#183's 35 ms try on CI), and still closes.
+    /// </summary>
+    private string? ClickedAwayReason(out string cls)
+    {
+        cls = "";
+        var fg = Win32.GetForegroundWindow();
+        if (fg == IntPtr.Zero) return null;
+        cls = Win32.ClassName(fg);
+        return DismissPolicy.ClickedAwayBeforeShow(fg != openedWith, cls, fg == panel.Hwnd || IsOwnTransient(fg), clickedClass);
     }
 
     /// <summary>
@@ -416,6 +445,13 @@ internal sealed partial class FlyoutController : IDisposable
     private void RevealPanel(double presentWaitMs, int presentAttempts, bool timedOut, RevealCause cause)
     {
         if (pendingReveal is not { } pending) return;
+        // The same look as at the end of the open, now that it shows: a tray open revealed with something
+        // clicked after the tray in front closes still cloaked rather than showing over it.
+        if (pending.Source == OpenSource.TrayMouse && !options.Pin && ClickedAwayReason(out string awayClass) is string away)
+        {
+            CloseClickedAway(away, awayClass, " (at the reveal)");
+            return;
+        }
         CancelPendingReveal();
         openPhase = "open";
         bool animations = Win32.AnimationsEnabled;

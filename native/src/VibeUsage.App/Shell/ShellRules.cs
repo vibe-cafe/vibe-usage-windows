@@ -123,15 +123,25 @@ public static class DismissPolicy
     }
 
     /// <summary>
-    /// Why a tray open closes before it shows, or null. The window in front changed while the open was
-    /// set up, to anything but the taskbar, the 「^」 overflow or our own windows: the user clicked
-    /// elsewhere. Unchanged, it is the tray's host (Explorer's taskbar, or another shell's), however long
-    /// the open took; there is no grace to run out.
+    /// Why a tray open closes before it shows, or null: something the user clicked after the tray is in
+    /// front. The taskbar, the 「^」 overflow, the panel and its popups in front never count (the settings
+    /// window does, as for the hooks). When the window
+    /// under the click, as the open began, was Explorer's own taskbar or overflow, the click gave it the
+    /// foreground, so anything else in front came after it: closes whether that click landed before the
+    /// open began (the UI thread busy when the tray's click came) or during it, and also for a click back
+    /// into the window behind the overflow. Another shell's tray may never take the foreground, and the
+    /// window under the click may not be found: then, as in #183, only a change since the open began
+    /// counts. No time goes in: there is no grace to run out.
     /// </summary>
     /// <param name="foregroundChanged">The window in front is not the one in front when the open began.</param>
     /// <param name="ours">The panel itself or one of its popups.</param>
-    public static string? ClickedAwayBeforeShow(bool foregroundChanged, string windowClass, bool ours) =>
-        !foregroundChanged || ours || IsTaskbarOrOverflow(windowClass) ? null : $"foreground-changed fg={windowClass}";
+    /// <param name="clickedClass">The class of the root window under the tray click as the open began; null when not found.</param>
+    public static string? ClickedAwayBeforeShow(bool foregroundChanged, string windowClass, bool ours, string? clickedClass = null)
+    {
+        if (ours || IsTaskbarOrOverflow(windowClass)) return null;
+        if (clickedClass != null && IsTaskbarOrOverflow(clickedClass)) return $"clicked-away fg={windowClass}";
+        return foregroundChanged ? $"foreground-changed fg={windowClass}" : null;
+    }
 }
 
 /// <summary>
