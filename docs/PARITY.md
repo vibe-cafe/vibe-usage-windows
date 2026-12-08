@@ -132,7 +132,7 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 
 经典面板画的颜色都集中在 `Panel/ClassicPalette.cs`，名字照 Mac `ClassicPalette`（vibe-usage-app #271）。深色的数值仍取冻结面板；冻结面板没有浅色，浅色照 Mac `ClassicPalette.light` 一一取值，Mac 带透明度的颜色换成它叠在下面那层上的不透明色。Mac 没有对应、或冻结面板单独配色的部件列在文件末尾，并注明对应的 Mac 颜色，浅色取那个 Mac 颜色的浅色值。加载中提示在 Mac 是毛玻璃（`regularMaterial`），Windows 和深色时一样画成不透明，浅色用 Mac 浅色筛选菜单的底色 `#F9F9FB`（Mac `menu`；提示框 `tooltip` 是 `#FAFAFC`）。经典面板照冻结面板画，不加 Mac 有、冻结面板没有的元素，深浅两套都一样：加载中提示和筛选菜单没有投影；DEBUG 标、重置券只有文字，没有淡色底；悬停提示、日期框用 Windows 系统控件，跟着外观的深浅走。
 
-外观照 Mac 0.10.0（`AppearancePreference`）：设置 →「外观」选浅色、深色或跟随系统，新版面板和设置窗口当场换色。托盘右键菜单照旧跟着 Windows 的应用模式走，不看这里的选择。跟随系统读 Windows 的「默认应用模式」（`AppsUseLightTheme`，不是任务栏的 `SystemUsesLightTheme`），收到系统的 `ImmersiveColorSet` 广播就重读，不用重启。选择存在漫游配置目录的 `appearance.txt`，和 `interface-style.txt` 一样不在 `settings.json` 里，冻结的 Tauri 版回滚和旧原生版都不会改动它。默认值照 Mac：从旧版升级（已有 `interface-style.txt`，或有 Tauri 版留下的设置、同步记录、窗口大小、WebView 数据）默认深色，新装和外测版默认跟随系统；判断在样式写下第一份选择之前做。经典面板也跟着这里的选择换色（Mac 同样如此）：配色见上一段，窗口外框、投影和系统画的控件（提示框、日期框）和新版面板共用同一套深浅。外壳日志只记「外观变了」，不记选的是哪一种。
+外观照 Mac 0.10.0（`AppearancePreference`）：设置 →「外观」选浅色、深色或跟随系统，新版面板和设置窗口当场换色，托盘右键菜单也跟着（Windows 10 1809 不提供深色菜单，菜单在那里始终是浅色）。跟随系统读 Windows 的「默认应用模式」（`AppsUseLightTheme`，不是任务栏的 `SystemUsesLightTheme`），收到系统的 `ImmersiveColorSet` 广播就重读，不用重启。选择存在漫游配置目录的 `appearance.txt`，和 `interface-style.txt` 一样不在 `settings.json` 里，冻结的 Tauri 版回滚和旧原生版都不会改动它。默认值照 Mac：从旧版升级（已有 `interface-style.txt`，或有 Tauri 版留下的设置、同步记录、窗口大小、WebView 数据）默认深色，新装和外测版默认跟随系统；判断在样式写下第一份选择之前做。经典面板也跟着这里的选择换色（Mac 同样如此）：配色见上一段，窗口外框、投影和系统画的控件（提示框、日期框）和新版面板共用同一套深浅。外壳日志只记「外观变了」，不记选的是哪一种。
 
 和 Mac 0.10.0 的 `AppState` 一样，两种样式启动和切换时都回到「24H」。终端、工具和模型的手动选择在两种样式间共用，切换后按当前样式计算用量。项目选择在经典面板保留，回到经典时继续生效。
 
