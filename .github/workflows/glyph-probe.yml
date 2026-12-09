@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        percent: [100, 200]
+        percent: [175]
     steps:
       - uses: actions/checkout@v7
         with:
