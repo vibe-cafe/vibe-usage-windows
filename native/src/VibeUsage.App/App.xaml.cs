@@ -144,15 +144,7 @@ public partial class ShellApp : Application
     {
         if (tray is null || flyout is null || model is null) return;
         flyout.PrepareForMenu();
-        uint cmd = tray.ShowMenu(anchor, flyout.EdgeAt(anchor), new (uint, string?)[]
-        {
-            (1, "打开面板"),
-            (0, null),
-            (2, "立即同步"),
-            (3, "设置"),
-            (0, null),
-            (4, "退出"),
-        }, defaultId: 1);
+        uint cmd = tray.ShowMenu(anchor, flyout.EdgeAt(anchor), TrayMenu.Items(model.YearReviewYear), defaultId: TrayMenu.Open);
 
         // Dismissed, 打开面板 and 立即同步 hand the foreground back to where it
         // was; 设置 and 退出 don't need it, nor does 打开面板 from the keyboard:
@@ -160,17 +152,20 @@ public partial class ShellApp : Application
         if (OpenPolicy.RestoresForegroundAfterMenu(cmd, keyboard)) tray.RestoreForegroundAfterMenu();
         switch (cmd)
         {
-            case 1:
+            case TrayMenu.Open:
                 flyout.Show(anchor, keyboard ? OpenSource.MenuKeyboard : OpenSource.Menu);
                 break;
-            case 2:
+            case TrayMenu.Sync:
                 model.TriggerSync();
                 break;
-            case 3:
+            case TrayMenu.Settings:
                 OpenSettings(SettingsDestination.Default);
                 break;
-            case 4:
+            case TrayMenu.Quit:
                 Quit();
+                break;
+            case TrayMenu.YearReview:
+                model.OpenYearReview();
                 break;
         }
     }

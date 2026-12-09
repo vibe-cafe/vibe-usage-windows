@@ -13,7 +13,7 @@ public sealed record YearReview(int Year, bool Show)
 {
     /// <summary>
     /// The field as the server wrote it, or null when it is not a well-formed switch: not an
-    /// object, a year that is not a whole number from 2000 to 9999, a <c>show</c> that is not
+    /// object, a year that is not a whole number from 2000 to 2100 (as the Mac), a <c>show</c> that is not
     /// true or false. Null hides the entry, as an older server without the field does.
     /// Other fields are ignored.
     /// </summary>
@@ -21,7 +21,7 @@ public sealed record YearReview(int Year, bool Show)
     {
         if (value.ValueKind != JsonValueKind.Object) return null;
         if (!value.TryGetProperty("year", out var year) || year.ValueKind != JsonValueKind.Number
-            || !year.TryGetInt32(out int y) || y is < 2000 or > 9999) return null;
+            || !year.TryGetInt32(out int y) || y is < 2000 or > 2100) return null;
         if (!value.TryGetProperty("show", out var show) || show.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return null;
         return new(y, show.ValueKind == JsonValueKind.True);
     }

@@ -320,32 +320,26 @@ internal sealed partial class PanelWindow
     }
 
     /// <summary>
-    /// 「2026 年终总结 ↗」, when the server switched it on (<see cref="AppModel.YearReviewYear"/>): a capsule as
-    /// small as 「发现更新」 (Mac <c>ModernHeaderBar</c>, 18 DIP high, 8 DIP after what is before it), its words
-    /// and the web links' arrow in the strong grey, lighting to the primary colour under the pointer. It opens the
-    /// page in the default browser as 「网页版」 does. Only this method draws it: moving the entry elsewhere is
-    /// moving the one call in <see cref="Header"/>.
+    /// 「2026 年终总结 ↗」, when the server switched it on (<see cref="AppModel.YearReviewYear"/>): the same capsule
+    /// as 「发现更新」 (Mac <c>ModernHeaderBar</c>, vibe-usage-app#301: primary colour, 11 medium, 18 DIP high,
+    /// 8 DIP after what is before it, 8 DIP inside), with the web links' arrow at 0.8. It opens the page in the
+    /// default browser as 「网页版」 does. Only this method draws it: moving the entry elsewhere is moving the one
+    /// call in <see cref="Header"/>.
     /// </summary>
     private Button YearReviewEntry(int year)
     {
         string title = $"{year} 年终总结";
-        var words = Theme.T(title, 11, Face.Text, Wt.Medium, Theme.Strong);
-        // The arrow at 0.8 of the words' colour, as on the web links (Mac .opacity(0.8)).
-        var arrowBrush = new SolidColorBrush(Theme.TextC(0.86 * 0.8));
-        var arrowLit = new SolidColorBrush(Theme.TextC(0.8));
-        var arrow = Icons.ArrowUpRight(arrowBrush);
+        var arrow = Icons.ArrowUpRight(new SolidColorBrush(Theme.TextC(0.8)));
         arrow.VerticalAlignment = VerticalAlignment.Center;
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
         // Set as 「发现更新」's words are, so the two capsules side by side read on one line.
-        content.Children.Add(words);
+        content.Children.Add(Theme.T(title, 11, weight: Wt.Medium));
         content.Children.Add(arrow);
         var chip = new Border { Background = Theme.Chip, Height = 18, CornerRadius = new CornerRadius(9),
-            Padding = new Thickness(8, 0, 7, 0), Child = content };
-        return Bare(chip, "year-review", title, model.OpenYearReview, on =>
-        {
-            words.Foreground = on ? Theme.Text : Theme.Strong;
-            foreach (var p in arrow.Children.OfType<Path>()) p.Stroke = on ? arrowLit : arrowBrush;
-        });
+            Padding = new Thickness(8, 0, 8, 0), Child = content };
+        var entry = Bare(chip, "year-review", title, model.OpenYearReview);
+        AutomationProperties.SetHelpText(entry, "在浏览器中打开");
+        return entry;
     }
 
     private Button WebLink(string title, string key, string path, double baseline)

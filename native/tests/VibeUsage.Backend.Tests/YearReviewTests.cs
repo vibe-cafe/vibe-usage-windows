@@ -32,6 +32,8 @@ public class YearReviewTests
     [InlineData("""{"year":2026,"show":true}""", 2026, true)]
     [InlineData("""{"year":2026,"show":false}""", 2026, false)]
     [InlineData("""{"show":true,"year":2027,"extra":{"ignored":[1,2]}}""", 2027, true)]
+    [InlineData("""{"year":2000,"show":true}""", 2000, true)]
+    [InlineData("""{"year":2100,"show":true}""", 2100, true)]
     public void AWellFormedSwitchReads(string field, int year, bool show)
     {
         var data = Read(field);
@@ -61,6 +63,9 @@ public class YearReviewTests
     [InlineData("""{"year":99999999999,"show":true}""")]
     [InlineData("""{"year":-1,"show":true}""")]
     [InlineData("""{"year":26,"show":true}""")]
+    [InlineData("""{"year":1999,"show":true}""")]
+    [InlineData("""{"year":2101,"show":true}""")]
+    [InlineData("""{"year":20260,"show":true}""")]
     [InlineData("""{"year":2026,"show":"true"}""")]
     [InlineData("""{"year":2026,"show":1}""")]
     [InlineData("""{"year":2026,"show":null}""")]

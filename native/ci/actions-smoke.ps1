@@ -122,6 +122,34 @@ try {
     if (-not (Wait-LogLine 'open web usage/2026')) { throw 'Enter on 2026 年终总结 did not open usage/2026' }
     Write-Host 'PASS year review by keyboard'
 
+    # The tray icon's menu: 「2026 年终总结」 heads it, then the usual items, and choosing it opens the same page.
+    # The test posts the icon's WM_CONTEXTMENU as Explorer does for the menu key (tray-smoke M2k), next to the panel.
+    $n = Read-Numbers $rect
+    $ax = [int]$n[1] + [int]$n[3] - 20; $ay = [int]$n[2] + [int]$n[4] - 20
+    $trayHost = Find-Window 'VibeUsage.Native.TrayHost'
+    if ($trayHost -eq [IntPtr]::Zero) { throw 'No tray host window' }
+    [VuNative]::AllowSetForegroundWindow([uint32]$proc.Id) | Out-Null
+    [VuNative]::PostMessageW($trayHost, 0x8001, [IntPtr](($ay -shl 16) -bor ($ax -band 0xFFFF)), [IntPtr]((1 -shl 16) -bor 0x7B)) | Out-Null
+    $popup = [IntPtr]::Zero
+    $end = [DateTime]::UtcNow.AddSeconds(5)
+    # A menu window of the app's own that is showing (Windows keeps hidden #32768 windows around).
+    while ($popup -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $end) {
+        Pump 200
+        $found = Find-Window '#32768'
+        if ($found -ne [IntPtr]::Zero -and ([VuNative]::VisibleWindows($proc.Id) -contains $found.ToInt64())) { $popup = $found }
+    }
+    if ($popup -eq [IntPtr]::Zero) { throw 'The tray menu did not open' }
+    Pump 400
+    Save-Screen (Join-Path $shots 'win-year-review-tray-menu.png')
+    $menuNames = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-window-text.ps1" -Handle $popup.ToInt64() | ForEach-Object { "$_" })
+    $items = @($menuNames | Where-Object { $_ -in '2026 年终总结', '打开面板', '立即同步', '设置', '退出' } | Select-Object -Unique)
+    Write-Host "tray menu: $($menuNames -join ' | ')"
+    if (($items -join ',') -ne '2026 年终总结,打开面板,立即同步,设置,退出') { Key 0x1B; throw "Tray menu items: $($items -join ',')" }
+    Key 0x28; Key 0x0D
+    if (-not (Wait-LogLine 'menu: .*command=5$')) { throw 'The tray menu did not take 2026 年终总结' }
+    if (-not (Wait-LogLine 'open web usage/2026')) { throw 'The tray menu item did not open usage/2026' }
+    Write-Host 'PASS year review in the tray menu'
+
     # Light (Settings → 外观 → 浅色), for the record beside the dark one above.
     $proc = Open-Scene 'win-year-review' @('--test-appearance=light')
     Expect-Panel 'win-year-review-light' @('2026 年终总结')
