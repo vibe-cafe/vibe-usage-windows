@@ -144,8 +144,9 @@ function Select-TraySettings([string]$Step) {
     do {
         $popup = Find-Window '#32768'
         if ($popup -ne [IntPtr]::Zero -and ([VuNative]::VisibleWindows($proc.Id) -contains $popup.ToInt64())) {
-            # GetMenuBarInfo counts from 1 and includes the separator after Open Panel.
-            $item = [VuNative]::PopupMenuItemRect($popup, 4)
+            # GetMenuBarInfo counts from 1 and includes separators; 设置 found by its command id (3), not its place.
+            $place = [VuNative]::MenuCommandPlace($popup, 3)
+            $item = if ($place) { [VuNative]::PopupMenuItemRect($popup, $place[0]) }
             if ($item) {
                 $x = [int](($item[0] + $item[2]) / 2)
                 $y = [int](($item[1] + $item[3]) / 2)
@@ -523,10 +524,10 @@ Check 'G 右键：系统原生菜单' $l 'menu: owner foreground=True'
 Check "G'' 鼠标右键打开的菜单认作鼠标入口" $l 'tray menu requested keyboard=False'
 
 # M: the menu's actions.
-Click $ix $iy -Right; Pump 1000; Key 0x28; Key 0x28; Key 0x0D; Pump 2500
+Click $ix $iy -Right; Select-MenuCommand $proc.Id 2 | Out-Null; Pump 2500
 $l = New-LogLines
 Add-Result 'M1 菜单「立即同步」：用量同步完成，不刷新额度、不开面板' ((Any $l 'command=2') -and (Any $l 'sync: syncing') -and (Any $l 'sync: success') -and -not (Any $l 'quota refresh requested|show source=')) $l
-Click $ix $iy -Right; Pump 1000; Key 0x28; Key 0x0D; Pump 1500
+Click $ix $iy -Right; Select-MenuCommand $proc.Id 1 | Out-Null; Pump 1500
 $l = New-LogLines
 Add-Result 'M2 右键菜单「打开面板」：面板弹出，前台还给原处（不拿键盘）' (Any $l 'show source=Menu .*activate=no isForeground=False') $l
 Close-Panel
@@ -539,8 +540,7 @@ $trayHost = Find-Window 'VibeUsage.Native.TrayHost'
 $appPid = (Get-Process -Name 'vibe-usage-app' | Select-Object -First 1).Id
 [VuNative]::AllowSetForegroundWindow([uint32]$appPid) | Out-Null
 [VuNative]::PostMessageW($trayHost, 0x8001, [IntPtr](($iy -shl 16) -bor ($ix -band 0xFFFF)), [IntPtr]((1 -shl 16) -bor 0x7B)) | Out-Null
-Pump 1200
-Key 0x28; Key 0x0D
+Select-MenuCommand $appPid 1 | Out-Null
 Pump 1500
 $l = New-LogLines
 Add-Result 'M2k 键盘打开的菜单「打开面板」：面板拿到键盘，焦点框落在第一个控件' ((Any $l 'tray menu requested keyboard=True') -and (Any $l 'show source=MenuKeyboard.*activate=True.*isForeground=True') -and (Any $l 'focus \S+ ring=True ok=True')) $l
@@ -549,7 +549,7 @@ Pump 1000
 Check "M2k' 键盘菜单打开后按 Esc：面板收起" (New-LogLines) 'hide reason=esc'
 Close-Panel
 
-Click $ix $iy -Right; Pump 1000; Key 0x28; Key 0x28; Key 0x28; Key 0x0D; Pump 2000
+Click $ix $iy -Right; Select-MenuCommand $proc.Id 3 | Out-Null; Pump 2000
 $l = New-LogLines
 Add-Result 'M3 菜单「设置」：通用设置到最前面' ((Any $l 'settings opened page=general') -and
     (Any $l 'settings shown foreground=True')) $l
@@ -661,7 +661,7 @@ $l = New-LogLines
 Add-Result 'R4 带 --autostart 的晚到启动：不弹面板，自己退出' ($exited -and -not (Any $l 'show source=')) $l
 
 # Q: 退出 from the menu closes the backend, then the process ends.
-Click $ix $iy -Right; Pump 1000; Key 0x28; Key 0x28; Key 0x28; Key 0x28; Key 0x0D
+Click $ix $iy -Right; Select-MenuCommand $proc.Id 4 | Out-Null
 $exited = $proc.WaitForExit(10000)
 Add-Result 'Q 菜单「退出」：关闭后端后进程结束' ($exited -and (Wait-LogLine 'quit: backend closed in' 2000)) (New-LogLines)
 

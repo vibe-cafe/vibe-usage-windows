@@ -30,6 +30,26 @@ public class OpenPolicyTests
         Assert.True(OpenPolicy.RestoresForegroundAfterMenu(2, keyboard: true));
         Assert.False(OpenPolicy.RestoresForegroundAfterMenu(3, keyboard: false));
         Assert.False(OpenPolicy.RestoresForegroundAfterMenu(4, keyboard: false));
+        // 年终总结 opens the browser, which takes the foreground.
+        Assert.False(OpenPolicy.RestoresForegroundAfterMenu(TrayMenu.YearReview, keyboard: false));
+        Assert.False(OpenPolicy.RestoresForegroundAfterMenu(TrayMenu.YearReview, keyboard: true));
+    }
+
+    [Fact]
+    public void TheTrayMenuIsAsBeforeWithoutTheYearReview()
+    {
+        Assert.Equal(
+            [(1u, "打开面板"), (0u, null), (2u, "立即同步"), (3u, "设置"), (0u, null), (4u, "退出")],
+            TrayMenu.Items(null).Select(i => (i.Id, i.Text)));
+    }
+
+    [Fact]
+    public void TheYearReviewHeadsTheTrayMenuWithASeparatorUnderIt()
+    {
+        Assert.Equal(
+            [(5u, "2026 年终总结"), (0u, (string?)null), (1u, "打开面板"), (0u, null), (2u, "立即同步"), (3u, "设置"), (0u, null), (4u, "退出")],
+            TrayMenu.Items(2026).Select(i => (i.Id, i.Text)));
+        Assert.Equal(TrayMenu.YearReview, TrayMenu.Items(2026)[0].Id);
     }
 
     [Fact]

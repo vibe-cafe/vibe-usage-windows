@@ -299,6 +299,7 @@ internal sealed partial class AppModel
             reports.Clear();
             requestedActivity = pendingActivity = null;
             todayTray = null;
+            yearReview = null;
             shownKey = null;
             pendingRead = null;
             finishedReads.Clear();
@@ -310,16 +311,25 @@ internal sealed partial class AppModel
         account = next;
     }
 
-    private async Task RefreshAccountAsync()
+    /// <returns>Whether the account was read; on a failure the previous one stays.</returns>
+    private async Task<bool> RefreshAccountAsync()
+    {
+        if (await ReadAccountAsync() is not { } status) return false;
+        ApplyStatus(status);
+        return true;
+    }
+
+    /// <summary>The account as the backend reports it (<c>get_app_status</c>, local), not applied; null when the read failed.</summary>
+    private async Task<AppStatus?> ReadAccountAsync()
     {
         try
         {
-            var status = await backend.GetAppStatusAsync();
-            ApplyStatus(status);
+            return await backend.GetAppStatusAsync();
         }
         catch (Exception ex)
         {
             ShellLog.Write($"get_app_status failed: {(ex is BackendException b ? b.Code : ex.GetType().Name)}");
+            return null;
         }
     }
 
@@ -357,8 +367,78 @@ internal sealed partial class AppModel
         finishedReads.Add(read.Key);
         if (read.Key == KeyFor(Panel.Range, Now)) shownKey = read.Key;
         if (pendingRead?.Key == read.Key) pendingRead = null;
+        // Last: the header it may redraw then reads the reply's state as taken.
+        NoteYearReview(data.YearReview);
         return true;
     }
+
+    // -- 年终总结 ------------------------------------------------------------------------------
+
+    /// <summary>The server's 年终总结 switch in the latest usage reply this account's panel took; null: none, or not well formed.</summary>
+    private YearReview? yearReview;
+
+    /// <summary>
+    /// The year whose 年终总结 the header offers (it opens <c>&lt;server&gt;/usage/&lt;year&gt;</c>), or null for no
+    /// entry: signed out, or the server's latest usage reply did not switch it on (<c>show</c> false, the field
+    /// missing or malformed). It rides on the usage reads the panel makes anyway: no request of its own, and
+    /// the server turning it off hides it at the next reply.
+    /// </summary>
+    public int? YearReviewYear => IsConfigured && yearReview is { Show: true } review ? review.Year : null;
+
+    /// <summary>A usage reply was taken: its switch decides the entry; the header hears it only when the entry comes or goes.</summary>
+    private void NoteYearReview(YearReview? review)
+    {
+        var before = YearReviewYear;
+        yearReview = review;
+        if (YearReviewYear == before) return;
+        ShellLog.Write(YearReviewYear is { } year ? $"year review: entry for {year}" : "year review: no entry");
+        NotifyChanged(PanelArea.Header);
+    }
+
+    /// <summary>How long <see cref="RecheckYearReviewAsync"/> waits for the account: a backend stuck on it must not hold up the tray menu.</summary>
+    public TimeSpan YearReviewCheckLimit { get; set; } = TimeSpan.FromSeconds(2);
+
+    /// <summary>
+    /// The entry after checking the account again (<c>get_app_status</c>, local, no network): the tray menu
+    /// and a click can come long after the reply that switched it on, with the shared config changed
+    /// meanwhile through the CLI (another server or key, signed out). A change drops the entry, as an open
+    /// of the panel would (Mac <c>StatusItemMenu</c>, vibe-usage-app#301). A check that fails or takes
+    /// longer than <see cref="YearReviewCheckLimit"/> offers nothing this time (the entry itself stays for
+    /// the next check). No read when there is no entry.
+    /// </summary>
+    public async Task<int?> RecheckYearReviewAsync()
+    {
+        if (YearReviewYear == null) return null;
+        // Read, then apply only an answer in time: one arriving after the limit may be older than a read
+        // taken meanwhile (an open of the panel), so it is dropped, not applied.
+        var read = ReadAccountAsync();
+        if (await Task.WhenAny(read, Task.Delay(YearReviewCheckLimit)) != read || await read is not { } status)
+        {
+            ShellLog.Write("year review: the account check failed or took too long, not offered");
+            return null;
+        }
+        long generation = accountGeneration;
+        ApplyStatus(status);
+        if (accountGeneration != generation)
+        {
+            ShellLog.Write("year review: the account changed, entry dropped");
+            NotifyChanged();
+        }
+        return YearReviewYear;
+    }
+
+    /// <summary>
+    /// 「2026 年终总结」 in the header or the tray menu: the page on the configured server, in the default
+    /// browser, once the account is checked again (<see cref="RecheckYearReviewAsync"/>); nothing when it
+    /// changed or could not be checked.
+    /// </summary>
+    public async Task OpenYearReviewAsync()
+    {
+        if (await RecheckYearReviewAsync() is { } year) OpenWeb(YearReviewPath(year));
+    }
+
+    /// <summary>The page's path under the server, as the other web links (「网页版」 is <c>usage</c>).</summary>
+    public static string YearReviewPath(int year) => "usage/" + year.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>A read ended without figures (its error event, or the command failed). Earlier figures of the period stay.</summary>
     private void Fail(UsageRead read, string? error = null)

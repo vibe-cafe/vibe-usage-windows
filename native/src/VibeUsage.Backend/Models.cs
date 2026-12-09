@@ -107,7 +107,8 @@ public sealed record UsageFamily(string Key, string Label, string Provider);
 public sealed record UsageNames(Dictionary<string,string> Sources, Dictionary<string,string> Models,
     Dictionary<string,string> ModelFamilies, UsageFamily[] Families);
 public sealed record UsageData(UsageBucket[] Buckets, bool HasAnyData, UsageSession[]? Sessions = null,
-    UsageNames? Names = null, ulong? DesktopReadId = null);
+    UsageNames? Names = null, ulong? DesktopReadId = null,
+    [property: JsonConverter(typeof(YearReviewConverter))] YearReview? YearReview = null);
 public sealed record UsageSnapshot(UsageQuery Query, UsageData Data, long? Context = null);
 public sealed record ActivityFilters(string[] Sources, string[] Hostnames);
 public sealed record ActivitySample(DateTimeOffset PeriodStart, long ActiveSeconds, long WorkSeconds);

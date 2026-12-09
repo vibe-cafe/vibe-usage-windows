@@ -300,6 +300,8 @@ internal sealed partial class PanelWindow
             update.IsEnabled = !busy && !model.CheckingUpdate;
             title.Children.Add(update);
         }
+        // 「正在下载更新…」 leaves no room beside it, and the app restarts once the download is done.
+        if (model.YearReviewYear is { } year && !busy) title.Children.Add(YearReviewEntry(year));
         g.Children.Add(title);
 
         var links = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, HorizontalAlignment = HorizontalAlignment.Right };
@@ -315,6 +317,29 @@ internal sealed partial class PanelWindow
         links.Children.Add(dismiss);
         g.Children.Add(links);
         return g;
+    }
+
+    /// <summary>
+    /// 「2026 年终总结 ↗」, when the server switched it on (<see cref="AppModel.YearReviewYear"/>): the same capsule
+    /// as 「发现更新」 (Mac <c>ModernHeaderBar</c>, vibe-usage-app#301: primary colour, 11 medium, 18 DIP high,
+    /// 8 DIP after what is before it, 8 DIP inside), with the web links' arrow at 0.8. It opens the page in the
+    /// default browser as 「网页版」 does. Only this method draws it: moving the entry elsewhere is moving the one
+    /// call in <see cref="Header"/>.
+    /// </summary>
+    private Button YearReviewEntry(int year)
+    {
+        string title = $"{year} 年终总结";
+        var arrow = Icons.ArrowUpRight(new SolidColorBrush(Theme.TextC(0.8)));
+        arrow.VerticalAlignment = VerticalAlignment.Center;
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 3 };
+        // Set as 「发现更新」's words are, so the two capsules side by side read on one line.
+        content.Children.Add(Theme.T(title, 11, weight: Wt.Medium));
+        content.Children.Add(arrow);
+        var chip = new Border { Background = Theme.Chip, Height = 18, CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(8, 0, 8, 0), Child = content };
+        var entry = Bare(chip, "year-review", title, () => _ = model.OpenYearReviewAsync());
+        AutomationProperties.SetHelpText(entry, "在浏览器中打开");
+        return entry;
     }
 
     private Button WebLink(string title, string key, string path, double baseline)
@@ -539,8 +564,9 @@ internal sealed partial class PanelWindow
         // Read before the old controls go: taking one away hands the keyboard to a neighbour, which takes the key.
         var previousKey = focusKey;
         bool previousKeyboard = focusByKeyboard, had = HasFocusWithin(headerHost);
-        // The update button comes and goes; its key must not point at the old one.
+        // The update button and the 年终总结 entry come and go; their keys must not point at the old ones.
         focusables.Remove("update");
+        focusables.Remove("year-review");
         buildingFixedControls = true;
         headerHost.Children.Clear();
         headerHost.Children.Add(Header());

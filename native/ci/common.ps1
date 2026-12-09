@@ -64,6 +64,37 @@ public static class VuNative {
         var r = info.Rect;
         return r.Right > r.Left && r.Bottom > r.Top ? new[] { r.Left, r.Top, r.Right, r.Bottom } : null;
     }
+    [DllImport("user32.dll")] private static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32.dll")] private static extern uint GetMenuItemID(IntPtr menu, int position);
+    // Where the item with this command id sits in a showing popup menu window (#32768), read from its menu
+    // (MN_GETHMENU): its 1-based position counting separators (GetMenuBarInfo's numbering) and how many
+    // Down keys reach it in a menu just opened (separators are skipped). Null when there is no such item.
+    public static int[] MenuCommandPlace(IntPtr popup, uint command) {
+        IntPtr menu;
+        if (SendMessageTimeoutW(popup, 0x01E1, IntPtr.Zero, IntPtr.Zero, 0x2, 2000, out menu) == IntPtr.Zero || menu == IntPtr.Zero) return null;
+        int count = GetMenuItemCount(menu), downs = 0;
+        for (int i = 0; i < count; i++) {
+            uint id = GetMenuItemID(menu, i);
+            if (id != 0) downs++;
+            if (id == command) return new[] { i + 1, downs };
+        }
+        return null;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetMenuStringW(IntPtr menu, uint item, System.Text.StringBuilder text, int max, uint flags);
+    // The words of every item of a showing popup menu window, top to bottom ("" for a separator). Null when
+    // the window has no menu.
+    public static string[] MenuItemTexts(IntPtr popup) {
+        IntPtr menu;
+        if (SendMessageTimeoutW(popup, 0x01E1, IntPtr.Zero, IntPtr.Zero, 0x2, 2000, out menu) == IntPtr.Zero || menu == IntPtr.Zero) return null;
+        int count = GetMenuItemCount(menu);
+        var texts = new string[Math.Max(0, count)];
+        for (int i = 0; i < texts.Length; i++) {
+            var text = new System.Text.StringBuilder(256);
+            GetMenuStringW(menu, (uint)i, text, text.Capacity, 0x400); // MF_BYPOSITION
+            texts[i] = text.ToString();
+        }
+        return texts;
+    }
     public static int[] ClientRectOnScreen(IntPtr h) {
         var origin = new POINT();
         if (!GetClientRect(h, out var r) || !ClientToScreen(h, ref origin)) return null;
@@ -95,6 +126,32 @@ function Pump([int]$Ms) {
         [System.Windows.Forms.Application]::DoEvents()
         Start-Sleep -Milliseconds 15
     }
+}
+
+# The app's popup menu (the tray menu) once it shows: Windows keeps hidden #32768 windows around, so only a
+# visible one of this process counts. Zero when none showed in time.
+function Wait-AppMenu([int]$ProcessId, [int]$TimeoutMs = 5000) {
+    $end = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    do {
+        $popup = Find-Window '#32768'
+        if ($popup -ne [IntPtr]::Zero -and ([VuNative]::VisibleWindows($ProcessId) -contains $popup.ToInt64())) { return $popup }
+        Pump 100
+    } while ([DateTime]::UtcNow -lt $end)
+    return [IntPtr]::Zero
+}
+
+# Chooses an item of the app's showing menu by its command id, whatever comes before it (the tray menu,
+# TrayMenu in Shell/ShellRules.cs: 1 打开面板, 2 立即同步, 3 设置, 4 退出, 5 年终总结 heading it while the
+# server offers it): Down to it, Enter. False, after Esc, when no menu showed or it has no such item.
+function Select-MenuCommand([int]$ProcessId, [uint32]$Command) {
+    $popup = Wait-AppMenu $ProcessId
+    if ($popup -eq [IntPtr]::Zero) { Write-Host "menu: none showed for command $Command"; return $false }
+    Pump 300
+    $place = [VuNative]::MenuCommandPlace($popup, $Command)
+    if (-not $place) { Write-Host "menu: no command $Command"; Key 0x1B; return $false }
+    for ($i = 0; $i -lt $place[1]; $i++) { Key 0x28 }
+    Key 0x0D
+    return $true
 }
 
 function Get-ClientAnimations {

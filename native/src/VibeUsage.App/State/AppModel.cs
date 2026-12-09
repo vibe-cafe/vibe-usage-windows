@@ -361,8 +361,11 @@ internal sealed partial class AppModel : IDisposable
     {
         if (Status?.ApiUrl is not { Length: > 0 } server) return;
         ShellLog.Write($"open web {path}");
-        Run(() => backend.OpenExternalAsync(server.TrimEnd('/') + "/" + path), "open_external");
+        Run(() => backend.OpenExternalAsync(WebAddress(server, path)), "open_external");
     }
+
+    /// <summary>A page under the configured server, whose address can carry a path of its own (<c>https://host/team</c>).</summary>
+    public static string WebAddress(string server, string path) => server.TrimEnd('/') + "/" + path;
 
     /// <summary>The backend, for the settings window's own reads and actions.</summary>
     public IBackend Backend => backend;

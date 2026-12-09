@@ -22,6 +22,13 @@ public sealed partial record DemoScene(string Id, string Title)
     /// <summary>Enabled subscriptions in Settings order (Mac 01: Claude, Codex, Cursor, Grok).</summary>
     public string[] Subscriptions { get; init; } = ["claudeCode", "codex", "cursor", "grok"];
     public Provider? Selected { get; init; }
+    /// <summary>
+    /// The <c>yearReview</c> field every usage reply of the scene carries, as raw JSON (the
+    /// server's 年终总结 switch); null leaves it out, as an older server does.
+    /// </summary>
+    public string? YearReview { get; init; }
+    /// <summary>An update is on offer (the header's 「发现更新」), as in 136b.</summary>
+    public bool UpdateOffer { get; init; }
 }
 
 public static partial class DemoScenes
@@ -46,5 +53,10 @@ public static partial class DemoScenes
         new("136j", "未登录：近期消耗和设备链接"),
         // Settings → 外观's panel pictures (Mac AppearancePanelSample), shot by ci/screenshot.ps1 into Assets/AppearanceThumbnails.
         new("appearance-sample", "外观缩略图：Mac 样例") { Quotas = DemoQuotas.AppearanceSample, Usage = DemoUsageSet.AppearanceSample },
-        new("136b", "顶栏：发现更新")];
+        new("136b", "顶栏：发现更新"),
+        // The server's 年终总结 switch on (yearReview on /api/usage): the header's entry, alone and beside 「发现更新」.
+        new("win-year-review", "顶栏：年终总结入口") { YearReview = YearReviewOn },
+        new("win-year-review-update", "顶栏：年终总结入口和发现更新") { YearReview = YearReviewOn, UpdateOffer = true }];
+
+    private const string YearReviewOn = """{"year":2026,"show":true}""";
 }

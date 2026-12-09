@@ -1,5 +1,6 @@
 """Stands in for the VibeCafé server in the chain test (CI only): answers
-GET /api/usage with made-up buckets for today and logs every request (path,
+GET /api/usage with made-up buckets for today (and the server's 年终总结
+switch, yearReview, turned on) and logs every request (path,
 whether an Authorization header came, which process connected). While the
 file given as --fail-usage exists, /api/usage answers 500 instead. Binds
 127.0.0.1 only; the app reaches it as http://vibecafe-fake.test:<port>."""
@@ -95,6 +96,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(500, {'error': 'internal'})
             else:
                 result = usage(days)
+                # The panel's 「2026 年终总结」 entry rides on this reply; the app sends nothing for it.
+                result['yearReview'] = {'year': 2026, 'show': True}
                 if hold:
                     while os.path.exists(args.hold_thirty_day_usage):
                         time.sleep(0.05)

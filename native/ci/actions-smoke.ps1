@@ -10,15 +10,27 @@ $rect = Join-Path $shots 'panel.rect'
 $elements = Join-Path $shots 'uia.txt'
 Use-Log (Join-Path $logDir 'shell.log')
 
-function Open-Scene([string]$Scene) {
+function Open-Scene([string]$Scene, [string[]]$Extra = @()) {
     Stop-App
     Remove-Item $rect -ErrorAction SilentlyContinue
-    $p = Start-App @("--test-demo=$Scene", '--test-pin', "--test-log-dir=$logDir", "--test-rect-file=$rect")
+    $p = Start-App (@("--test-demo=$Scene", '--test-pin', "--test-log-dir=$logDir", "--test-rect-file=$rect") + $Extra)
     $end = [DateTime]::UtcNow.AddSeconds(20)
     while (-not (Test-Path $rect) -and [DateTime]::UtcNow -lt $end) { Pump 200 }
     if (-not (Test-Path $rect)) { throw "$Scene did not open" }
     Pump 700
     return $p
+}
+# Waits until the lines written after the last New-LogLines match every pattern; returns them, or null.
+function Wait-NewLogLines([string[]]$Patterns, [int]$TimeoutMs = 5000) {
+    $lines = @()
+    $end = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    do {
+        $lines += @(New-LogLines)
+        if (@($Patterns | Where-Object { -not (Any $lines $_) }).Count -eq 0) { return $lines }
+        Pump 100
+    } while ([DateTime]::UtcNow -lt $end)
+    $lines | ForEach-Object { Write-Host "  log: $_" }
+    return $null
 }
 function Press([string]$Name) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $proc.Id -WindowName 'Vibe Usage' -Name $Name
@@ -86,5 +98,72 @@ try {
     }
     Press '重试更新'
     Expect-Panel 'update-busy' @('正在下载更新…') @('发现更新', '重试更新') '正在下载更新…'
+
+    # The 年终总结 entry (the usage reply's yearReview switched on): a capsule after the title. Beside
+    # 「发现更新」 it keeps clear of it and of 「网页版」, and the panel is as tall as 136b (same data).
+    Move-Cursor 0 0
+    $proc = Open-Scene 'win-year-review-update'
+    Expect-Panel 'win-year-review-update' @('2026 年终总结', '发现更新', '网页版')
+    $yearButton = Get-ButtonRect $elements '2026 年终总结'
+    $offerButton = Get-ButtonRect $elements '发现更新'
+    $webButton = Get-ButtonRect $elements '网页版'
+    if ($yearButton[0] -lt $offerButton[0] + $offerButton[2]) { throw "年终总结 overlaps 发现更新: $yearButton / $offerButton" }
+    if ($yearButton[0] + $yearButton[2] -gt $webButton[0]) { throw "年终总结 runs into 网页版: $yearButton / $webButton" }
+    if ((Read-Numbers $rect)[4] -ne $offerHeight) { throw "Panel height changed from $offerHeight to $((Read-Numbers $rect)[4]) px with the entry" }
+    Write-Host "PASS year review beside the update offer: $yearButton, update $offerButton, web $webButton"
+
+    # By keyboard: on 「网页版」 (through UI Automation, read back), Shift+Tab reaches the entry, Enter opens
+    # <server>/usage/2026 through the fake backend's open_external (no browser here).
+    $proc = Open-Scene 'win-year-review'
+    Expect-Panel 'win-year-review' @('2026 年终总结') @('发现更新')
+    $trail = @()
+    $onEntry = $false
+    for ($try = 1; $try -le 2 -and -not $onEntry; $try++) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $proc.Id -WindowName 'Vibe Usage' -Name '网页版' -Focus | Out-Null
+        Pump 400
+        Key 0x09 @(0x10)
+        Pump 400
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $proc.Id -OutFile $elements
+        $focused = @(Get-Content $elements -Encoding utf8 | Where-Object { $_.Split([char]9)[10] -eq 'True' } | ForEach-Object { $_.Split([char]9)[1] })
+        $trail += "try ${try}: keyboard on '$($focused -join ', ')'"
+        $onEntry = $focused -contains '2026 年终总结'
+    }
+    $trail | ForEach-Object { Write-Host $_ }
+    if (-not $onEntry) { throw 'Shift+Tab from 网页版 did not reach 2026 年终总结' }
+    New-LogLines | Out-Null
+    Key 0x0D
+    if (-not (Wait-NewLogLines @('click year-review', 'open web usage/2026'))) { throw 'Enter on 2026 年终总结 did not open usage/2026' }
+    Write-Host 'PASS year review by keyboard'
+
+    # The tray icon's menu: 「2026 年终总结」 heads it, then the usual items, and choosing it opens the same page.
+    # The test posts the icon's WM_CONTEXTMENU as Explorer does for the menu key (tray-smoke M2k), next to the panel.
+    $n = Read-Numbers $rect
+    $ax = [int]$n[1] + [int]$n[3] - 20; $ay = [int]$n[2] + [int]$n[4] - 20
+    $trayHost = Find-Window 'VibeUsage.Native.TrayHost'
+    if ($trayHost -eq [IntPtr]::Zero) { throw 'No tray host window' }
+    [VuNative]::AllowSetForegroundWindow([uint32]$proc.Id) | Out-Null
+    # Only what this menu writes counts below (the header's Enter above already opened the same page).
+    New-LogLines | Out-Null
+    [VuNative]::PostMessageW($trayHost, 0x8001, [IntPtr](($ay -shl 16) -bor ($ax -band 0xFFFF)), [IntPtr]((1 -shl 16) -bor 0x7B)) | Out-Null
+    $popup = Wait-AppMenu $proc.Id
+    if ($popup -eq [IntPtr]::Zero) { throw 'The tray menu did not open' }
+    Pump 400
+    Save-Screen (Join-Path $shots 'win-year-review-tray-menu.png')
+    # By command id (TrayMenu): 年终总结 first, then a separator, then 打开面板 … 退出; and each item's words
+    # as the menu holds them (GetMenuStringW; "" is a separator).
+    $yearPlace = [VuNative]::MenuCommandPlace($popup, 5)
+    $openPlace = [VuNative]::MenuCommandPlace($popup, 1)
+    $quitPlace = [VuNative]::MenuCommandPlace($popup, 4)
+    $menuTexts = @([VuNative]::MenuItemTexts($popup))
+    Write-Host "tray menu: [$($menuTexts -join '|')] (年终总结 at $($yearPlace -join '/'), 打开面板 at $($openPlace -join '/'), 退出 at $($quitPlace -join '/'))"
+    if (($yearPlace -join ',') -ne '1,1' -or ($openPlace -join ',') -ne '3,2' -or ($quitPlace -join ',') -ne '8,5') { Key 0x1B; throw 'Tray menu order by command id is not 年终总结, separator, 打开面板 … 退出' }
+    if (($menuTexts -join '|') -ne '2026 年终总结||打开面板||立即同步|设置||退出') { Key 0x1B; throw "Tray menu items: [$($menuTexts -join '|')]" }
+    if (-not (Select-MenuCommand $proc.Id 5)) { throw 'Could not choose 2026 年终总结 in the tray menu' }
+    if (-not (Wait-NewLogLines @('menu: .*command=5$', 'open web usage/2026'))) { throw 'The tray menu item did not open usage/2026' }
+    Write-Host 'PASS year review in the tray menu'
+
+    # Light (Settings → 外观 → 浅色), for the record beside the dark one above.
+    $proc = Open-Scene 'win-year-review' @('--test-appearance=light')
+    Expect-Panel 'win-year-review-light' @('2026 年终总结')
 }
 finally { Stop-App }

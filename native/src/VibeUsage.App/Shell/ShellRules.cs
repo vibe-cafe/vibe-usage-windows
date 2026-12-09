@@ -39,10 +39,39 @@ public static class OpenPolicy
     /// <summary>
     /// After the tray menu, the foreground goes back to where it was, except
     /// when 「打开面板」 came from the keyboard: then the panel takes it.
-    /// Menu commands: 0 dismissed, 1 打开面板, 2 立即同步, 3 设置, 4 退出.
+    /// Menu commands (<see cref="TrayMenu"/>): 0 dismissed, 1 打开面板, 2 立即同步, 3 设置, 4 退出,
+    /// 5 年终总结 (the browser takes the foreground).
     /// </summary>
     public static bool RestoresForegroundAfterMenu(uint command, bool keyboard) =>
         command is 0 or 2 || command == 1 && !keyboard;
+}
+
+/// <summary>The tray icon's right-click menu, a native Windows menu.</summary>
+public static class TrayMenu
+{
+    public const uint Open = 1, Sync = 2, Settings = 3, Quit = 4, YearReview = 5;
+
+    /// <summary>
+    /// Its items top to bottom; id 0 without text is a separator. While the server offers the 年终总结
+    /// (<c>AppModel.YearReviewYear</c>), 「2026 年终总结」 heads it with a separator under it (Mac
+    /// <c>StatusItemMenu</c>, vibe-usage-app#301); 「打开面板」 stays the default item.
+    /// </summary>
+    public static IReadOnlyList<(uint Id, string? Text)> Items(int? yearReview)
+    {
+        var items = new List<(uint Id, string? Text)>();
+        if (yearReview is { } year)
+        {
+            items.Add((YearReview, $"{year} 年终总结"));
+            items.Add((0, null));
+        }
+        items.Add((Open, "打开面板"));
+        items.Add((0, null));
+        items.Add((Sync, "立即同步"));
+        items.Add((Settings, "设置"));
+        items.Add((0, null));
+        items.Add((Quit, "退出"));
+        return items;
+    }
 }
 
 /// <summary>What told the open panel that the user went elsewhere.</summary>
