@@ -323,6 +323,12 @@ try {
         ($_.path -eq '/api/usage/activity' -and $_.granularity -ne $(if ($_.period -in 'today','1') { 'hour' } else { 'day' }))
     })
     Add-Result 'P1b 只预取四个快捷周期各两次，使用系统代理、Vibe Key 和匹配粒度' ($pairs.Count -eq 8 -and !(Compare-Object $expected $pairs) -and $badActivity.Count -eq 0)
+    # The fake service's replies carry yearReview (show: true): the real backend hands it to the panel as it
+    # came, and the header offers 「2026 年终总结」. P0 and P1b above already counted every request: none is its own.
+    $yearElements = Join-Path $OutDir 'year-review-controls.txt'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $app.Id -OutFile $yearElements
+    $yearEntry = [bool](Get-Content $yearElements -Encoding utf8 -ErrorAction SilentlyContinue | Where-Object { $_ -match '^Button\t2026 年终总结\t' })
+    Add-Result "P1y 假服务回复里的 yearReview 经真后端到了面板：顶栏$(if ($yearEntry) { '有' } else { '没有' })「2026 年终总结」入口（它没有自己的请求：P0、P1b 已数过全部请求）" $yearEntry
     $selectionAt = Get-Date
     $clicked = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $app.Id -WindowName 'Vibe Usage' -Name '30D'
     $ready = Wait-LogLine 'period frame 30D figures=Current activity=True' 5000

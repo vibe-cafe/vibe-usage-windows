@@ -10,10 +10,10 @@ $rect = Join-Path $shots 'panel.rect'
 $elements = Join-Path $shots 'uia.txt'
 Use-Log (Join-Path $logDir 'shell.log')
 
-function Open-Scene([string]$Scene) {
+function Open-Scene([string]$Scene, [string[]]$Extra = @()) {
     Stop-App
     Remove-Item $rect -ErrorAction SilentlyContinue
-    $p = Start-App @("--test-demo=$Scene", '--test-pin', "--test-log-dir=$logDir", "--test-rect-file=$rect")
+    $p = Start-App (@("--test-demo=$Scene", '--test-pin', "--test-log-dir=$logDir", "--test-rect-file=$rect") + $Extra)
     $end = [DateTime]::UtcNow.AddSeconds(20)
     while (-not (Test-Path $rect) -and [DateTime]::UtcNow -lt $end) { Pump 200 }
     if (-not (Test-Path $rect)) { throw "$Scene did not open" }
@@ -86,5 +86,44 @@ try {
     }
     Press '重试更新'
     Expect-Panel 'update-busy' @('正在下载更新…') @('发现更新', '重试更新') '正在下载更新…'
+
+    # The 年终总结 entry (the usage reply's yearReview switched on): a capsule after the title. Beside
+    # 「发现更新」 it keeps clear of it and of 「网页版」, and the panel is as tall as 136b (same data).
+    Move-Cursor 0 0
+    $proc = Open-Scene 'win-year-review-update'
+    Expect-Panel 'win-year-review-update' @('2026 年终总结', '发现更新', '网页版')
+    $yearButton = Get-ButtonRect $elements '2026 年终总结'
+    $offerButton = Get-ButtonRect $elements '发现更新'
+    $webButton = Get-ButtonRect $elements '网页版'
+    if ($yearButton[0] -lt $offerButton[0] + $offerButton[2]) { throw "年终总结 overlaps 发现更新: $yearButton / $offerButton" }
+    if ($yearButton[0] + $yearButton[2] -gt $webButton[0]) { throw "年终总结 runs into 网页版: $yearButton / $webButton" }
+    if ((Read-Numbers $rect)[4] -ne $offerHeight) { throw "Panel height changed from $offerHeight to $((Read-Numbers $rect)[4]) px with the entry" }
+    Write-Host "PASS year review beside the update offer: $yearButton, update $offerButton, web $webButton"
+
+    # By keyboard: on 「网页版」 (through UI Automation, read back), Shift+Tab reaches the entry, Enter opens
+    # <server>/usage/2026 through the fake backend's open_external (no browser here).
+    $proc = Open-Scene 'win-year-review'
+    Expect-Panel 'win-year-review' @('2026 年终总结') @('发现更新')
+    $trail = @()
+    $onEntry = $false
+    for ($try = 1; $try -le 2 -and -not $onEntry; $try++) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $proc.Id -WindowName 'Vibe Usage' -Name '网页版' -Focus | Out-Null
+        Pump 400
+        Key 0x09 @(0x10)
+        Pump 400
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $proc.Id -OutFile $elements
+        $focused = @(Get-Content $elements -Encoding utf8 | Where-Object { $_.Split([char]9)[10] -eq 'True' } | ForEach-Object { $_.Split([char]9)[1] })
+        $trail += "try ${try}: keyboard on '$($focused -join ', ')'"
+        $onEntry = $focused -contains '2026 年终总结'
+    }
+    $trail | ForEach-Object { Write-Host $_ }
+    if (-not $onEntry) { throw 'Shift+Tab from 网页版 did not reach 2026 年终总结' }
+    Key 0x0D
+    if (-not (Wait-LogLine 'open web usage/2026')) { throw 'Enter on 2026 年终总结 did not open usage/2026' }
+    Write-Host 'PASS year review by keyboard'
+
+    # Light (Settings → 外观 → 浅色), for the record beside the dark one above.
+    $proc = Open-Scene 'win-year-review' @('--test-appearance=light')
+    Expect-Panel 'win-year-review-light' @('2026 年终总结')
 }
 finally { Stop-App }

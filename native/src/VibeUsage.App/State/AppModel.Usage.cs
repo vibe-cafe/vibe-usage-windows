@@ -299,6 +299,7 @@ internal sealed partial class AppModel
             reports.Clear();
             requestedActivity = pendingActivity = null;
             todayTray = null;
+            yearReview = null;
             shownKey = null;
             pendingRead = null;
             finishedReads.Clear();
@@ -353,12 +354,45 @@ internal sealed partial class AppModel
         waitingForStartupUsage = false;
         foreach (var old in results.Keys.Where(k => k.LocalDay is { } d && d != today).ToArray()) results.Remove(old);
         results[read.Key] = prepared ?? new PeriodResult(read, data);
+        NoteYearReview(data.YearReview);
         errors.Remove(read.Key);
         finishedReads.Add(read.Key);
         if (read.Key == KeyFor(Panel.Range, Now)) shownKey = read.Key;
         if (pendingRead?.Key == read.Key) pendingRead = null;
         return true;
     }
+
+    // -- 年终总结 ------------------------------------------------------------------------------
+
+    /// <summary>The server's 年终总结 switch in the latest usage reply this account's panel took; null: none, or not well formed.</summary>
+    private YearReview? yearReview;
+
+    /// <summary>
+    /// The year whose 年终总结 the header offers (it opens <c>&lt;server&gt;/usage/&lt;year&gt;</c>), or null for no
+    /// entry: signed out, or the server's latest usage reply did not switch it on (<c>show</c> false, the field
+    /// missing or malformed). It rides on the usage reads the panel makes anyway: no request of its own, and
+    /// the server turning it off hides it at the next reply.
+    /// </summary>
+    public int? YearReviewYear => IsConfigured && yearReview is { Show: true } review ? review.Year : null;
+
+    /// <summary>A usage reply was taken: its switch decides the entry; the header hears it only when the entry comes or goes.</summary>
+    private void NoteYearReview(YearReview? review)
+    {
+        var before = YearReviewYear;
+        yearReview = review;
+        if (YearReviewYear == before) return;
+        ShellLog.Write(YearReviewYear is { } year ? $"year review: entry for {year}" : "year review: no entry");
+        NotifyChanged(PanelArea.Header);
+    }
+
+    /// <summary>The header's 「2026 年终总结」: the page on the configured server, in the default browser.</summary>
+    public void OpenYearReview()
+    {
+        if (YearReviewYear is { } year) OpenWeb(YearReviewPath(year));
+    }
+
+    /// <summary>The page's path under the server, as the other web links (「网页版」 is <c>usage</c>).</summary>
+    public static string YearReviewPath(int year) => "usage/" + year.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>A read ended without figures (its error event, or the command failed). Earlier figures of the period stay.</summary>
     private void Fail(UsageRead read, string? error = null)

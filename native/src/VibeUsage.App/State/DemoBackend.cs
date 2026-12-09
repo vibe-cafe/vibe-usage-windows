@@ -88,7 +88,7 @@ internal sealed class DemoData
         scene = DemoScenes.For(scenario);
         quotaDisplayMode = scene.QuotaDisplayMode;
         showQuotaSection = scene.ShowQuotaSection;
-        hasUpdate = scene.Id == "136b";
+        hasUpdate = scene.Id == "136b" || scene.UpdateOffer;
         if (scenario.Classic)
         {
             using var stream = typeof(DemoData).Assembly.GetManifestResourceStream("classic-fixture.json")!;
@@ -188,7 +188,12 @@ internal sealed class DemoData
     }
 
     private static JsonObject EmptyUsage() => new() { ["buckets"] = new JsonArray(), ["hasAnyData"] = false };
-    private JsonNode UsageResponse(UsageQuery query) => classicFixture?["fetch_usage"]?.DeepClone() ?? usage.Response(query);
+    private JsonNode UsageResponse(UsageQuery query)
+    {
+        var reply = classicFixture?["fetch_usage"]?.DeepClone() ?? usage.Response(query);
+        if (scene.YearReview is { } review && reply is JsonObject fields) fields["yearReview"] = JsonNode.Parse(review);
+        return reply;
+    }
 
     private static void PublishSafe(FakeBackend fake, BackendEvent e)
     {
@@ -253,7 +258,7 @@ internal sealed class DemoData
                 return Element(SyncState(syncStatus));
             case "get_update_info":
             case "check_for_update":
-                if (name == "check_for_update") hasUpdate = scene.Id == "136b";
+                if (name == "check_for_update") hasUpdate = scene.Id == "136b" || scene.UpdateOffer;
                 if (!hasUpdate) return Element(null);
                 var update = new JsonObject { ["version"] = "0.8.1", ["url"] = "https://example.invalid/update" };
                 if (name == "check_for_update")
