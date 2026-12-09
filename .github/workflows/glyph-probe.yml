@@ -1,0 +1,58 @@
+# TEMPORARY experiment, do not merge (closed with its draft PR). Does the 0.9.0
+# package (main 43ef453's build, Native app run 48160141121) mix up text when
+# Windows draws it in software? Actions runners have no GPU, so WinUI renders
+# through WARP. .github/glyph-probe/probe.ps1 walks the reported order and saves
+# full-screen captures for a person to read. Fake backend: no network, no account.
+name: Glyph probe (experiment)
+
+on:
+  pull_request:
+    paths:
+      - '.github/glyph-probe/**'
+      - '.github/workflows/glyph-probe.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  probe:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        percent: [100, 200]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          name: vibe-usage-native-x64
+          path: C:\vu\app
+          run-id: 48160141121
+          github-token: ${{ github.token }}
+      - name: Package and renderer
+        shell: pwsh
+        run: |
+          (Get-Item C:\vu\app\vibe-usage-app.exe).VersionInfo.ProductVersion
+          Get-CimInstance Win32_VideoController | Format-List Name,DriverVersion,Status,AdapterCompatibility
+      - name: Screen at ${{ matrix.percent }} %
+        shell: pwsh
+        run: |
+          . ./native/ci/common.ps1
+          if (${{ matrix.percent }} -eq 100) { Set-Resolution @('1920x1080') } else {
+            Set-Resolution @('2560x1440', '1920x1200', '1920x1080')
+            ./native/ci/set-dpi.ps1 -Percent ${{ matrix.percent }}
+          }
+      - name: Walk the reported order and capture
+        shell: pwsh
+        run: ./.github/glyph-probe/probe.ps1 -AppDir C:\vu\app -OutDir C:\vu\out -Tag ${{ matrix.percent }}
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: glyph-probe-${{ matrix.percent }}
+          path: C:\vu\out\
+          retention-days: 3
