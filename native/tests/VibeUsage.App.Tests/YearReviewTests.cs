@@ -169,14 +169,14 @@ public class YearReviewTests
         WaitFor(() => run.Model.YearReviewYear != null);
         int before = run.SentCount;
 
-        run.Model.OpenYearReview();
-        WaitFor(() => run.SentCount > before);
+        await run.Model.OpenYearReviewAsync();
+        WaitFor(() => run.SentSince(before).Exists(c => c.Name == "open_external"));
 
-        // open_external with the page, once; no read of any kind follows the click.
+        // The account checked again (local get_app_status), then open_external with the page, once; no read
+        // of any kind follows the click.
         var after = run.SentSince(before);
-        var open = Assert.Single(after, c => c.Name == "open_external");
-        Assert.Equal(page, open.Args.GetProperty("url").GetString());
-        Assert.DoesNotContain(after, c => c.Name is "fetch_usage" or "select_period" or "panel_opened" or "change_filters");
+        Assert.Equal(["get_app_status", "open_external"], after.ConvertAll(c => c.Name));
+        Assert.Equal(page, after[1].Args.GetProperty("url").GetString());
     }
 
     [Fact]
@@ -184,7 +184,53 @@ public class YearReviewTests
     {
         using var run = await Start("01");
         int before = run.SentCount;
-        run.Model.OpenYearReview();
+        await run.Model.OpenYearReviewAsync();
+        Assert.Null(await run.Model.RecheckYearReviewAsync());
+        // Nothing at all: not even the local account check.
         Assert.Equal(before, run.SentCount);
+    }
+
+    /// <summary>
+    /// The tray menu comes without opening the panel: the CLI changed the shared config since the reply that
+    /// switched the entry on (another server, signed out). Before the menu is built and at the click the
+    /// account is read again (locally): the entry is gone and nothing opens the old server's page.
+    /// </summary>
+    [Theory]
+    [InlineData("server")]
+    [InlineData("signed-out")]
+    public async Task AChangedAccountDropsTheEntryBeforeTheTrayMenu(string change)
+    {
+        using var run = await Start("win-year-review");
+        run.Model.PanelOpening();
+        WaitFor(() => run.Model.YearReviewYear != null);
+        Assert.Equal(2026, run.Model.YearReviewYear);
+
+        // The CLI changes the config; the panel stays closed, so nothing has read the account since.
+        if (change == "server") run.Server = "https://other.invalid";
+        else run.Configured = false;
+        Assert.Equal(2026, run.Model.YearReviewYear);
+
+        // The tray menu's check before it is built.
+        int before = run.SentCount;
+        Assert.Null(await run.Model.RecheckYearReviewAsync());
+        Assert.Equal(TrayMenu.Items(null), TrayMenu.Items(await run.Model.RecheckYearReviewAsync()));
+        Assert.Null(run.Model.YearReviewYear);
+
+        // A click from a menu built before the change opens nothing.
+        await run.Model.OpenYearReviewAsync();
+        Assert.DoesNotContain(run.SentSince(before), c => c.Name == "open_external");
+    }
+
+    [Fact]
+    public async Task TheSameAccountKeepsTheEntryForTheTrayMenu()
+    {
+        using var run = await Start("win-year-review");
+        run.Model.PanelOpening();
+        WaitFor(() => run.Model.YearReviewYear != null);
+        int before = run.SentCount;
+        Assert.Equal(2026, await run.Model.RecheckYearReviewAsync());
+        // Only the local account read.
+        Assert.Equal(["get_app_status"], run.SentSince(before).ConvertAll(c => c.Name));
+        Assert.Equal(TrayMenu.YearReview, TrayMenu.Items(2026)[0].Id);
     }
 }

@@ -20,6 +20,18 @@ function Open-Scene([string]$Scene, [string[]]$Extra = @()) {
     Pump 700
     return $p
 }
+# Waits until the lines written after the last New-LogLines match every pattern; returns them, or null.
+function Wait-NewLogLines([string[]]$Patterns, [int]$TimeoutMs = 5000) {
+    $lines = @()
+    $end = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    do {
+        $lines += @(New-LogLines)
+        if (@($Patterns | Where-Object { -not (Any $lines $_) }).Count -eq 0) { return $lines }
+        Pump 100
+    } while ([DateTime]::UtcNow -lt $end)
+    $lines | ForEach-Object { Write-Host "  log: $_" }
+    return $null
+}
 function Press([string]$Name) {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $proc.Id -WindowName 'Vibe Usage' -Name $Name
     if ($LASTEXITCODE -ne 0) { throw "Cannot invoke $Name" }
@@ -118,8 +130,9 @@ try {
     }
     $trail | ForEach-Object { Write-Host $_ }
     if (-not $onEntry) { throw 'Shift+Tab from 网页版 did not reach 2026 年终总结' }
+    New-LogLines | Out-Null
     Key 0x0D
-    if (-not (Wait-LogLine 'open web usage/2026')) { throw 'Enter on 2026 年终总结 did not open usage/2026' }
+    if (-not (Wait-NewLogLines @('click year-review', 'open web usage/2026'))) { throw 'Enter on 2026 年终总结 did not open usage/2026' }
     Write-Host 'PASS year review by keyboard'
 
     # The tray icon's menu: 「2026 年终总结」 heads it, then the usual items, and choosing it opens the same page.
@@ -129,6 +142,8 @@ try {
     $trayHost = Find-Window 'VibeUsage.Native.TrayHost'
     if ($trayHost -eq [IntPtr]::Zero) { throw 'No tray host window' }
     [VuNative]::AllowSetForegroundWindow([uint32]$proc.Id) | Out-Null
+    # Only what this menu writes counts below (the header's Enter above already opened the same page).
+    New-LogLines | Out-Null
     [VuNative]::PostMessageW($trayHost, 0x8001, [IntPtr](($ay -shl 16) -bor ($ax -band 0xFFFF)), [IntPtr]((1 -shl 16) -bor 0x7B)) | Out-Null
     $popup = Wait-AppMenu $proc.Id
     if ($popup -eq [IntPtr]::Zero) { throw 'The tray menu did not open' }
@@ -144,8 +159,7 @@ try {
     if (($yearPlace -join ',') -ne '1,1' -or ($openPlace -join ',') -ne '3,2' -or ($quitPlace -join ',') -ne '8,5') { Key 0x1B; throw 'Tray menu order by command id is not 年终总结, separator, 打开面板 … 退出' }
     if (($menuTexts -join '|') -ne '2026 年终总结||打开面板||立即同步|设置||退出') { Key 0x1B; throw "Tray menu items: [$($menuTexts -join '|')]" }
     if (-not (Select-MenuCommand $proc.Id 5)) { throw 'Could not choose 2026 年终总结 in the tray menu' }
-    if (-not (Wait-LogLine 'menu: .*command=5$')) { throw 'The tray menu did not take 2026 年终总结' }
-    if (-not (Wait-LogLine 'open web usage/2026')) { throw 'The tray menu item did not open usage/2026' }
+    if (-not (Wait-NewLogLines @('menu: .*command=5$', 'open web usage/2026'))) { throw 'The tray menu item did not open usage/2026' }
     Write-Host 'PASS year review in the tray menu'
 
     # Light (Settings → 外观 → 浅色), for the record beside the dark one above.

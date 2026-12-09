@@ -323,11 +323,14 @@ try {
     })
     Add-Result 'P1b 只预取四个快捷周期各两次，使用系统代理、Vibe Key 和匹配粒度' ($pairs.Count -eq 8 -and !(Compare-Object $expected $pairs) -and $badActivity.Count -eq 0)
     # The fake service's replies carry yearReview (show: true): the real backend hands it to the panel as it
-    # came, and the header offers 「2026 年终总结」. P0 and P1b above already counted every request: none is its own.
+    # came, and the header offers 「2026 年终总结」. The entry reads those replies and asks for nothing: since the
+    # open, the fake service saw only the two usage paths (P0 counted the autostart's requests, P1b the open's
+    # prefetches; neither counts the open's own 24H read).
     $yearElements = Join-Path $OutDir 'year-review-controls.txt'
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $app.Id -OutFile $yearElements
     $yearEntry = [bool](Get-Content $yearElements -Encoding utf8 -ErrorAction SilentlyContinue | Where-Object { $_ -match '^Button\t2026 年终总结\t' })
-    Add-Result "P1y 假服务回复里的 yearReview 经真后端到了面板：顶栏$(if ($yearEntry) { '有' } else { '没有' })「2026 年终总结」入口（它没有自己的请求：P0、P1b 已数过全部请求）" $yearEntry
+    $otherPaths = @(Read-Jsonl $fakeLog $openedAt | Where-Object { $_.path -notin '/api/usage', '/api/usage/activity' } | ForEach-Object { "$($_.method) $($_.path)" })
+    Add-Result "P1y 假服务回复里的 yearReview 经真后端到了面板：顶栏$(if ($yearEntry) { '有' } else { '没有' })「2026 年终总结」入口；打开面板以来假服务只收到用量和时长两种路径（其他路径 $($otherPaths.Count) 个）" ($yearEntry -and $otherPaths.Count -eq 0) $otherPaths
     $selectionAt = Get-Date
     $clicked = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $app.Id -WindowName 'Vibe Usage' -Name '30D'
     $ready = Wait-LogLine 'period frame 30D figures=Current activity=True' 5000

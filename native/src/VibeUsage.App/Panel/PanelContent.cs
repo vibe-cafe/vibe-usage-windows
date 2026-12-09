@@ -337,7 +337,7 @@ internal sealed partial class PanelWindow
         content.Children.Add(arrow);
         var chip = new Border { Background = Theme.Chip, Height = 18, CornerRadius = new CornerRadius(9),
             Padding = new Thickness(8, 0, 8, 0), Child = content };
-        var entry = Bare(chip, "year-review", title, model.OpenYearReview);
+        var entry = Bare(chip, "year-review", title, () => _ = model.OpenYearReviewAsync());
         AutomationProperties.SetHelpText(entry, "在浏览器中打开");
         return entry;
     }

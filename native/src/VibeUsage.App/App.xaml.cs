@@ -140,11 +140,30 @@ public partial class ShellApp : Application
         settings?.ThemeChanged();
     }
 
-    private void OnTrayContextMenu(Win32.POINT anchor, bool keyboard)
+    /// <summary>The account check before a tray menu with 「2026 年终总结」 is under way: a second request waits for it.</summary>
+    private bool trayMenuChecking;
+
+    private async void OnTrayContextMenu(Win32.POINT anchor, bool keyboard)
     {
-        if (tray is null || flyout is null || model is null) return;
+        if (tray is null || flyout is null || model is null || trayMenuChecking) return;
         flyout.PrepareForMenu();
-        uint cmd = tray.ShowMenu(anchor, flyout.EdgeAt(anchor), TrayMenu.Items(model.YearReviewYear), defaultId: TrayMenu.Open);
+        // 「2026 年终总结」 only for the account still configured (a local read; the CLI may have changed it
+        // since the reply that switched it on). Without the entry the menu shows at once, as before.
+        int? yearReview = model.YearReviewYear;
+        if (yearReview != null)
+        {
+            trayMenuChecking = true;
+            try
+            {
+                yearReview = await model.RecheckYearReviewAsync();
+            }
+            finally
+            {
+                trayMenuChecking = false;
+            }
+            if (tray is null || flyout is null || quitting) return;
+        }
+        uint cmd = tray.ShowMenu(anchor, flyout.EdgeAt(anchor), TrayMenu.Items(yearReview), defaultId: TrayMenu.Open);
 
         // Dismissed, 打开面板 and 立即同步 hand the foreground back to where it
         // was; 设置 and 退出 don't need it, nor does 打开面板 from the keyboard:
@@ -165,7 +184,8 @@ public partial class ShellApp : Application
                 Quit();
                 break;
             case TrayMenu.YearReview:
-                model.OpenYearReview();
+                // Checked again: the menu may have stayed open while the CLI changed the account.
+                _ = model.OpenYearReviewAsync();
                 break;
         }
     }

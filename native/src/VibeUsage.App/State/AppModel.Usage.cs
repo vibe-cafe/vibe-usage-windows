@@ -385,10 +385,32 @@ internal sealed partial class AppModel
         NotifyChanged(PanelArea.Header);
     }
 
-    /// <summary>The header's 「2026 年终总结」: the page on the configured server, in the default browser.</summary>
-    public void OpenYearReview()
+    /// <summary>
+    /// The entry after checking the account again (<c>get_app_status</c>, local, no network): the tray menu
+    /// can come long after the reply that switched it on, with the shared config changed meanwhile through
+    /// the CLI (another server or key, signed out). A change drops the entry, as an open of the panel would
+    /// (Mac <c>StatusItemMenu</c>, vibe-usage-app#301). No read when there is no entry.
+    /// </summary>
+    public async Task<int?> RecheckYearReviewAsync()
     {
-        if (YearReviewYear is { } year) OpenWeb(YearReviewPath(year));
+        if (YearReviewYear == null) return null;
+        long generation = accountGeneration;
+        await RefreshAccountAsync();
+        if (accountGeneration != generation)
+        {
+            ShellLog.Write("year review: the account changed, entry dropped");
+            NotifyChanged();
+        }
+        return YearReviewYear;
+    }
+
+    /// <summary>
+    /// 「2026 年终总结」 in the header or the tray menu: the page on the configured server, in the default
+    /// browser, once the account is checked again (<see cref="RecheckYearReviewAsync"/>); nothing when it changed.
+    /// </summary>
+    public async Task OpenYearReviewAsync()
+    {
+        if (await RecheckYearReviewAsync() is { } year) OpenWeb(YearReviewPath(year));
     }
 
     /// <summary>The page's path under the server, as the other web links (「网页版」 is <c>usage</c>).</summary>
