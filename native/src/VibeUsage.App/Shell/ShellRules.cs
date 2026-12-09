@@ -64,7 +64,12 @@ public static class TrayMenu
             items.Add((YearReview, $"{year} 年终总结"));
             items.Add((0, null));
         }
-        items.AddRange([(Open, "打开面板"), (0, null), (Sync, "立即同步"), (Settings, "设置"), (0, null), (Quit, "退出")]);
+        items.Add((Open, "打开面板"));
+        items.Add((0, null));
+        items.Add((Sync, "立即同步"));
+        items.Add((Settings, "设置"));
+        items.Add((0, null));
+        items.Add((Quit, "退出"));
         return items;
     }
 }
