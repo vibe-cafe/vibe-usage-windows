@@ -146,7 +146,8 @@ Pump 800
 $fx = [int]($form.Bounds.Left + $form.Bounds.Width / 2); $fy = [int]($form.Bounds.Top + $form.Bounds.Height / 2)
 function Focus-Form { $form.WindowState = 'Normal'; Click $fx $fy; Pump 300; $form.Activate(); Pump 400 }
 
-# The tray menu from the keyboard path (see tray-smoke.ps1 M2k): 1 = 打开面板, 2 = 立即同步, 4 = 退出.
+# The tray menu from the keyboard path (see tray-smoke.ps1 M2k), the item by its command id: 1 = 打开面板,
+# 2 = 立即同步, 4 = 退出. The fake service switches the 年终总结 on, which heads the menu: never count places.
 function Invoke-TrayMenu([int]$Item) {
     Focus-Form
     $trayHost = Find-Window 'VibeUsage.Native.TrayHost'
@@ -154,9 +155,7 @@ function Invoke-TrayMenu([int]$Item) {
     if (-not $app -or $trayHost -eq [IntPtr]::Zero) { Write-Host 'tray menu: app not running'; return }
     [VuNative]::AllowSetForegroundWindow([uint32]$app.Id) | Out-Null
     [VuNative]::PostMessageW($trayHost, 0x8001, [IntPtr]((1050 -shl 16) -bor 1800), [IntPtr]((1 -shl 16) -bor 0x7B)) | Out-Null
-    Pump 1200
-    for ($i = 0; $i -lt $Item; $i++) { Key 0x28 }
-    Key 0x0D
+    if (-not (Select-MenuCommand $app.Id $Item)) { Write-Host "tray menu: could not choose $Item" }
 }
 
 # Quit with 退出, then delete the install folder at once (what an uninstall right after quitting does).

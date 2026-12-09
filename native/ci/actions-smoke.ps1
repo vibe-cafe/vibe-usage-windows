@@ -130,22 +130,20 @@ try {
     if ($trayHost -eq [IntPtr]::Zero) { throw 'No tray host window' }
     [VuNative]::AllowSetForegroundWindow([uint32]$proc.Id) | Out-Null
     [VuNative]::PostMessageW($trayHost, 0x8001, [IntPtr](($ay -shl 16) -bor ($ax -band 0xFFFF)), [IntPtr]((1 -shl 16) -bor 0x7B)) | Out-Null
-    $popup = [IntPtr]::Zero
-    $end = [DateTime]::UtcNow.AddSeconds(5)
-    # A menu window of the app's own that is showing (Windows keeps hidden #32768 windows around).
-    while ($popup -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $end) {
-        Pump 200
-        $found = Find-Window '#32768'
-        if ($found -ne [IntPtr]::Zero -and ([VuNative]::VisibleWindows($proc.Id) -contains $found.ToInt64())) { $popup = $found }
-    }
+    $popup = Wait-AppMenu $proc.Id
     if ($popup -eq [IntPtr]::Zero) { throw 'The tray menu did not open' }
     Pump 400
     Save-Screen (Join-Path $shots 'win-year-review-tray-menu.png')
+    # By command id (TrayMenu): 年终总结 first, then a separator, then 打开面板 …; and the words Narrator reads.
+    $yearPlace = [VuNative]::MenuCommandPlace($popup, 5)
+    $openPlace = [VuNative]::MenuCommandPlace($popup, 1)
+    $quitPlace = [VuNative]::MenuCommandPlace($popup, 4)
     $menuNames = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-window-text.ps1" -Handle $popup.ToInt64() | ForEach-Object { "$_" })
     $items = @($menuNames | Where-Object { $_ -in '2026 年终总结', '打开面板', '立即同步', '设置', '退出' } | Select-Object -Unique)
-    Write-Host "tray menu: $($menuNames -join ' | ')"
+    Write-Host "tray menu: $($menuNames -join ' | ') (年终总结 at $($yearPlace -join '/'), 打开面板 at $($openPlace -join '/'), 退出 at $($quitPlace -join '/'))"
+    if (($yearPlace -join ',') -ne '1,1' -or ($openPlace -join ',') -ne '3,2' -or ($quitPlace -join ',') -ne '8,5') { Key 0x1B; throw 'Tray menu order by command id is not 年终总结, separator, 打开面板 … 退出' }
     if (($items -join ',') -ne '2026 年终总结,打开面板,立即同步,设置,退出') { Key 0x1B; throw "Tray menu items: $($items -join ',')" }
-    Key 0x28; Key 0x0D
+    if (-not (Select-MenuCommand $proc.Id 5)) { throw 'Could not choose 2026 年终总结 in the tray menu' }
     if (-not (Wait-LogLine 'menu: .*command=5$')) { throw 'The tray menu did not take 2026 年终总结' }
     if (-not (Wait-LogLine 'open web usage/2026')) { throw 'The tray menu item did not open usage/2026' }
     Write-Host 'PASS year review in the tray menu'
