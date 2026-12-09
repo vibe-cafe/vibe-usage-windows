@@ -354,11 +354,12 @@ internal sealed partial class AppModel
         waitingForStartupUsage = false;
         foreach (var old in results.Keys.Where(k => k.LocalDay is { } d && d != today).ToArray()) results.Remove(old);
         results[read.Key] = prepared ?? new PeriodResult(read, data);
-        NoteYearReview(data.YearReview);
         errors.Remove(read.Key);
         finishedReads.Add(read.Key);
         if (read.Key == KeyFor(Panel.Range, Now)) shownKey = read.Key;
         if (pendingRead?.Key == read.Key) pendingRead = null;
+        // Last: the header it may redraw then reads the reply's state as taken.
+        NoteYearReview(data.YearReview);
         return true;
     }
 
