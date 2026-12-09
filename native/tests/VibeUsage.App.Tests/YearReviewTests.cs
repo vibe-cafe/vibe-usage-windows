@@ -33,7 +33,7 @@ public class YearReviewTests
         /// <summary>The account <c>get_app_status</c> reports: the configured server, signed in or not.</summary>
         public string Server { get; set; } = "https://example.invalid";
         public bool Configured { get; set; } = true;
-        /// <summary>How <c>get_app_status</c> answers: normally, with an error, or never.</summary>
+        /// <summary>How <c>get_app_status</c> answers: normally, with an error, never, or 400 ms late (with the account as it was when asked).</summary>
         public string Status { get; set; } = "ok";
 
         public List<(string Name, JsonElement Args)> SentSince(int count)
@@ -64,11 +64,15 @@ public class YearReviewTests
             lock (run.Sent) run.Sent.Add((name, args.Clone()));
             if (name == "get_app_status" && run.Status == "fails") throw new BackendException(new("backend", "fixture"));
             if (name == "get_app_status" && run.Status == "hangs") return await new TaskCompletionSource<JsonElement>().Task;
+            // The account as it is when asked, whenever the answer arrives.
+            string server = run.Server;
+            bool configured = run.Configured, late = run.Status == "late";
             var answer = await demo(name, args);
             if (name != "get_app_status") return answer;
+            if (late) await Task.Delay(400);
             var status = JsonNode.Parse(answer.GetRawText())!.AsObject();
-            status["apiUrl"] = run.Server;
-            status["configured"] = run.Configured;
+            status["apiUrl"] = server;
+            status["configured"] = configured;
             using var doc = JsonDocument.Parse(status.ToJsonString());
             return doc.RootElement.Clone();
         };
@@ -274,6 +278,32 @@ public class YearReviewTests
         // Read again: offered again.
         run.Status = "ok";
         Assert.Equal(2026, await run.Model.RecheckYearReviewAsync());
+    }
+
+    /// <summary>
+    /// A check gives up at the limit; meanwhile the CLI moves to another server and a read in time takes it.
+    /// The first read's answer (the old server) arrives later and is dropped, not applied over the new one.
+    /// </summary>
+    [Fact]
+    public async Task AnAnswerAfterTheLimitIsDropped()
+    {
+        using var run = await Start("win-year-review");
+        run.Model.PanelOpening();
+        WaitFor(() => run.Model.YearReviewYear != null);
+        run.Model.YearReviewCheckLimit = TimeSpan.FromMilliseconds(100);
+        run.Status = "late";
+        Assert.Null(await run.Model.RecheckYearReviewAsync());
+
+        run.Status = "ok";
+        run.Server = "https://other.invalid";
+        await run.Model.ReloadStatusAsync();
+        Assert.Equal("https://other.invalid", run.Model.Status!.ApiUrl);
+        Assert.Null(run.Model.YearReviewYear);
+
+        // The late answer for https://example.invalid has arrived by now.
+        await Task.Delay(700);
+        Assert.Equal("https://other.invalid", run.Model.Status!.ApiUrl);
+        Assert.Null(run.Model.YearReviewYear);
     }
 
     [Fact]

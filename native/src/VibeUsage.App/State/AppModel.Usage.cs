@@ -314,16 +314,22 @@ internal sealed partial class AppModel
     /// <returns>Whether the account was read; on a failure the previous one stays.</returns>
     private async Task<bool> RefreshAccountAsync()
     {
+        if (await ReadAccountAsync() is not { } status) return false;
+        ApplyStatus(status);
+        return true;
+    }
+
+    /// <summary>The account as the backend reports it (<c>get_app_status</c>, local), not applied; null when the read failed.</summary>
+    private async Task<AppStatus?> ReadAccountAsync()
+    {
         try
         {
-            var status = await backend.GetAppStatusAsync();
-            ApplyStatus(status);
-            return true;
+            return await backend.GetAppStatusAsync();
         }
         catch (Exception ex)
         {
             ShellLog.Write($"get_app_status failed: {(ex is BackendException b ? b.Code : ex.GetType().Name)}");
-            return false;
+            return null;
         }
     }
 
@@ -403,18 +409,20 @@ internal sealed partial class AppModel
     public async Task<int?> RecheckYearReviewAsync()
     {
         if (YearReviewYear == null) return null;
+        // Read, then apply only an answer in time: one arriving after the limit may be older than a read
+        // taken meanwhile (an open of the panel), so it is dropped, not applied.
+        var read = ReadAccountAsync();
+        if (await Task.WhenAny(read, Task.Delay(YearReviewCheckLimit)) != read || await read is not { } status)
+        {
+            ShellLog.Write("year review: the account check failed or took too long, not offered");
+            return null;
+        }
         long generation = accountGeneration;
-        var check = RefreshAccountAsync();
-        bool read = await Task.WhenAny(check, Task.Delay(YearReviewCheckLimit)) == check && await check;
+        ApplyStatus(status);
         if (accountGeneration != generation)
         {
             ShellLog.Write("year review: the account changed, entry dropped");
             NotifyChanged();
-        }
-        if (!read)
-        {
-            ShellLog.Write("year review: the account check failed or took too long, not offered");
-            return null;
         }
         return YearReviewYear;
     }
