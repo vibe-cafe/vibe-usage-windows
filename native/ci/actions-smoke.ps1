@@ -134,15 +134,15 @@ try {
     if ($popup -eq [IntPtr]::Zero) { throw 'The tray menu did not open' }
     Pump 400
     Save-Screen (Join-Path $shots 'win-year-review-tray-menu.png')
-    # By command id (TrayMenu): 年终总结 first, then a separator, then 打开面板 …; and the words Narrator reads.
+    # By command id (TrayMenu): 年终总结 first, then a separator, then 打开面板 … 退出; and each item's words
+    # as the menu holds them (GetMenuStringW; "" is a separator).
     $yearPlace = [VuNative]::MenuCommandPlace($popup, 5)
     $openPlace = [VuNative]::MenuCommandPlace($popup, 1)
     $quitPlace = [VuNative]::MenuCommandPlace($popup, 4)
-    $menuNames = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-window-text.ps1" -Handle $popup.ToInt64() | ForEach-Object { "$_" })
-    $items = @($menuNames | Where-Object { $_ -in '2026 年终总结', '打开面板', '立即同步', '设置', '退出' } | Select-Object -Unique)
-    Write-Host "tray menu: $($menuNames -join ' | ') (年终总结 at $($yearPlace -join '/'), 打开面板 at $($openPlace -join '/'), 退出 at $($quitPlace -join '/'))"
+    $menuTexts = @([VuNative]::MenuItemTexts($popup))
+    Write-Host "tray menu: [$($menuTexts -join '|')] (年终总结 at $($yearPlace -join '/'), 打开面板 at $($openPlace -join '/'), 退出 at $($quitPlace -join '/'))"
     if (($yearPlace -join ',') -ne '1,1' -or ($openPlace -join ',') -ne '3,2' -or ($quitPlace -join ',') -ne '8,5') { Key 0x1B; throw 'Tray menu order by command id is not 年终总结, separator, 打开面板 … 退出' }
-    if (($items -join ',') -ne '2026 年终总结,打开面板,立即同步,设置,退出') { Key 0x1B; throw "Tray menu items: $($items -join ',')" }
+    if (($menuTexts -join '|') -ne '2026 年终总结||打开面板||立即同步|设置||退出') { Key 0x1B; throw "Tray menu items: [$($menuTexts -join '|')]" }
     if (-not (Select-MenuCommand $proc.Id 5)) { throw 'Could not choose 2026 年终总结 in the tray menu' }
     if (-not (Wait-LogLine 'menu: .*command=5$')) { throw 'The tray menu did not take 2026 年终总结' }
     if (-not (Wait-LogLine 'open web usage/2026')) { throw 'The tray menu item did not open usage/2026' }

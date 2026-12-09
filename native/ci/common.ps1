@@ -80,6 +80,21 @@ public static class VuNative {
         }
         return null;
     }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetMenuStringW(IntPtr menu, uint item, System.Text.StringBuilder text, int max, uint flags);
+    // The words of every item of a showing popup menu window, top to bottom ("" for a separator). Null when
+    // the window has no menu.
+    public static string[] MenuItemTexts(IntPtr popup) {
+        IntPtr menu;
+        if (SendMessageTimeoutW(popup, 0x01E1, IntPtr.Zero, IntPtr.Zero, 0x2, 2000, out menu) == IntPtr.Zero || menu == IntPtr.Zero) return null;
+        int count = GetMenuItemCount(menu);
+        var texts = new string[Math.Max(0, count)];
+        for (int i = 0; i < texts.Length; i++) {
+            var text = new System.Text.StringBuilder(256);
+            GetMenuStringW(menu, (uint)i, text, text.Capacity, 0x400); // MF_BYPOSITION
+            texts[i] = text.ToString();
+        }
+        return texts;
+    }
     public static int[] ClientRectOnScreen(IntPtr h) {
         var origin = new POINT();
         if (!GetClientRect(h, out var r) || !ClientToScreen(h, ref origin)) return null;
