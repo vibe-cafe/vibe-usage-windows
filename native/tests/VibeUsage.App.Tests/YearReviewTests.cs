@@ -33,6 +33,8 @@ public class YearReviewTests
         /// <summary>The account <c>get_app_status</c> reports: the configured server, signed in or not.</summary>
         public string Server { get; set; } = "https://example.invalid";
         public bool Configured { get; set; } = true;
+        /// <summary>How <c>get_app_status</c> answers: normally, with an error, or never.</summary>
+        public string Status { get; set; } = "ok";
 
         public List<(string Name, JsonElement Args)> SentSince(int count)
         {
@@ -60,6 +62,8 @@ public class YearReviewTests
         backend.Respond = async (name, args) =>
         {
             lock (run.Sent) run.Sent.Add((name, args.Clone()));
+            if (name == "get_app_status" && run.Status == "fails") throw new BackendException(new("backend", "fixture"));
+            if (name == "get_app_status" && run.Status == "hangs") return await new TaskCompletionSource<JsonElement>().Task;
             var answer = await demo(name, args);
             if (name != "get_app_status") return answer;
             var status = JsonNode.Parse(answer.GetRawText())!.AsObject();
@@ -219,6 +223,57 @@ public class YearReviewTests
         // A click from a menu built before the change opens nothing.
         await run.Model.OpenYearReviewAsync();
         Assert.DoesNotContain(run.SentSince(before), c => c.Name == "open_external");
+    }
+
+    /// <summary>
+    /// The menu was built with the entry (its check read 2026), then the CLI changed the account while the
+    /// menu stayed open: the click checks again and opens nothing.
+    /// </summary>
+    [Theory]
+    [InlineData("server")]
+    [InlineData("signed-out")]
+    public async Task AClickAfterTheMenuWasBuiltChecksTheAccountAgain(string change)
+    {
+        using var run = await Start("win-year-review");
+        run.Model.PanelOpening();
+        WaitFor(() => run.Model.YearReviewYear != null);
+        Assert.Equal(2026, await run.Model.RecheckYearReviewAsync());
+
+        if (change == "server") run.Server = "https://other.invalid";
+        else run.Configured = false;
+        int before = run.SentCount;
+        await run.Model.OpenYearReviewAsync();
+        Assert.Equal(["get_app_status"], run.SentSince(before).ConvertAll(c => c.Name));
+    }
+
+    /// <summary>
+    /// The account cannot be read (the backend answers with an error, or not within the limit): the tray menu
+    /// leaves the entry out this time and a click opens nothing; the entry stays for the next check.
+    /// </summary>
+    [Theory]
+    [InlineData("fails")]
+    [InlineData("hangs")]
+    public async Task AnAccountCheckThatFailsOffersNothing(string status)
+    {
+        using var run = await Start("win-year-review");
+        run.Model.PanelOpening();
+        WaitFor(() => run.Model.YearReviewYear != null);
+        run.Model.YearReviewCheckLimit = TimeSpan.FromMilliseconds(200);
+        run.Status = status;
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.Null(await run.Model.RecheckYearReviewAsync());
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"the check waited {watch.Elapsed}");
+        Assert.Equal(TrayMenu.Items(null), TrayMenu.Items(await run.Model.RecheckYearReviewAsync()));
+
+        int before = run.SentCount;
+        await run.Model.OpenYearReviewAsync();
+        Assert.Equal(["get_app_status"], run.SentSince(before).ConvertAll(c => c.Name));
+        Assert.Equal(2026, run.Model.YearReviewYear);
+
+        // Read again: offered again.
+        run.Status = "ok";
+        Assert.Equal(2026, await run.Model.RecheckYearReviewAsync());
     }
 
     [Fact]

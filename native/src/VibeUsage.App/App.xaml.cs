@@ -148,7 +148,8 @@ public partial class ShellApp : Application
         if (tray is null || flyout is null || model is null || trayMenuChecking) return;
         flyout.PrepareForMenu();
         // 「2026 年终总结」 only for the account still configured (a local read; the CLI may have changed it
-        // since the reply that switched it on). Without the entry the menu shows at once, as before.
+        // since the reply that switched it on). A failed or slow check (2 s at most) leaves it out this time.
+        // Without the entry the menu shows at once, as before.
         int? yearReview = model.YearReviewYear;
         if (yearReview != null)
         {

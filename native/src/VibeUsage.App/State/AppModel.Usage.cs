@@ -311,16 +311,19 @@ internal sealed partial class AppModel
         account = next;
     }
 
-    private async Task RefreshAccountAsync()
+    /// <returns>Whether the account was read; on a failure the previous one stays.</returns>
+    private async Task<bool> RefreshAccountAsync()
     {
         try
         {
             var status = await backend.GetAppStatusAsync();
             ApplyStatus(status);
+            return true;
         }
         catch (Exception ex)
         {
             ShellLog.Write($"get_app_status failed: {(ex is BackendException b ? b.Code : ex.GetType().Name)}");
+            return false;
         }
     }
 
@@ -386,28 +389,40 @@ internal sealed partial class AppModel
         NotifyChanged(PanelArea.Header);
     }
 
+    /// <summary>How long <see cref="RecheckYearReviewAsync"/> waits for the account: a backend stuck on it must not hold up the tray menu.</summary>
+    public TimeSpan YearReviewCheckLimit { get; set; } = TimeSpan.FromSeconds(2);
+
     /// <summary>
     /// The entry after checking the account again (<c>get_app_status</c>, local, no network): the tray menu
-    /// can come long after the reply that switched it on, with the shared config changed meanwhile through
-    /// the CLI (another server or key, signed out). A change drops the entry, as an open of the panel would
-    /// (Mac <c>StatusItemMenu</c>, vibe-usage-app#301). No read when there is no entry.
+    /// and a click can come long after the reply that switched it on, with the shared config changed
+    /// meanwhile through the CLI (another server or key, signed out). A change drops the entry, as an open
+    /// of the panel would (Mac <c>StatusItemMenu</c>, vibe-usage-app#301). A check that fails or takes
+    /// longer than <see cref="YearReviewCheckLimit"/> offers nothing this time (the entry itself stays for
+    /// the next check). No read when there is no entry.
     /// </summary>
     public async Task<int?> RecheckYearReviewAsync()
     {
         if (YearReviewYear == null) return null;
         long generation = accountGeneration;
-        await RefreshAccountAsync();
+        var check = RefreshAccountAsync();
+        bool read = await Task.WhenAny(check, Task.Delay(YearReviewCheckLimit)) == check && await check;
         if (accountGeneration != generation)
         {
             ShellLog.Write("year review: the account changed, entry dropped");
             NotifyChanged();
+        }
+        if (!read)
+        {
+            ShellLog.Write("year review: the account check failed or took too long, not offered");
+            return null;
         }
         return YearReviewYear;
     }
 
     /// <summary>
     /// 「2026 年终总结」 in the header or the tray menu: the page on the configured server, in the default
-    /// browser, once the account is checked again (<see cref="RecheckYearReviewAsync"/>); nothing when it changed.
+    /// browser, once the account is checked again (<see cref="RecheckYearReviewAsync"/>); nothing when it
+    /// changed or could not be checked.
     /// </summary>
     public async Task OpenYearReviewAsync()
     {
