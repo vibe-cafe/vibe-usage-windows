@@ -161,6 +161,10 @@ internal sealed partial class PanelWindow
         scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
         cards.Padding = new Thickness(16);
         cards.Spacing = model.IsConfigured ? 14 : 16;
+        // At its own height, not stretched to the middle's: signed out the panel follows the cards
+        // (ClassicSizing), and a stack stretched to the old height would not report getting shorter
+        // (the code going away, a failure). The panel's background is the root's, so nothing shows.
+        cards.VerticalAlignment = VerticalAlignment.Top;
         headerHost.Children.Add(Vertical(0, ClassicHeader(), ClassicDivider()));
         // Signed out there is no footer, as on the Mac (ClassicSizing).
         if (ClassicSizing.ShowsFooter(model.IsConfigured)) footerHost.Children.Add(ClassicFooterBand());

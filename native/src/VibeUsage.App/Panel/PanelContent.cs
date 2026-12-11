@@ -61,6 +61,7 @@ internal sealed partial class PanelWindow
             editingClassicDates = false;
             cards.Padding = new Thickness(Theme.CardInset, 0, Theme.CardInset, 0);
             cards.Spacing = Theme.CardSpacing;
+            cards.VerticalAlignment = VerticalAlignment.Stretch;
             root.Background = Theme.Solid(Theme.Panel);
             scroller.VerticalScrollBarVisibility = ScrollBarVisibility.Auto;
             scroller.ChangeView(null, 0, null, true);
