@@ -318,7 +318,10 @@ internal sealed partial class PanelWindow
         web.IsEnabled = rank.IsEnabled = !string.IsNullOrEmpty(model.Status?.ApiUrl);
         var row = Split(title, Across(6, web, rank, ClassicButton("设置", "settings",
             () => SettingsRequested?.Invoke(SettingsDestination.Default), Classic.SecondaryText, Classic.SettingsButton)));
-        row.Padding = new Thickness(16, 12, 16, 8);
+        // Centred between the window's top edge and the rule, as Mac PopoverView.headerBar after
+        // vibe-usage-app#302 (10 and 10, not the frozen panel's pt-3 pb-2): the same 20 in all,
+        // so the header and the scrolling middle keep their heights.
+        row.Padding = new Thickness(16, 10, 16, 10);
         return row;
     }
 
@@ -345,6 +348,7 @@ internal sealed partial class PanelWindow
         classicSyncMark = (busy, failed);
         classicFooterRefresh = refresh;
         var row = Split(classicSyncLine, Across(12, refresh, ActionButton("关闭", Icons.Power, "quit", QuitFromFooter)));
+        // Already centred between the rule and the window's bottom edge, 31 in all, as Mac's after #302.
         row.Padding = new Thickness(16, 8, 16, 8);
         return row;
     }
