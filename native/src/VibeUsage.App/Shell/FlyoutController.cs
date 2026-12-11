@@ -42,14 +42,14 @@ namespace VibeUsage.App.Shell;
 ///    the hooks, even before the open began), closes then, still cloaked.
 /// 5. The click that opened the panel can still land on the taskbar or the
 ///    「^」 overflow; <see cref="DismissPolicy"/> gives it a short grace.
-/// 6. Click race on the icon: <see cref="TrayToggleGate"/>.
+/// 6. Click race on the icon, and a double-click leaving the panel open: <see cref="TrayToggleGate"/>.
 /// </summary>
 internal sealed partial class FlyoutController : IDisposable
 {
     private readonly PanelWindow panel;
     private readonly TrayIcon tray;
     private readonly LaunchOptions options;
-    private readonly TrayToggleGate gate = new();
+    private readonly TrayToggleGate gate = new(() => Win32.GetDoubleClickTime());
     private readonly Win32.WinEventProc foregroundProc; // must stay referenced: native code calls them
     private readonly Win32.WinEventProc shellProc;
     private readonly Win32.WinEventProc appProc;
@@ -135,7 +135,8 @@ internal sealed partial class FlyoutController : IDisposable
         panel.ContentHeightChanged += OnContentHeightChanged;
         panel.DetailsToggled += OnDetailsToggled;
         tray.Selected += OnTraySelected;
-        tray.LeftButtonDown += () => gate.OnButtonDown(Now, visible, visible ? null : CursorOnIcon("press"));
+        tray.DoubleClicked += OnTrayDoubleClicked;
+        tray.LeftButtonDown += OnTrayPressed;
     }
 
     /// <summary>
@@ -200,6 +201,20 @@ internal sealed partial class FlyoutController : IDisposable
                 Hide("tray-click");
                 break;
         }
+    }
+
+    private void OnTrayPressed()
+    {
+        ShellLog.Write($"tray press visible={visible}");
+        gate.OnButtonDown(Now, visible, visible ? null : CursorOnIcon("press"));
+    }
+
+    /// <summary>A double-click's second press: the panel ends open (<see cref="TrayToggleGate.OnDoubleClick"/>).</summary>
+    private void OnTrayDoubleClicked(Win32.POINT at)
+    {
+        var decision = gate.OnDoubleClick(Now, visible);
+        ShellLog.Write($"tray double-click anchor={at} visible={visible} -> {decision}");
+        if (decision == TrayToggleGate.Decision.Open) Show(at, OpenSource.TrayMouse);
     }
 
     /// <summary>Right-click: the panel closes and the menu opens, like system flyouts.</summary>
@@ -504,14 +519,22 @@ internal sealed partial class FlyoutController : IDisposable
     public void Hide(string reason, string? autoCloseWindow = null)
     {
         if (!visible) return;
+        bool? cursorOnIcon = autoCloseWindow != null ? CursorOnIcon("auto-close") : false;
+        if (!visible) return; // the icon query waits on Explorer, and another close can run meanwhile
+        bool fromTaskbar = autoCloseWindow != null && DismissPolicy.IsTaskbarOrOverflow(autoCloseWindow);
+        if (fromTaskbar && gate.HoldsOpen(Now, cursorOnIcon))
+        {
+            // Maybe a double-click's second press, or one reported late after a double-click.
+            ShellLog.Write($"{reason} {Now - shownAt}ms after opening, a press on the icon held for a double-click: staying open");
+            return;
+        }
         visible = false;
         stallWatch.Stop();
         openPhase = "closed";
         bool cloaked = pendingReveal != null;
         CancelPendingReveal();
         RemoveHooks();
-        bool? cursorOnIcon = autoCloseWindow != null ? CursorOnIcon("auto-close") : false;
-        if (autoCloseWindow != null) gate.OnAutoClose(Now, cursorOnIcon, DismissPolicy.IsTaskbarOrOverflow(autoCloseWindow));
+        if (autoCloseWindow != null) gate.OnAutoClose(Now, cursorOnIcon, fromTaskbar);
         else gate.Reset();
         bool animate = !cloaked && Win32.AnimationsEnabled;
         ShellLog.Write($"hide reason={reason} auto={autoCloseWindow != null} cursorOnIcon={cursorOnIcon} openFor={Now - shownAt}ms animations={animate}");

@@ -32,6 +32,11 @@ function Wait-OpeningBaseline {
     return $false
 }
 
+# F4-F6 reopen as soon as the last close is hidden, a few hundred ms after its press on the same spot:
+# Explorer reports that press as a double-click (WM_LBUTTONDBLCLK), which opens (TrayToggleGate). The
+# quick close after it is a single click again (a new pair starts after a double-click), which closes.
+# Shortening the double-click time while running (SPI_SETDOUBLECLICKTIME) does not reach Explorer's tray
+# (tried on CI 2026-12-11), so the steps rely on that order; DC in tray-smoke.ps1 covers double-clicks.
 $animations = Get-ClientAnimations
 $settled = $null
 $sampledFade = $false
