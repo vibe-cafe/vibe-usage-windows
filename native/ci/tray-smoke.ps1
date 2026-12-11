@@ -420,8 +420,9 @@ Add-Result 'D 按住图标 0.9 秒再松开：收起不重开' ((-not (Any $l 's
 
 # DC: a double-click on the icon leaves the panel open, from closed and from open (as in the Tauri app;
 # 0.9.0 toggled on each release and closed it again). Two clicks on one spot, the second press about
-# 150 ms after the first, within the system's double-click time. The tray lines show the order in which
-# Explorer reported the presses and releases.
+# 150 ms after the first, within the system's double-click time. Judged on the panel's window and the
+# opens and closes logged; the tray lines show the order in which Explorer reported the presses
+# (tray press / tray double-click, logged since the fix) and releases (tray select).
 function Double-Click([int]$X, [int]$Y) {
     Move-Cursor $X $Y
     Pump 120
@@ -438,20 +439,26 @@ Pump 1000
 New-LogLines | Out-Null
 Double-Click $ix $iy
 Pump 1500
+$up = Panel-Up
 $l = New-LogLines
 $shows = Count $l 'show source=TrayMouse'; $hides = Count $l 'hide reason='
-Add-Result "DC 面板关着时双击图标：打开并停留（开 $shows 次 / 关 $hides 次，系统双击时间 $doubleClickMs ms）" (
-    (Panel-Up) -and $shows -eq 1 -and $hides -eq 0 -and (Any $l 'tray double-click')) (Tray-Lines $l)
+Add-Result "DC 面板关着时双击图标：打开并停留（最后开着=$up，开 $shows 次 / 关 $hides 次，系统双击时间 $doubleClickMs ms）" (
+    $up -and $shows -eq 1 -and $hides -eq 0) (Tray-Lines $l)
 Save-Screen (Join-Path $OutDir "$Tag-dblclick-open.png")
+if (-not $up) { Click $ix $iy; Pump 1500 } # DC2 starts from an open panel
 New-LogLines | Out-Null
 Double-Click $ix $iy
 Pump 1500
-$l = New-LogLines
-Add-Result 'DC2 面板开着时双击图标：最后仍开着' ((Panel-Up) -and (Any $l 'tray double-click')) (Tray-Lines $l)
+$up = Panel-Up
+Add-Result "DC2 面板开着时双击图标：最后仍开着（最后开着=$up）" $up (Tray-Lines (New-LogLines))
+if (-not $up) { Click $ix $iy; Pump 1500 }
+New-LogLines | Out-Null
 Click $ix $iy
 Pump 1500
+$up = Panel-Up
 $l = New-LogLines
-Add-Result "DC3 双击之后单击图标：照常收起" ((-not (Panel-Up)) -and (Any $l 'hide reason=')) (Tray-Lines $l)
+Add-Result "DC3 双击之后单击图标：照常收起（最后开着=$up）" ((-not $up) -and (Any $l 'hide reason=')) (Tray-Lines $l)
+if ($up) { Click $ix $iy; Pump 1500 } # F starts from a closed panel
 
 # F4-F6 close on the first frame eligible for the ink check and reopen.
 Add-Type -Path "$PSScriptRoot/PanelHostEdges.cs","$PSScriptRoot/PanelFrameProbe.cs","$PSScriptRoot/PanelFrameSampler.cs" -ReferencedAssemblies @(
@@ -873,10 +880,11 @@ if ($ic) {
     New-LogLines | Out-Null
     Double-Click $ic[0] $ic[1]
     Pump 1500
+    $up = Panel-Up
     $l = New-LogLines
     $shows = Count $l 'show source=TrayMouse'; $hides = Count $l 'hide reason='
-    Add-Result "DC 经典面板关着时双击图标：打开并停留（开 $shows 次 / 关 $hides 次）" (
-        (Panel-Up) -and $shows -eq 1 -and $hides -eq 0 -and (Any $l 'tray double-click')) (Tray-Lines $l)
+    Add-Result "DC 经典面板关着时双击图标：打开并停留（最后开着=$up，开 $shows 次 / 关 $hides 次）" (
+        $up -and $shows -eq 1 -and $hides -eq 0) (Tray-Lines $l)
     Save-Screen (Join-Path $OutDir "$Tag-classic-dblclick-open.png")
 } else {
     Add-Result 'DC 经典面板双击图标（拿不到托盘图标位置）' $false (New-LogLines)
