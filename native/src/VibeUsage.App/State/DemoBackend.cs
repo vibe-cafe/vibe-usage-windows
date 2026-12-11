@@ -81,6 +81,8 @@ internal sealed class DemoData
     private JsonElement? cachedUsage;
     private int linkStarts, installStarts, refreshesDone, usageResyncs;
     private bool autoSyncStarted;
+    /// <summary>136j-land: the account read after the success is answered 1.5 s late.</summary>
+    private bool slowAccount;
     private readonly TaskCompletionSource<JsonElement> delayedCode = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public DemoData(DemoScenario scenario, DateTimeOffset now, DemoSettingsScene? settings = null)
@@ -138,6 +140,11 @@ internal sealed class DemoData
     /// </summary>
     public Task<JsonElement> AnswerAsync(FakeBackend fake, string name, JsonElement args)
     {
+        if (scene.Id == "136j-land")
+        {
+            if (name == "start_device_link") _ = LandAfterCode(fake);
+            else if (name == "get_app_status" && TakeSlowAccount()) return AnswerLater(fake, name, args, 1500);
+        }
         if (name == "start_device_link" && scene.Id == "136j")
         {
             switch (++linkStarts)
@@ -392,6 +399,38 @@ internal sealed class DemoData
         var element = Element(json);
         parser.Respond = (_, _) => Task.FromResult(element);
         return read(parser).GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// 136j-land: the code shows, 2.5 s later the browser confirms (linked, the success event), and the
+    /// account read that follows is answered 1.5 s late, as a slow get_app_status. The panel must go from
+    /// the code straight to the dashboard (AppModel.LandLinkAsync).
+    /// </summary>
+    private async Task LandAfterCode(FakeBackend fake)
+    {
+        await Task.Delay(2500).ConfigureAwait(false);
+        lock (gate)
+        {
+            linked = true;
+            slowAccount = true;
+        }
+        PublishSafe(fake, new BackendEvent.DeviceLink(new DeviceLinkState("success")));
+    }
+
+    private bool TakeSlowAccount()
+    {
+        lock (gate)
+        {
+            bool slow = slowAccount;
+            slowAccount = false;
+            return slow;
+        }
+    }
+
+    private async Task<JsonElement> AnswerLater(FakeBackend fake, string name, JsonElement args, int ms)
+    {
+        await Task.Delay(ms).ConfigureAwait(false);
+        return Answer(fake, name, args);
     }
 
     private async Task FinishSync(FakeBackend fake)

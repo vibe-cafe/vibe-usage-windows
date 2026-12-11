@@ -11,6 +11,8 @@ internal sealed partial class AppModel
     // Each attempt owns its event subscription. The ABI drops queued deliveries
     // to a detached subscription; Rust drops poll results after cancellation.
     private IDisposable? linkAttempt;
+    /// <summary>The attempt whose success waits for the account read (<see cref="LandLinkAsync"/>).</summary>
+    private IDisposable? landingLink;
     private Task<bool> cancellingLink = Task.FromResult(true);
     public bool Linking => linkAttempt != null;
     public string? LinkCode { get; private set; }
@@ -25,9 +27,9 @@ internal sealed partial class AppModel
         IDisposable? attempt = null;
         attempt = backend.Subscribe(e =>
         {
-            if (linkAttempt != attempt || e is not BackendEvent.DeviceLink link) return;
-            EndLink(link.Value.Status == "success" ? null : SettingsRules.RelinkError(link.Value));
-            if (link.Value.Status == "success") _ = ReadAfterLinkAsync();
+            if (linkAttempt != attempt || landingLink == attempt || e is not BackendEvent.DeviceLink link) return;
+            if (link.Value.Status == "success") _ = LandLinkAsync(attempt!);
+            else EndLink(SettingsRules.RelinkError(link.Value));
         });
         linkAttempt = attempt;
         Set(() => { LinkCode = null; LinkError = null; });
@@ -42,10 +44,22 @@ internal sealed partial class AppModel
         }
     }
 
-    private async Task ReadAfterLinkAsync()
+    /// <summary>
+    /// A success: the account is read again before the code goes, and both change in one
+    /// notification, so the panels go from the code straight to the dashboard. Ending the attempt
+    /// first, as until 2026-12-12, drew the idle sign-in in between while the account was being
+    /// read, and the classic panel, as tall as that content signed out, shrank to it before
+    /// growing to 620.
+    /// </summary>
+    private async Task LandLinkAsync(IDisposable attempt)
     {
-        await ReloadStatusAsync();
-        if (!disposed && IsConfigured) ReadUsage(SelectionRead());
+        landingLink = attempt;
+        try { await RefreshAccountAsync(); }
+        finally { if (landingLink == attempt) landingLink = null; }
+        if (disposed) return;
+        if (linkAttempt == attempt) EndLink(null);
+        else NotifyChanged(); // cancelled meanwhile: the account may still have changed
+        if (IsConfigured) ReadUsage(SelectionRead());
     }
 
     private void EndLink(string? error)
