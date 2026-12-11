@@ -52,7 +52,7 @@ internal sealed partial class TrayIcon : IDisposable
     public event Action<Win32.POINT, bool>? Selected;   // anchor, keyboard
     public event Action<Win32.POINT, bool>? ContextMenuRequested; // anchor, keyboard
     public event Action? LeftButtonDown;
-    /// <summary>The second press of a double-click on the icon (WM_LBUTTONDBLCLK); its release still comes as NIN_SELECT.</summary>
+    /// <summary>The second press of a double-click on the icon (WM_LBUTTONDBLCLK); the second click still brings a NIN_SELECT (see <see cref="TrayToggleGate"/>).</summary>
     public event Action<Win32.POINT>? DoubleClicked;
     public event Action<bool>? OpenRequested;           // activate
     public event Action? QuitRequested;

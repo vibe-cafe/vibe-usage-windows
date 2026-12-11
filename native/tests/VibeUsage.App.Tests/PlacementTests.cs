@@ -275,7 +275,7 @@ public class TrayToggleGateTests
     private const TrayToggleGate.Decision Swallow = TrayToggleGate.Decision.Swallow;
     private const TrayToggleGate.Decision KeepOpen = TrayToggleGate.Decision.KeepOpen;
 
-    /// <summary>A click on the closed panel: press at 10 000, release (NIN_SELECT) at 10 080.</summary>
+    /// <summary>A click on the closed panel: press at 10 000, its NIN_SELECT at 10 080 (with the press on Server 2025, the release elsewhere).</summary>
     private static TrayToggleGate Opened(long doubleClickMs = 500)
     {
         var g = new TrayToggleGate(() => doubleClickMs);
@@ -291,10 +291,10 @@ public class TrayToggleGateTests
     }
 
     /// <summary>
-    /// After <see cref="Opened"/>, a second press and its release from 10 600, events in
+    /// After <see cref="Opened"/>, a second click from 10 600, events in
     /// <paramref name="order"/>: 'c' the taskbar's capture or focus for the press (the controller
     /// closes the panel unless <see cref="TrayToggleGate.HoldsOpen"/>), 'C' the same with the pointer
-    /// reported off the icon (a touch), 'd' WM_LBUTTONDBLCLK, 's' the release's NIN_SELECT.
+    /// reported off the icon (a touch), 'd' WM_LBUTTONDBLCLK, 's' the second click's NIN_SELECT.
     /// Returns whether the panel ends open.
     /// </summary>
     private static bool SecondPress(string order, long doubleClickMs)
@@ -335,8 +335,8 @@ public class TrayToggleGateTests
     }
 
     [Theory]
-    // Every order of the taskbar's close (c), the double-click (d) and its release (s). The close
-    // is an accessibility event, queued: it can come after the release (dsc, sdc). At 500 ms the
+    // Every order of the taskbar's close (c), the double-click (d) and its NIN_SELECT (s). The close
+    // is an accessibility event, queued: it can come after the others (dsc, sdc). At 500 ms the
     // second press is past the double-click time from the first (Windows still reported a
     // double-click); at 900 ms (a slow setting) it comes after DismissPolicy's opening grace.
     [InlineData("cds", 500)]
@@ -352,7 +352,7 @@ public class TrayToggleGateTests
     [InlineData("scd", 900)]
     [InlineData("sdc", 900)]
     [InlineData("ds", 500)]
-    [InlineData("d", 500)]   // no NIN_SELECT for the second release
+    [InlineData("d", 500)]   // no NIN_SELECT for the second click
     [InlineData("dc", 500)]
     [InlineData("Cds", 900)] // the close got through (pointer off the icon): the double-click reopens
     [InlineData("dCs", 900)]
@@ -374,7 +374,7 @@ public class TrayToggleGateTests
     [Fact]
     public void DoubleClickOnAnOpenPanelLeavesItOpen()
     {
-        // The first press closes it and its release is swallowed; the second press opens it again.
+        // The first press closes it and its NIN_SELECT is swallowed; the second press opens it again.
         var g = new TrayToggleGate();
         g.OnButtonDown(10_000, panelVisible: true, cursorOnIcon: null);
         g.OnAutoClose(10_010, cursorOnIcon: true, fromTaskbar: true);
@@ -401,7 +401,7 @@ public class TrayToggleGateTests
         var g = Opened();
         g.OnDoubleClick(10_200, true);
         g.OnSelect(10_280, true, false);
-        // A new click 0.7 s later: its press ends the hold, the taskbar's close goes through and its release is swallowed.
+        // A new click 0.7 s later: its press ends the hold, the taskbar's close goes through and its NIN_SELECT is swallowed.
         g.OnButtonDown(10_900, panelVisible: true, cursorOnIcon: null);
         Assert.False(g.HoldsOpen(10_905, cursorOnIcon: true));
         g.OnAutoClose(10_905, cursorOnIcon: true, fromTaskbar: true);
@@ -416,7 +416,7 @@ public class TrayToggleGateTests
         g.OnSelect(10_280, true, false);
         Assert.True(g.HoldsOpen(10_900, cursorOnIcon: true)); // the new click's close, before its press: held
         g.OnButtonDown(10_905, panelVisible: true, cursorOnIcon: null);
-        Assert.Equal(Close, g.OnSelect(10_980, true, false)); // its release closes
+        Assert.Equal(Close, g.OnSelect(10_980, true, false)); // its NIN_SELECT closes
     }
 
     [Fact]

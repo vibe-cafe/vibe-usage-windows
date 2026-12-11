@@ -421,8 +421,10 @@ Add-Result 'D 按住图标 0.9 秒再松开：收起不重开' ((-not (Any $l 's
 # DC: a double-click on the icon leaves the panel open, from closed and from open (as in the Tauri app;
 # 0.9.0 toggled on each release and closed it again). Two clicks on one spot, the second press about
 # 150 ms after the first, within the system's double-click time. Judged on the panel's window and the
-# opens and closes logged; the tray lines show the order in which Explorer reported the presses
-# (tray press / tray double-click, logged since the fix) and releases (tray select).
+# opens and closes logged; the tray lines show the order in which Explorer reported each press
+# (tray press / tray double-click, logged since the fix) and click (tray select). DC3 clicks within
+# the 1.5 s the panel is held after a double-click: its own close is held (staying open), its
+# NIN_SELECT closes the panel.
 function Double-Click([int]$X, [int]$Y) {
     Move-Cursor $X $Y
     Pump 120
@@ -448,7 +450,7 @@ Save-Screen (Join-Path $OutDir "$Tag-dblclick-open.png")
 if (-not $up) { Click $ix $iy; Pump 1500 } # DC2 starts from an open panel
 New-LogLines | Out-Null
 Double-Click $ix $iy
-Pump 1500
+Pump 600
 $up = Panel-Up
 Add-Result "DC2 面板开着时双击图标：最后仍开着（最后开着=$up）" $up (Tray-Lines (New-LogLines))
 if (-not $up) { Click $ix $iy; Pump 1500 }
@@ -457,7 +459,7 @@ Click $ix $iy
 Pump 1500
 $up = Panel-Up
 $l = New-LogLines
-Add-Result "DC3 双击之后单击图标：照常收起（最后开着=$up）" ((-not $up) -and (Any $l 'hide reason=')) (Tray-Lines $l)
+Add-Result "DC3 双击后马上单击图标：照常收起（最后开着=$up）" ((-not $up) -and (Any $l 'hide reason=')) (Tray-Lines $l)
 if ($up) { Click $ix $iy; Pump 1500 } # F starts from a closed panel
 
 # F4-F6 close on the first frame eligible for the ink check and reopen.

@@ -524,8 +524,8 @@ internal sealed partial class FlyoutController : IDisposable
         bool fromTaskbar = autoCloseWindow != null && DismissPolicy.IsTaskbarOrOverflow(autoCloseWindow);
         if (fromTaskbar && gate.HoldsOpen(Now, cursorOnIcon))
         {
-            // Maybe a double-click's second press: its release decides.
-            ShellLog.Write($"{reason} {Now - shownAt}ms after opening, a press on the icon within the double-click time: staying open");
+            // Maybe a double-click's second press, or one reported late after a double-click.
+            ShellLog.Write($"{reason} {Now - shownAt}ms after opening, a press on the icon held for a double-click: staying open");
             return;
         }
         visible = false;
