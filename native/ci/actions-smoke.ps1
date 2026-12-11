@@ -56,8 +56,9 @@ function Expect-Panel([string]$Scene, [string[]]$Names, [string[]]$Absent = @(),
 
 # The classic panel signed out (Mac ClassicPanelSizing, vibe-usage-app#304): at every step of 136j's
 # sign-in it is as tall as its content, with no footer, and the edge against the taskbar stays; the link
-# makes it the 620 DIP dashboard with its footer, and a reset in Settings while it shows (pinned) takes it
-# back. Problems are gathered and reported at the end, so every step leaves its picture and its controls
+# makes it the 620 DIP dashboard with its footer, and after a reset in Settings the next open is signed out
+# again. Getting shorter while it shows (the code going away on 取消 or a failure) is followed as growing is.
+# Problems are gathered and reported at the end, so every step leaves its picture and its controls
 # (classic-*.png, classic-*.uia.txt).
 $classicProblems = New-Object System.Collections.Generic.List[string]
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen
@@ -85,7 +86,8 @@ function Wait-SettledRect([int]$TimeoutMs = 4000) {
     } while ([DateTime]::UtcNow -lt $end)
     return $last
 }
-function Classic-Step([string]$Scene, [string[]]$Names, [bool]$Linked) {
+# With -SameHeightAs, the panel must be that tall again (the idle signed-out height after 取消 or a reset).
+function Classic-Step([string]$Scene, [string[]]$Names, [bool]$Linked, [long]$SameHeightAs = 0) {
     $n = Wait-SettledRect
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $proc.Id -OutFile $elements
     if ($LASTEXITCODE -ne 0) { throw 'Could not read panel controls' }
@@ -118,7 +120,9 @@ function Classic-Step([string]$Scene, [string[]]$Names, [bool]$Linked) {
         if ($n[4] -ge $dashboard) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, as tall as the dashboard ($dashboard)") }
         # The sign-in box's 12 DIP padding and border and the cards' 16 DIP under the last control: about 29 DIP.
         if ($below -gt [math]::Ceiling(40 * $s)) { $classicProblems.Add("${Scene}: signed out, $below px of empty panel under the last control") }
+        if ($SameHeightAs -gt 0 -and $n[4] -ne $SameHeightAs) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, not the idle $SameHeightAs") }
     }
+    return [long]$n[4]
 }
 function Invoke-Settings([string]$Name) {
     $end = [DateTime]::UtcNow.AddSeconds(8)
@@ -155,7 +159,7 @@ try {
     New-LogLines | Out-Null
     $proc = Open-Scene '136j' @('--test-style=classic')
     $opened = @(New-LogLines)
-    Classic-Step 'classic-signed-out' @('登录并链接数据') $false
+    $idle = @(Classic-Step 'classic-signed-out' @('登录并链接数据') $false)[-1]
     # The keyboard: a start activates the panel and puts it on 详情 (FocusFirst), as before; Tab from there
     # reaches 登录并链接数据, which is now the last control (no footer after it). (#191, Enter on the tray icon
     # not activating the panel on some systems, is about the open, not the panel, and stays as it is.)
@@ -178,21 +182,27 @@ try {
     Write-Host "classic signed out, Tab from 详情: $($trail -join ' → ')"
     if (-not $onLink) { $classicProblems.Add("classic-signed-out: Tab from 详情 did not reach 登录并链接数据 ($($trail -join ' → '))") }
     Press '登录并链接数据'
-    Classic-Step 'classic-waiting' @('等待浏览器确认…', '取消，重新开始') $false
+    Classic-Step 'classic-waiting' @('等待浏览器确认…', '取消，重新开始') $false | Out-Null
     Press '取消，重新开始'
     Press '登录并链接数据'
-    Classic-Step 'classic-code' @('请确认浏览器中显示的验证码与下方一致', 'WDJB-MJHT', '取消，重新开始') $false
+    Classic-Step 'classic-code' @('请确认浏览器中显示的验证码与下方一致', 'WDJB-MJHT', '取消，重新开始') $false | Out-Null
+    # Shorter while it shows: 取消 takes the code away, back to the idle height.
     Press '取消，重新开始'
+    Classic-Step 'classic-cancelled' @('登录并链接数据') $false $idle | Out-Null
     Press '登录并链接数据'
-    Classic-Step 'classic-failed' @('验证码已过期，请重新登录。', '登录并链接数据') $false
+    Classic-Step 'classic-failed' @('验证码已过期，请重新登录。', '登录并链接数据') $false | Out-Null
     Press '登录并链接数据'
-    Classic-Step 'classic-linked' @('详情', '排行榜', '设置') $true
-    # Signing out while it shows: Settings → 数据同步 → 重置… → 重置, the pinned panel staying up beside it.
+    Classic-Step 'classic-linked' @('详情', '排行榜', '设置') $true | Out-Null
+    # Signing out: Settings → 数据同步 → 重置… → 重置. 「设置」 puts the panel away (pinned or not), so a start of
+    # the exe opens it again, signed out.
     Press '设置'
     Invoke-Settings '数据同步'
     Invoke-Settings '重置…'
     Invoke-Settings '重置'
-    Classic-Step 'classic-reset' @('登录并链接数据') $false
+    New-LogLines | Out-Null
+    Start-App @('--fake-backend', "--test-log-dir=$logDir") | Out-Null
+    if (-not (Wait-NewLogLines @('show source=Relaunch'))) { throw 'A start after the reset did not open the panel' }
+    Classic-Step 'classic-reset' @('登录并链接数据') $false $idle | Out-Null
     if ($classicProblems.Count -eq 0) { Write-Host 'PASS classic panel signed out: its own height, no footer, the taskbar edge kept' }
 
     Move-Cursor 0 0
