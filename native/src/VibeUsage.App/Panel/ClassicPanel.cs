@@ -162,7 +162,8 @@ internal sealed partial class PanelWindow
         cards.Padding = new Thickness(16);
         cards.Spacing = model.IsConfigured ? 14 : 16;
         headerHost.Children.Add(Vertical(0, ClassicHeader(), ClassicDivider()));
-        footerHost.Children.Add(Vertical(0, ClassicDivider(), ClassicFooter()));
+        // Signed out there is no footer, as on the Mac (ClassicSizing).
+        if (ClassicSizing.ShowsFooter(model.IsConfigured)) footerHost.Children.Add(ClassicFooterBand());
         classicBanner = StylePreference.InviteBannerEnabled && model.Style.Invite ? StyleBanner(true) : null;
         if (classicBanner != null) cards.Children.Add(classicBanner);
         if (ClassicAlert() is { } alert) cards.Children.Add(alert);
@@ -325,6 +326,9 @@ internal sealed partial class PanelWindow
         return row;
     }
 
+    /// <summary>The footer with its rule above, signed in only (<see cref="ClassicSizing.ShowsFooter"/>).</summary>
+    private StackPanel ClassicFooterBand() => Vertical(0, ClassicDivider(), ClassicFooter());
+
     private Grid ClassicFooter()
     {
         bool busy = model.IsConfigured && model.Sync.Status == "syncing";
@@ -462,6 +466,12 @@ internal sealed partial class PanelWindow
     /// <summary>The classic footer in place: its words, its mark when the state changed, whether 「更新数据」 waits.</summary>
     private void RefreshClassicFooter()
     {
+        // Signed out there is no footer to change (ClassicSizing); one left from before goes.
+        if (!ClassicSizing.ShowsFooter(model.IsConfigured))
+        {
+            if (footerHost.Children.Count > 0) RenderFooter();
+            return;
+        }
         if (classicSyncText is not { } text || classicSyncLine is not { } line || classicFooterRefresh is not { } refresh)
         {
             RenderFooter();

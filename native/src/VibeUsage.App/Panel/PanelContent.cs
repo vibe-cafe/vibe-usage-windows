@@ -622,7 +622,8 @@ internal sealed partial class PanelWindow
         bool previousKeyboard = focusByKeyboard, had = HasFocusWithin(footerHost);
         buildingFixedControls = true;
         footerHost.Children.Clear();
-        footerHost.Children.Add(model.Classic ? Vertical(0, ClassicDivider(), ClassicFooter()) : Footer());
+        if (!model.Classic) footerHost.Children.Add(Footer());
+        else if (ClassicSizing.ShowsFooter(model.IsConfigured)) footerHost.Children.Add(ClassicFooterBand());
         buildingFixedControls = false;
         if (had) RestoreFocus(previousKey, previousKeyboard);
     }

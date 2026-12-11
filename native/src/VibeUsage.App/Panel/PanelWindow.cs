@@ -151,18 +151,27 @@ internal sealed partial class PanelWindow : Window
 
     // -- window behaviour ---------------------------------------------------------------------
 
-    /// <summary>Natural height of the whole panel at the fixed width, in DIPs.</summary>
+    /// <summary>
+    /// Natural height of the whole panel at the fixed width, in DIPs. The classic dashboard is
+    /// 620; signed out, the classic panel is as tall as its content (<see cref="ClassicSizing"/>).
+    /// </summary>
     public double MeasureDesiredHeightDip()
     {
-        if (model.Classic) return 620;
-        root.Measure(new Windows.Foundation.Size(WidthDip, double.PositiveInfinity));
-        double height = root.DesiredSize.Height;
+        if (model.Classic) return ClassicSizing.HeightDip(model.IsConfigured, MeasureRootDip);
+        double height = MeasureRootDip();
         // The box folding away still sits in 近期消耗 until the animation ends (its margin included).
         if (retainDetails && !model.Panel.DetailsExpanded && detailParent != null)
             height -= detailHost.DesiredSize.Height;
         // 「其余 N 个」 opening or closing: the box's height at the end, not the one on screen.
         height += FoldPendingHeight;
         return Math.Ceiling(height);
+    }
+
+    /// <summary>The root's height with no limit, at the fixed width (the header, the cards' whole height and the footer).</summary>
+    private double MeasureRootDip()
+    {
+        root.Measure(new Windows.Foundation.Size(WidthDip, double.PositiveInfinity));
+        return root.DesiredSize.Height;
     }
 
     // Render creates a new header and the main cards. Their hosts keep the
