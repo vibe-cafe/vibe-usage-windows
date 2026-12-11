@@ -152,8 +152,31 @@ try {
 
     # The same sign-in on the classic panel (the demo's four starts: no code yet, the code, expired, linked).
     Move-Cursor 0 0
+    New-LogLines | Out-Null
     $proc = Open-Scene '136j' @('--test-style=classic')
+    $opened = @(New-LogLines)
     Classic-Step 'classic-signed-out' @('登录并链接数据') $false
+    # The keyboard: a start activates the panel and puts it on 详情 (FocusFirst), as before; Tab from there
+    # reaches 登录并链接数据, which is now the last control (no footer after it). (#191, Enter on the tray icon
+    # not activating the panel on some systems, is about the open, not the panel, and stays as it is.)
+    if (-not (Any $opened 'focus web ring=False ok=True')) {
+        $opened | Where-Object { $_ -match 'show source|focus ' } | ForEach-Object { Write-Host "  log: $_" }
+        $classicProblems.Add('classic-signed-out: the start did not put the keyboard on 详情')
+    }
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $proc.Id -WindowName 'Vibe Usage' -Name '详情' -Focus | Out-Null
+    Pump 400
+    $trail = @()
+    $onLink = $false
+    for ($tab = 1; $tab -le 20 -and -not $onLink; $tab++) {
+        Key 0x09
+        Pump 300
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $proc.Id -OutFile $elements
+        $focused = @(Get-Content $elements -Encoding utf8 | Where-Object { $_.Split([char]9)[10] -eq 'True' } | ForEach-Object { $_.Split([char]9)[1] })
+        $trail += ($focused -join '/')
+        $onLink = $focused -contains '登录并链接数据'
+    }
+    Write-Host "classic signed out, Tab from 详情: $($trail -join ' → ')"
+    if (-not $onLink) { $classicProblems.Add("classic-signed-out: Tab from 详情 did not reach 登录并链接数据 ($($trail -join ' → '))") }
     Press '登录并链接数据'
     Classic-Step 'classic-waiting' @('等待浏览器确认…', '取消，重新开始') $false
     Press '取消，重新开始'
