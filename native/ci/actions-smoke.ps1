@@ -55,11 +55,12 @@ function Expect-Panel([string]$Scene, [string[]]$Names, [string[]]$Absent = @(),
 }
 
 # The classic panel signed out (Mac ClassicPanelSizing, vibe-usage-app#304): at every step of 136j's
-# sign-in it is as tall as its content, with no footer, and the edge against the taskbar stays; the link
-# makes it the 620 DIP dashboard with its footer, and after a reset in Settings the next open is signed out
-# again. Getting shorter while it shows (the code going away on 取消 or a failure) is followed as growing is.
-# Problems are gathered and reported at the end, so every step leaves its picture and its controls
-# (classic-*.png, classic-*.uia.txt).
+# sign-in it is as tall as its content and footer (the footer stays signed out on Windows: 「更新数据」
+# refreshes the quotas), and the edge against the taskbar stays; the link makes it the 620 DIP dashboard,
+# and after a reset in Settings the next open is signed out again. Getting shorter while it shows (取消
+# taking the code away) is followed as growing is, and a success straight from the code goes to 620 in one
+# step (136j-land). Problems are gathered and reported at the end, so every step leaves its picture and its
+# controls (classic-*.png, classic-*.uia.txt).
 $classicProblems = New-Object System.Collections.Generic.List[string]
 $screen = [System.Windows.Forms.Screen]::PrimaryScreen
 # Where the taskbar is: the side where the work area is smaller than the screen (PanelPlacement.EdgeOf).
@@ -86,15 +87,16 @@ function Wait-SettledRect([int]$TimeoutMs = 4000) {
     } while ([DateTime]::UtcNow -lt $end)
     return $last
 }
-# With -SameHeightAs, the panel must be that tall again (the idle signed-out height after 取消 or a reset).
-function Classic-Step([string]$Scene, [string[]]$Names, [bool]$Linked, [long]$SameHeightAs = 0) {
+# -SameHeightAs: the panel is that tall again (the idle height, after 取消 or a reset); -TallerThan: it is
+# taller than that (waiting, the code, a failure). Every control in -Names lies wholly inside the panel.
+function Classic-Step([string]$Scene, [string[]]$Names, [bool]$Linked, [long]$SameHeightAs = 0, [long]$TallerThan = 0) {
     $n = Wait-SettledRect
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $proc.Id -OutFile $elements
     if ($LASTEXITCODE -ne 0) { throw 'Could not read panel controls' }
     Copy-Item $elements (Join-Path $shots "$Scene.uia.txt")
     $rows = @(Get-Content $elements -Encoding utf8 | ForEach-Object {
         $f = $_.Split([char]9)
-        [pscustomobject]@{ Type = $f[0]; Name = $f[1]; Y = [int]$f[3]; H = [int]$f[5] }
+        [pscustomobject]@{ Type = $f[0]; Name = $f[1]; X = [int]$f[2]; Y = [int]$f[3]; W = [int]$f[4]; H = [int]$f[5] }
     })
     foreach ($name in $Names) { if ($rows.Name -notcontains $name) { throw "$Scene missing $name" } }
     if ($Linked -and $rows.Name -contains '登录并链接数据') { throw "$Scene is still signed out" }
@@ -103,24 +105,32 @@ function Classic-Step([string]$Scene, [string[]]$Names, [bool]$Linked, [long]$Sa
     $work = $screen.WorkingArea
     # FlyoutController: 620 DIP, at most the work area less 8 DIP and the 6 DIP gap to the taskbar.
     $dashboard = [math]::Min([math]::Ceiling(620 * $s), $work.Height - [math]::Round(8 * $s) - [math]::Round(6 * $s))
+    $left = $n[1]; $top = $n[2]; $right = $n[1] + $n[3]; $bottom = $n[2] + $n[4]
+    foreach ($name in $Names) {
+        $e = $rows | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+        if ($e.X -lt $left -or $e.Y -lt $top -or $e.X + $e.W -gt $right + 1 -or $e.Y + $e.H -gt $bottom + 1) {
+            $classicProblems.Add("${Scene}: $name ($($e.X),$($e.Y) $($e.W)x$($e.H)) is not wholly inside the panel ($left,$top - $right,$bottom)")
+        }
+    }
     $footer = @($rows | Where-Object { $_.Type -eq 'Button' -and $_.Name -in @('更新数据', '关闭') })
-    $top = $n[2]; $bottom = $n[2] + $n[4]
-    $last = ($rows | Where-Object { $_.Type -in @('Button', 'Text') -and $_.Y -ge $top -and $_.Y + $_.H -le $bottom + 1 } |
+    if ($footer.Count -ne 2) { $classicProblems.Add("${Scene}: the footer's 更新数据 and 关闭 are not both there") }
+    # The empty band between the last control above the footer and the footer's buttons.
+    $footerTop = if ($footer.Count) { ($footer | Measure-Object -Property Y -Minimum).Minimum } else { $bottom }
+    $last = ($rows | Where-Object { $_.Type -in @('Button', 'Text') -and $_.Y -ge $top -and $_.Y + $_.H -le $footerTop } |
         ForEach-Object { $_.Y + $_.H } | Measure-Object -Maximum).Maximum
-    $below = $bottom - $last
+    $gap = $footerTop - $last
     $side = Get-TaskbarSide $n
-    Write-Host "classic $Scene : rect $($n[1..4] -join ','), taskbar $taskbarEdge at $side, $below px under the last control, dashboard $dashboard px, footer buttons $($footer.Count)"
+    Write-Host "classic $Scene : rect $($n[1..4] -join ','), taskbar $taskbarEdge at $side, $gap px between the last control and the footer, dashboard $dashboard px, footer buttons $($footer.Count)"
     if ($null -eq $script:classicSide) { $script:classicSide = $side }
     elseif ($side -ne $script:classicSide) { $classicProblems.Add("${Scene}: the edge against the taskbar ($taskbarEdge) moved from $($script:classicSide) to $side") }
     if ($Linked) {
         if ($n[4] -ne $dashboard) { $classicProblems.Add("${Scene}: linked, the panel is $($n[4]) px, not the dashboard's $dashboard") }
-        if ($footer.Count -ne 2) { $classicProblems.Add("${Scene}: linked, the footer's 更新数据 and 关闭 are not both there") }
     } else {
-        if ($footer.Count -gt 0) { $classicProblems.Add("${Scene}: signed out, the footer still shows ($($footer.Name -join ', '))") }
         if ($n[4] -ge $dashboard) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, as tall as the dashboard ($dashboard)") }
-        # The sign-in box's 12 DIP padding and border and the cards' 16 DIP under the last control: about 29 DIP.
-        if ($below -gt [math]::Ceiling(40 * $s)) { $classicProblems.Add("${Scene}: signed out, $below px of empty panel under the last control") }
+        # Under the sign-in box: its 12 DIP padding and border, the cards' 16 DIP, the footer's rule and 8 DIP: about 38 DIP.
+        if ($gap -gt [math]::Ceiling(56 * $s)) { $classicProblems.Add("${Scene}: signed out, $gap px of empty panel above the footer") }
         if ($SameHeightAs -gt 0 -and $n[4] -ne $SameHeightAs) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, not the idle $SameHeightAs") }
+        if ($TallerThan -gt 0 -and $n[4] -le $TallerThan) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, not taller than the idle $TallerThan") }
     }
     return [long]$n[4]
 }
@@ -161,8 +171,8 @@ try {
     $opened = @(New-LogLines)
     $idle = @(Classic-Step 'classic-signed-out' @('登录并链接数据') $false)[-1]
     # The keyboard: a start activates the panel and puts it on 详情 (FocusFirst), as before; Tab from there
-    # reaches 登录并链接数据, which is now the last control (no footer after it). (#191, Enter on the tray icon
-    # not activating the panel on some systems, is about the open, not the panel, and stays as it is.)
+    # reaches 登录并链接数据. (#191, Enter on the tray icon not activating the panel on some systems, is about
+    # the open, not the panel, and stays as it is.)
     if (-not (Any $opened 'focus web ring=False ok=True')) {
         $opened | Where-Object { $_ -match 'show source|focus ' } | ForEach-Object { Write-Host "  log: $_" }
         $classicProblems.Add('classic-signed-out: the start did not put the keyboard on 详情')
@@ -182,15 +192,15 @@ try {
     Write-Host "classic signed out, Tab from 详情: $($trail -join ' → ')"
     if (-not $onLink) { $classicProblems.Add("classic-signed-out: Tab from 详情 did not reach 登录并链接数据 ($($trail -join ' → '))") }
     Press '登录并链接数据'
-    Classic-Step 'classic-waiting' @('等待浏览器确认…', '取消，重新开始') $false | Out-Null
+    Classic-Step 'classic-waiting' @('等待浏览器确认…', '取消，重新开始') $false -TallerThan $idle | Out-Null
     Press '取消，重新开始'
     Press '登录并链接数据'
-    Classic-Step 'classic-code' @('请确认浏览器中显示的验证码与下方一致', 'WDJB-MJHT', '取消，重新开始') $false | Out-Null
+    Classic-Step 'classic-code' @('请确认浏览器中显示的验证码与下方一致', 'WDJB-MJHT', '取消，重新开始') $false -TallerThan $idle | Out-Null
     # Shorter while it shows: 取消 takes the code away, back to the idle height.
     Press '取消，重新开始'
-    Classic-Step 'classic-cancelled' @('登录并链接数据') $false $idle | Out-Null
+    Classic-Step 'classic-cancelled' @('登录并链接数据') $false -SameHeightAs $idle | Out-Null
     Press '登录并链接数据'
-    Classic-Step 'classic-failed' @('验证码已过期，请重新登录。', '登录并链接数据') $false | Out-Null
+    Classic-Step 'classic-failed' @('验证码已过期，请重新登录。', '登录并链接数据') $false -TallerThan $idle | Out-Null
     Press '登录并链接数据'
     Classic-Step 'classic-linked' @('详情', '排行榜', '设置') $true | Out-Null
     # Signing out: Settings → 数据同步 → 重置… → 重置. 「设置」 puts the panel away (pinned or not), so a start of
@@ -202,8 +212,26 @@ try {
     New-LogLines | Out-Null
     Start-App @('--fake-backend', "--test-log-dir=$logDir") | Out-Null
     if (-not (Wait-NewLogLines @('show source=Relaunch'))) { throw 'A start after the reset did not open the panel' }
-    Classic-Step 'classic-reset' @('登录并链接数据') $false $idle | Out-Null
-    if ($classicProblems.Count -eq 0) { Write-Host 'PASS classic panel signed out: its own height, no footer, the taskbar edge kept' }
+    Classic-Step 'classic-reset' @('登录并链接数据') $false -SameHeightAs $idle | Out-Null
+
+    # A success straight from the code, its account read 1.5 s late (136j-land): from the code's height
+    # to the dashboard's in one step, never back to a signed-out height between (AppModel.LandLinkAsync).
+    $proc = Open-Scene '136j-land' @('--test-style=classic')
+    $heights = New-Object System.Collections.Generic.List[long]
+    $heights.Add([long](Wait-SettledRect)[4])
+    Press '登录并链接数据'
+    $until = [DateTime]::UtcNow.AddSeconds(8)
+    do {
+        $n = Read-Numbers $rect
+        if ($n -and $n.Count -ge 5 -and [long]$n[4] -ne $heights[$heights.Count - 1]) { $heights.Add([long]$n[4]) }
+        Pump 30
+    } while ([DateTime]::UtcNow -lt $until)
+    Write-Host "classic landing, heights in order: $($heights -join ' → ') px"
+    $rising = $true
+    for ($i = 1; $i -lt $heights.Count; $i++) { if ($heights[$i] -le $heights[$i - 1]) { $rising = $false } }
+    if ($heights.Count -ne 3 -or -not $rising) { $classicProblems.Add("classic-landed: from the idle height through the code to the dashboard in one step each, not $($heights -join ' → ')") }
+    Classic-Step 'classic-landed' @('详情', '排行榜', '设置') $true | Out-Null
+    if ($classicProblems.Count -eq 0) { Write-Host 'PASS classic panel signed out: content and footer height, the taskbar edge kept, one step to the dashboard' }
 
     Move-Cursor 0 0
     $proc = Open-Scene '136b'
