@@ -267,4 +267,177 @@ public class TrayToggleGateTests
         }
         Assert.False(visible);
     }
+
+    // -- double-click: the panel ends open (dd, 2026-12-11: 「新版之后任务栏图标没办法双击打开界面了」) --
+
+    private const TrayToggleGate.Decision Open = TrayToggleGate.Decision.Open;
+    private const TrayToggleGate.Decision Close = TrayToggleGate.Decision.Close;
+    private const TrayToggleGate.Decision Swallow = TrayToggleGate.Decision.Swallow;
+    private const TrayToggleGate.Decision KeepOpen = TrayToggleGate.Decision.KeepOpen;
+
+    /// <summary>A click on the closed panel: press at 10 000, release (NIN_SELECT) at 10 080.</summary>
+    private static TrayToggleGate Opened(long doubleClickMs = 500)
+    {
+        var g = new TrayToggleGate(() => doubleClickMs);
+        g.OnButtonDown(10_000, panelVisible: false, cursorOnIcon: true);
+        Assert.Equal(Open, g.OnSelect(10_080, panelVisible: false, keyboard: false));
+        return g;
+    }
+
+    private static void Apply(TrayToggleGate.Decision d, ref bool visible)
+    {
+        if (d == Open) visible = true;
+        else if (d == Close) visible = false;
+    }
+
+    /// <summary>
+    /// After <see cref="Opened"/>, a second press and its release from 10 600, events in
+    /// <paramref name="order"/>: 'c' the taskbar's capture or focus for the press (the controller
+    /// closes the panel unless <see cref="TrayToggleGate.HoldsOpen"/>), 'C' the same with the pointer
+    /// reported off the icon (a touch), 'd' WM_LBUTTONDBLCLK, 's' the release's NIN_SELECT.
+    /// Returns whether the panel ends open.
+    /// </summary>
+    private static bool SecondPress(string order, long doubleClickMs)
+    {
+        var g = Opened(doubleClickMs);
+        bool visible = true;
+        long t = 10_600;
+        foreach (char e in order)
+        {
+            t += 10;
+            switch (e)
+            {
+                case 'c' or 'C':
+                    bool? onIcon = e == 'c';
+                    if (visible && !g.HoldsOpen(t, onIcon))
+                    {
+                        visible = false;
+                        g.OnAutoClose(t, onIcon, fromTaskbar: true);
+                    }
+                    break;
+                case 'd':
+                    Apply(g.OnDoubleClick(t, visible), ref visible);
+                    break;
+                case 's':
+                    Apply(g.OnSelect(t, visible, keyboard: false), ref visible);
+                    break;
+            }
+        }
+        return visible;
+    }
+
+    [Fact]
+    public void DoubleClickLeavesThePanelOpen()
+    {
+        var g = Opened();
+        Assert.Equal(KeepOpen, g.OnDoubleClick(10_200, panelVisible: true));
+        Assert.Equal(KeepOpen, g.OnSelect(10_280, panelVisible: true, keyboard: false));
+    }
+
+    [Theory]
+    [InlineData("ds", 500)]
+    [InlineData("d", 500)]   // no NIN_SELECT for the second release
+    [InlineData("cds", 500)] // second press past the double-click time from the first: Windows still reported a double-click
+    [InlineData("cds", 900)] // a slow double-click time: the press comes after DismissPolicy's opening grace
+    [InlineData("dcs", 900)]
+    [InlineData("dcs", 500)]
+    [InlineData("Cds", 900)] // the close got through (pointer off the icon): the double-click reopens
+    [InlineData("dCs", 900)]
+    [InlineData("sd", 500)]  // the release before the double-click message
+    [InlineData("csd", 900)]
+    [InlineData("Csd", 900)]
+    public void DoubleClickEndsOpenWhateverTheOrder(string order, long doubleClickMs)
+    {
+        Assert.True(SecondPress(order, doubleClickMs));
+    }
+
+    [Theory]
+    [InlineData("cs", 900)] // a quick second click Windows reported as no double-click (moved too far)
+    [InlineData("cs", 500)]
+    [InlineData("Cs", 900)]
+    public void QuickSecondClickThatIsNoDoubleClickStillCloses(string order, long doubleClickMs)
+    {
+        Assert.False(SecondPress(order, doubleClickMs));
+    }
+
+    [Fact]
+    public void DoubleClickOnAnOpenPanelLeavesItOpen()
+    {
+        // The first press closes it and its release is swallowed; the second press opens it again.
+        var g = new TrayToggleGate();
+        g.OnButtonDown(10_000, panelVisible: true, cursorOnIcon: null);
+        g.OnAutoClose(10_010, cursorOnIcon: true, fromTaskbar: true);
+        Assert.Equal(Swallow, g.OnSelect(10_080, false, false));
+        Assert.Equal(Open, g.OnDoubleClick(10_200, panelVisible: false));
+        Assert.Equal(KeepOpen, g.OnSelect(10_280, true, false));
+    }
+
+    [Fact]
+    public void NextClickAfterADoubleClickClosesAgain()
+    {
+        var g = Opened();
+        g.OnDoubleClick(10_200, true);
+        g.OnSelect(10_280, true, false);
+        g.OnButtonDown(11_500, panelVisible: true, cursorOnIcon: null);
+        Assert.Equal(Close, g.OnSelect(11_580, true, false));
+    }
+
+    [Fact]
+    public void NextClickClosesWhenTheDoubleClickHadNoSecondSelect()
+    {
+        var g = Opened();
+        g.OnDoubleClick(10_200, true);
+        g.OnButtonDown(11_000, panelVisible: true, cursorOnIcon: null); // a new click, within the mark's expiry
+        Assert.Equal(Close, g.OnSelect(11_080, true, false));
+    }
+
+    [Fact]
+    public void StaleDoubleClickMarkExpires()
+    {
+        var g = Opened();
+        g.OnDoubleClick(10_200, true);
+        Assert.Equal(Close, g.OnSelect(10_200 + TrayToggleGate.SwallowExpiryMs + 1, true, false));
+    }
+
+    [Fact]
+    public void ClicksSlowerThanTheDoubleClickTimeStillToggle()
+    {
+        var g = Opened(doubleClickMs: 500);
+        Assert.False(g.HoldsOpen(10_600, cursorOnIcon: true));
+        g.OnButtonDown(10_600, panelVisible: true, cursorOnIcon: null);
+        Assert.Equal(Close, g.OnSelect(10_680, true, false));
+    }
+
+    [Fact]
+    public void HoldFollowsTheSystemDoubleClickTime()
+    {
+        long doubleClickMs = 500;
+        var g = new TrayToggleGate(() => doubleClickMs);
+        g.OnButtonDown(10_000, false, true);
+        g.OnSelect(10_080, false, false);
+        Assert.False(g.HoldsOpen(10_700, cursorOnIcon: true));
+        doubleClickMs = 900; // changed in Settings while running
+        Assert.True(g.HoldsOpen(10_700, cursorOnIcon: true));
+    }
+
+    [Fact]
+    public void OnlyAPressOnTheIconIsHeld()
+    {
+        var g = Opened();
+        Assert.True(g.HoldsOpen(10_200, cursorOnIcon: true));
+        Assert.True(g.HoldsOpen(10_200, cursorOnIcon: null)); // icon rectangle unknown
+        Assert.False(g.HoldsOpen(10_200, cursorOnIcon: false)); // the empty taskbar
+    }
+
+    [Fact]
+    public void KeyboardOpensAreNeverHeldAndIgnoreADoubleClick()
+    {
+        var g = new TrayToggleGate();
+        Assert.Equal(Open, g.OnSelect(10_000, false, keyboard: true));
+        Assert.False(g.HoldsOpen(10_100, cursorOnIcon: true));
+
+        var m = Opened();
+        m.OnDoubleClick(10_200, true);
+        Assert.Equal(Close, m.OnSelect(10_300, true, keyboard: true));
+    }
 }

@@ -418,6 +418,41 @@ Pump 1500
 $l = New-LogLines
 Add-Result 'D 按住图标 0.9 秒再松开：收起不重开' ((-not (Any $l 'show source=')) -and (Any $l 'hide reason=')) $l
 
+# DC: a double-click on the icon leaves the panel open, from closed and from open (as in the Tauri app;
+# 0.9.0 toggled on each release and closed it again). Two clicks on one spot, the second press about
+# 150 ms after the first, within the system's double-click time. The tray lines show the order in which
+# Explorer reported the presses and releases.
+function Double-Click([int]$X, [int]$Y) {
+    Move-Cursor $X $Y
+    Pump 120
+    foreach ($click in 1, 2) {
+        [VuNative]::mouse_event(0x02, 0, 0, 0, [UIntPtr]::Zero)
+        Pump 50
+        [VuNative]::mouse_event(0x04, 0, 0, 0, [UIntPtr]::Zero)
+        if ($click -eq 1) { Pump 80 }
+    }
+}
+function Tray-Lines([string[]]$Lines) { $Lines | Where-Object { $_ -match 'tray (press|select|double-click)|show source=|hide reason=|staying open' } }
+$doubleClickMs = [System.Windows.Forms.SystemInformation]::DoubleClickTime
+Pump 1000
+New-LogLines | Out-Null
+Double-Click $ix $iy
+Pump 1500
+$l = New-LogLines
+$shows = Count $l 'show source=TrayMouse'; $hides = Count $l 'hide reason='
+Add-Result "DC 面板关着时双击图标：打开并停留（开 $shows 次 / 关 $hides 次，系统双击时间 $doubleClickMs ms）" (
+    (Panel-Up) -and $shows -eq 1 -and $hides -eq 0 -and (Any $l 'tray double-click')) (Tray-Lines $l)
+Save-Screen (Join-Path $OutDir "$Tag-dblclick-open.png")
+New-LogLines | Out-Null
+Double-Click $ix $iy
+Pump 1500
+$l = New-LogLines
+Add-Result 'DC2 面板开着时双击图标：最后仍开着' ((Panel-Up) -and (Any $l 'tray double-click')) (Tray-Lines $l)
+Click $ix $iy
+Pump 1500
+$l = New-LogLines
+Add-Result "DC3 双击之后单击图标：照常收起" ((-not (Panel-Up)) -and (Any $l 'hide reason=')) (Tray-Lines $l)
+
 # F4-F6 close on the first frame eligible for the ink check and reopen.
 Add-Type -Path "$PSScriptRoot/PanelHostEdges.cs","$PSScriptRoot/PanelFrameProbe.cs","$PSScriptRoot/PanelFrameSampler.cs" -ReferencedAssemblies @(
     'System.Collections', 'System.Drawing.Primitives', 'System.Numerics.Vectors', 'System.Threading.Thread', 'System.Runtime.InteropServices', [System.Drawing.Bitmap].Assembly.Location)
@@ -828,6 +863,23 @@ try {
     Add-Result $classicStep ((Any $l 'settings opened page=quotas') -and (Any $l 'settings shown foreground=True')) $l
 } catch {
     Add-Result $classicStep $false (@($_.Exception.Message, $_.InvocationInfo.PositionMessage, $_.ScriptStackTrace) + @(New-LogLines))
+}
+
+# DC for the classic panel: it shares the tray window, so a double-click leaves it open too.
+$ic = Wait-IconCenter 5000
+if ($ic) {
+    Focus-Form
+    Pump 800
+    New-LogLines | Out-Null
+    Double-Click $ic[0] $ic[1]
+    Pump 1500
+    $l = New-LogLines
+    $shows = Count $l 'show source=TrayMouse'; $hides = Count $l 'hide reason='
+    Add-Result "DC 经典面板关着时双击图标：打开并停留（开 $shows 次 / 关 $hides 次）" (
+        (Panel-Up) -and $shows -eq 1 -and $hides -eq 0 -and (Any $l 'tray double-click')) (Tray-Lines $l)
+    Save-Screen (Join-Path $OutDir "$Tag-classic-dblclick-open.png")
+} else {
+    Add-Result 'DC 经典面板双击图标（拿不到托盘图标位置）' $false (New-LogLines)
 }
 
 # ES: shutdown or sign-out: the app closes the backend and leaves in time.

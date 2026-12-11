@@ -22,6 +22,7 @@ internal static class Win32
     public const uint WM_CONTEXTMENU = 0x007B;
     public const uint WM_TIMER = 0x0113;
     public const uint WM_LBUTTONDOWN = 0x0201;
+    public const uint WM_LBUTTONDBLCLK = 0x0203;
     public const uint WM_RBUTTONDOWN = 0x0204;
     public const uint WM_RBUTTONUP = 0x0205;
     public const uint WM_DPICHANGED = 0x02E0;
@@ -289,6 +290,10 @@ internal static class Win32
 
     [DllImport("user32.dll")]
     public static extern int GetSystemMetrics(int index);
+
+    /// <summary>The user's double-click time (Settings → 鼠标), a system setting like the metrics above, not input state.</summary>
+    [DllImport("user32.dll")]
+    public static extern uint GetDoubleClickTime();
 
     [DllImport("user32.dll")]
     public static extern UIntPtr SetTimer(IntPtr hWnd, UIntPtr id, uint elapse, IntPtr timerProc);

@@ -32,11 +32,18 @@ function Wait-OpeningBaseline {
     return $false
 }
 
+# F4-F6 click the icon again as soon as the card is readable, a few hundred ms after the opening press:
+# on the same spot within the double-click time that is a double-click, which leaves the panel open
+# (TrayToggleGate). The double-click time is shortened meanwhile (SPI_SETDOUBLECLICKTIME, broadcast),
+# so each click stays a single one; DC in tray-smoke.ps1 covers the double-click.
 $animations = Get-ClientAnimations
+$doubleClickMs = [System.Windows.Forms.SystemInformation]::DoubleClickTime
 $settled = $null
 $sampledFade = $false
 try {
     Set-ClientAnimations ([int]$Animated.IsPresent)
+    if (-not [VuNative]::SetSystemParameter(0x20, 1, [IntPtr]::Zero, 2)) { throw 'Cannot shorten the double-click time' }
+    Write-Host "double-click time $([System.Windows.Forms.SystemInformation]::DoubleClickTime) ms during the opens (was $doubleClickMs ms)"
     $back.Show()
     Pump 300
     for ($open = 1; $open -le 6; $open++) {
@@ -118,5 +125,6 @@ try {
     $graphics.Dispose()
     $frame.Dispose()
     $back.Dispose()
+    [VuNative]::SetSystemParameter(0x20, [uint32]$doubleClickMs, [IntPtr]::Zero, 2) | Out-Null
     Set-ClientAnimations $animations
 }
