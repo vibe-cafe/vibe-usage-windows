@@ -1,4 +1,4 @@
-# Exercise the panel's device link and update buttons through UI Automation.
+# Exercise the panel's device link and update buttons through UI Automation, the classic panel's sign-in included.
 # Scene numbers match PanelSnapshotTests.swift. The backend is entirely in memory.
 param([string]$AppDir, [string]$OutDir, [string]$Tag)
 . "$PSScriptRoot/common.ps1"
@@ -53,6 +53,82 @@ function Expect-Panel([string]$Scene, [string[]]$Names, [string[]]$Absent = @(),
     if (-not $n -or -not (Save-Window $n[0] $n[1..4] (Join-Path $shots "$Scene.png"))) { throw "Cannot capture $Scene" }
     Write-Host "PASS $Scene"
 }
+
+# The classic panel signed out (Mac ClassicPanelSizing, vibe-usage-app#304): at every step of 136j's
+# sign-in it is as tall as its content, with no footer, and the edge against the taskbar stays; the link
+# makes it the 620 DIP dashboard with its footer, and a reset in Settings while it shows (pinned) takes it
+# back. Problems are gathered and reported at the end, so every step leaves its picture and its controls
+# (classic-*.png, classic-*.uia.txt).
+$classicProblems = New-Object System.Collections.Generic.List[string]
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen
+# Where the taskbar is: the side where the work area is smaller than the screen (PanelPlacement.EdgeOf).
+$taskbarEdge = $null
+$workArea = $screen.WorkingArea; $bounds = $screen.Bounds
+if ($workArea.Bottom -lt $bounds.Bottom) { $taskbarEdge = 'bottom' }
+elseif ($workArea.Top -gt $bounds.Top) { $taskbarEdge = 'top' }
+elseif ($workArea.Left -gt $bounds.Left) { $taskbarEdge = 'left' }
+elseif ($workArea.Right -lt $bounds.Right) { $taskbarEdge = 'right' }
+$script:classicSide = $null
+# The panel's edge against the taskbar (rect file: hwnd, x, y, width, height).
+function Get-TaskbarSide([long[]]$n) {
+    switch ($taskbarEdge) { 'bottom' { $n[2] + $n[4] } 'top' { $n[2] } 'left' { $n[1] } 'right' { $n[1] + $n[3] } default { $null } }
+}
+# The panel follows a new height on the dispatcher's next turn: the rectangle once two reads agree.
+function Wait-SettledRect([int]$TimeoutMs = 4000) {
+    $end = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    $last = $null
+    do {
+        Pump 250
+        $n = Read-Numbers $rect
+        if ($n -and $last -and ($n -join ',') -eq ($last -join ',')) { return $n }
+        $last = $n
+    } while ([DateTime]::UtcNow -lt $end)
+    return $last
+}
+function Classic-Step([string]$Scene, [string[]]$Names, [bool]$Linked) {
+    $n = Wait-SettledRect
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/ui-elements.ps1" -ProcessId $proc.Id -OutFile $elements
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read panel controls' }
+    Copy-Item $elements (Join-Path $shots "$Scene.uia.txt")
+    $rows = @(Get-Content $elements -Encoding utf8 | ForEach-Object {
+        $f = $_.Split([char]9)
+        [pscustomobject]@{ Type = $f[0]; Name = $f[1]; Y = [int]$f[3]; H = [int]$f[5] }
+    })
+    foreach ($name in $Names) { if ($rows.Name -notcontains $name) { throw "$Scene missing $name" } }
+    if ($Linked -and $rows.Name -contains '登录并链接数据') { throw "$Scene is still signed out" }
+    if (-not $n -or -not (Save-Window $n[0] $n[1..4] (Join-Path $shots "$Scene.png"))) { throw "Cannot capture $Scene" }
+    $s = $n[3] / 520.0
+    $work = $screen.WorkingArea
+    # FlyoutController: 620 DIP, at most the work area less 8 DIP and the 6 DIP gap to the taskbar.
+    $dashboard = [math]::Min([math]::Ceiling(620 * $s), $work.Height - [math]::Round(8 * $s) - [math]::Round(6 * $s))
+    $footer = @($rows | Where-Object { $_.Type -eq 'Button' -and $_.Name -in @('更新数据', '关闭') })
+    $top = $n[2]; $bottom = $n[2] + $n[4]
+    $last = ($rows | Where-Object { $_.Type -in @('Button', 'Text') -and $_.Y -ge $top -and $_.Y + $_.H -le $bottom + 1 } |
+        ForEach-Object { $_.Y + $_.H } | Measure-Object -Maximum).Maximum
+    $below = $bottom - $last
+    $side = Get-TaskbarSide $n
+    Write-Host "classic $Scene : rect $($n[1..4] -join ','), taskbar $taskbarEdge at $side, $below px under the last control, dashboard $dashboard px, footer buttons $($footer.Count)"
+    if ($null -eq $script:classicSide) { $script:classicSide = $side }
+    elseif ($side -ne $script:classicSide) { $classicProblems.Add("${Scene}: the edge against the taskbar ($taskbarEdge) moved from $($script:classicSide) to $side") }
+    if ($Linked) {
+        if ($n[4] -ne $dashboard) { $classicProblems.Add("${Scene}: linked, the panel is $($n[4]) px, not the dashboard's $dashboard") }
+        if ($footer.Count -ne 2) { $classicProblems.Add("${Scene}: linked, the footer's 更新数据 and 关闭 are not both there") }
+    } else {
+        if ($footer.Count -gt 0) { $classicProblems.Add("${Scene}: signed out, the footer still shows ($($footer.Name -join ', '))") }
+        if ($n[4] -ge $dashboard) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, as tall as the dashboard ($dashboard)") }
+        # The sign-in box's 12 DIP padding and border and the cards' 16 DIP under the last control: about 29 DIP.
+        if ($below -gt [math]::Ceiling(40 * $s)) { $classicProblems.Add("${Scene}: signed out, $below px of empty panel under the last control") }
+    }
+}
+function Invoke-Settings([string]$Name) {
+    $end = [DateTime]::UtcNow.AddSeconds(8)
+    do {
+        $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $proc.Id -WindowName 'Vibe Usage 设置' -Name $Name 2>&1
+        if ($LASTEXITCODE -eq 0) { Write-Host "settings $Name -> $out"; Pump 700; return }
+        Pump 300
+    } while ([DateTime]::UtcNow -lt $end)
+    throw "Cannot invoke $Name in Settings ($out)"
+}
 try {
     $proc = Open-Scene '136j'
     Expect-Panel '136j' @('订阅配额', '近期消耗', '登录后可以看用量', '登录并链接数据', '退出 Vibe Usage') @('详情', '筛选', '更新数据')
@@ -73,6 +149,28 @@ try {
     Expect-Panel '136l' @('登录没成功', '验证码已过期，请重新登录。', '重新登录')
     Press '重新登录'
     Expect-Panel 'linked' @('详情', '筛选', '更新数据', '退出 Vibe Usage') @('重新登录')
+
+    # The same sign-in on the classic panel (the demo's four starts: no code yet, the code, expired, linked).
+    Move-Cursor 0 0
+    $proc = Open-Scene '136j' @('--test-style=classic')
+    Classic-Step 'classic-signed-out' @('登录并链接数据') $false
+    Press '登录并链接数据'
+    Classic-Step 'classic-waiting' @('等待浏览器确认…', '取消，重新开始') $false
+    Press '取消，重新开始'
+    Press '登录并链接数据'
+    Classic-Step 'classic-code' @('请确认浏览器中显示的验证码与下方一致', 'WDJB-MJHT', '取消，重新开始') $false
+    Press '取消，重新开始'
+    Press '登录并链接数据'
+    Classic-Step 'classic-failed' @('验证码已过期，请重新登录。', '登录并链接数据') $false
+    Press '登录并链接数据'
+    Classic-Step 'classic-linked' @('详情', '排行榜', '设置') $true
+    # Signing out while it shows: Settings → 数据同步 → 重置… → 重置, the pinned panel staying up beside it.
+    Press '设置'
+    Invoke-Settings '数据同步'
+    Invoke-Settings '重置…'
+    Invoke-Settings '重置'
+    Classic-Step 'classic-reset' @('登录并链接数据') $false
+    if ($classicProblems.Count -eq 0) { Write-Host 'PASS classic panel signed out: its own height, no footer, the taskbar edge kept' }
 
     Move-Cursor 0 0
     $proc = Open-Scene '136b'
@@ -165,5 +263,10 @@ try {
     # Light (Settings → 外观 → 浅色), for the record beside the dark one above.
     $proc = Open-Scene 'win-year-review' @('--test-appearance=light')
     Expect-Panel 'win-year-review-light' @('2026 年终总结')
+
+    if ($classicProblems.Count -gt 0) {
+        $classicProblems | ForEach-Object { Write-Host "::error::classic signed out: $_" }
+        throw "The classic panel signed out: $($classicProblems.Count) problem(s)"
+    }
 }
 finally { Stop-App }
