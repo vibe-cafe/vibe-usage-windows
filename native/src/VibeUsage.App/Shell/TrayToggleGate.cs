@@ -27,9 +27,11 @@ namespace VibeUsage.App.Shell;
 /// the auto-close the press can cause arrive in, the panel ends open:
 /// <see cref="OnDoubleClick"/> opens a closed panel and marks the release,
 /// <see cref="OnSelect"/> keeps the panel open for that release, and
-/// <see cref="HoldsOpen"/> keeps a press on the icon within the system's
-/// double-click time (<see cref="Win32.GetDoubleClickTime"/>) of the opening
-/// press from closing the panel before Explorer has told which it is.
+/// <see cref="HoldsOpen"/> keeps a press on the icon from closing the panel:
+/// within the system's double-click time (<see cref="Win32.GetDoubleClickTime"/>)
+/// of the opening press, before Explorer has told which it is, and after the
+/// double-click until the next press, as the accessibility events that report
+/// the press are queued and can come after its release.
 /// </summary>
 public sealed class TrayToggleGate
 {
@@ -51,6 +53,7 @@ public sealed class TrayToggleGate
     private long _closedPressAt = Never;
     private long _openPressAt = Never;
     private long _doubleClickAt = Never;
+    private bool _releasePending;
 
     /// <param name="doubleClickMs">The system's double-click time, read when needed (the user can change it).</param>
     public TrayToggleGate(Func<long>? doubleClickMs = null) => this.doubleClickMs = doubleClickMs ?? (() => 500);
@@ -67,7 +70,9 @@ public sealed class TrayToggleGate
     /// <summary>Explorer can report the icon press before or after auto-close.</summary>
     public void OnButtonDown(long now, bool panelVisible, bool? cursorOnIcon)
     {
-        _doubleClickAt = Never; // a new click: a double-click's release, if any, has passed
+        // A new click: a double-click's release, if any, has passed, and its hold ends.
+        _doubleClickAt = Never;
+        _releasePending = false;
         if (!panelVisible) _closedPressAt = now;
         if (!panelVisible && _cursorWasOffIcon && cursorOnIcon == true)
             Reset(); // pointer moved onto the icon for a fresh press
@@ -82,6 +87,7 @@ public sealed class TrayToggleGate
     public Decision OnDoubleClick(long now, bool panelVisible)
     {
         _doubleClickAt = now;
+        _releasePending = true;
         if (panelVisible) return Decision.KeepOpen;
         Reset();
         return Decision.Open;
@@ -90,7 +96,9 @@ public sealed class TrayToggleGate
     /// <summary>
     /// The panel would close for a press on the taskbar: keep it open when the press may be a
     /// double-click's second, on the icon (or nowhere known) within the double-click time of the
-    /// press that opened it. The press's release, or Explorer's double-click, then decides.
+    /// press that opened it (the press's release, or Explorer's double-click, then decides), or
+    /// after a double-click until the next press (<see cref="SwallowExpiryMs"/> at most): its own
+    /// press can be reported after its release.
     /// </summary>
     public bool HoldsOpen(long now, bool? cursorOnIcon) =>
         cursorOnIcon != false && (now - _openPressAt <= doubleClickMs() || now - _doubleClickAt <= SwallowExpiryMs);
@@ -111,10 +119,10 @@ public sealed class TrayToggleGate
             if (now - _lastKeySelect < KeyRepeatMs) return Decision.IgnoreRepeat;
             _lastKeySelect = now;
         }
-        else if (now - _doubleClickAt <= SwallowExpiryMs)
+        else if (_releasePending && now - _doubleClickAt <= SwallowExpiryMs)
         {
             // The release of a double-click's second press.
-            _doubleClickAt = Never;
+            _releasePending = false;
             Reset();
             return panelVisible ? Decision.KeepOpen : Decision.Open;
         }

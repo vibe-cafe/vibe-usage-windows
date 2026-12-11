@@ -335,16 +335,27 @@ public class TrayToggleGateTests
     }
 
     [Theory]
+    // Every order of the taskbar's close (c), the double-click (d) and its release (s). The close
+    // is an accessibility event, queued: it can come after the release (dsc, sdc). At 500 ms the
+    // second press is past the double-click time from the first (Windows still reported a
+    // double-click); at 900 ms (a slow setting) it comes after DismissPolicy's opening grace.
+    [InlineData("cds", 500)]
+    [InlineData("csd", 500)]
+    [InlineData("dcs", 500)]
+    [InlineData("dsc", 500)]
+    [InlineData("scd", 500)]
+    [InlineData("sdc", 500)]
+    [InlineData("cds", 900)]
+    [InlineData("csd", 900)]
+    [InlineData("dcs", 900)]
+    [InlineData("dsc", 900)]
+    [InlineData("scd", 900)]
+    [InlineData("sdc", 900)]
     [InlineData("ds", 500)]
     [InlineData("d", 500)]   // no NIN_SELECT for the second release
-    [InlineData("cds", 500)] // second press past the double-click time from the first: Windows still reported a double-click
-    [InlineData("cds", 900)] // a slow double-click time: the press comes after DismissPolicy's opening grace
-    [InlineData("dcs", 900)]
-    [InlineData("dcs", 500)]
+    [InlineData("dc", 500)]
     [InlineData("Cds", 900)] // the close got through (pointer off the icon): the double-click reopens
     [InlineData("dCs", 900)]
-    [InlineData("sd", 500)]  // the release before the double-click message
-    [InlineData("csd", 900)]
     [InlineData("Csd", 900)]
     public void DoubleClickEndsOpenWhateverTheOrder(string order, long doubleClickMs)
     {
@@ -370,6 +381,42 @@ public class TrayToggleGateTests
         Assert.Equal(Swallow, g.OnSelect(10_080, false, false));
         Assert.Equal(Open, g.OnDoubleClick(10_200, panelVisible: false));
         Assert.Equal(KeepOpen, g.OnSelect(10_280, true, false));
+    }
+
+    [Theory]
+    [InlineData(500)]
+    [InlineData(900)]
+    public void AfterADoubleClickTheEmptyTaskbarStillCloses(long doubleClickMs)
+    {
+        var g = Opened(doubleClickMs);
+        g.OnDoubleClick(10_200, true);
+        g.OnSelect(10_280, true, false);
+        Assert.True(g.HoldsOpen(10_320, cursorOnIcon: true));   // its own press, reported late
+        Assert.False(g.HoldsOpen(10_900, cursorOnIcon: false)); // a click on the empty taskbar
+    }
+
+    [Fact]
+    public void AfterADoubleClickTheNextClickOnTheIconClosesEvenWithinTheHold()
+    {
+        var g = Opened();
+        g.OnDoubleClick(10_200, true);
+        g.OnSelect(10_280, true, false);
+        // A new click 0.7 s later: its press ends the hold, the taskbar's close goes through and its release is swallowed.
+        g.OnButtonDown(10_900, panelVisible: true, cursorOnIcon: null);
+        Assert.False(g.HoldsOpen(10_905, cursorOnIcon: true));
+        g.OnAutoClose(10_905, cursorOnIcon: true, fromTaskbar: true);
+        Assert.Equal(Swallow, g.OnSelect(10_980, false, false));
+    }
+
+    [Fact]
+    public void AfterADoubleClickAClickWhoseCloseComesBeforeItsPressStillCloses()
+    {
+        var g = Opened();
+        g.OnDoubleClick(10_200, true);
+        g.OnSelect(10_280, true, false);
+        Assert.True(g.HoldsOpen(10_900, cursorOnIcon: true)); // the new click's close, before its press: held
+        g.OnButtonDown(10_905, panelVisible: true, cursorOnIcon: null);
+        Assert.Equal(Close, g.OnSelect(10_980, true, false)); // its release closes
     }
 
     [Fact]

@@ -239,6 +239,6 @@ Do not mark full acceptance passed: report each remaining gap and prerequisite.
 
 1. 面板关着，双击托盘图标：面板弹出并停留，不闪一下就没。图标在任务栏上和在「^」里各试一次（「^」里双击时，「^」自己可能在第二下之前收起，第二下落到别处，记下实际表现）。
 2. 面板开着，双击托盘图标：最后面板仍开着（中间可以先收起再弹出）。
-3. 单击照旧：单击打开，隔一会儿再单击收起，不弹回；按住图标 1 秒再松开也是收起不弹回；点别的窗口或任务栏空白处收起。
-4. 键盘：Win+B 选到图标按回车打开、再按回车收起；右键菜单照常弹出，「打开面板」能打开。
-5. `%LOCALAPPDATA%\ai.vibecafe.vibe-usage.windows\logs\shell.log` 里，双击对应一行 `tray double-click … -> Open` 或 `-> KeepOpen`，之后的 `tray select … -> KeepOpen`；单击仍是 `-> Open` / `-> Close`。
+3. 单击照旧：单击打开，隔一会儿再单击收起，不弹回；按住图标 1 秒再松开也是收起不弹回；点别的窗口或任务栏空白处收起。双击打开后马上单击图标或点任务栏空白处，同样收起。
+4. 键盘：Win+B 选到图标按回车打开（面板拿到键盘），按 Esc 收起；右键菜单照常弹出，「打开面板」能打开。
+5. 以上都以面板最后开着还是关着为准。`%LOCALAPPDATA%\ai.vibecafe.vibe-usage.windows\logs\shell.log` 只用来诊断：双击一般记作 `tray double-click … -> Open` 或 `-> KeepOpen`，第二下松开（如果 Explorer 发了）记作 `tray select … -> KeepOpen`；单击记作 `-> Open`、`-> Close` 或 `-> Swallow`（按下时面板已被任务栏收起）。不符合预期时把这几行连同前后的 `hide reason=`、`staying open` 一起附上。
