@@ -5,14 +5,15 @@ using System.Threading.Tasks;
 using VibeUsage.App.Panel;
 using VibeUsage.App.Shell;
 using VibeUsage.App.State;
+using VibeUsage.Backend;
 using Xunit;
 
 namespace VibeUsage.App.Tests;
 
 /// <summary>
-/// The classic panel signed out (Mac ClassicPanelSizing, vibe-usage-app#304): its own height and
-/// no footer until the account is linked, then the dashboard's 620; the edge against the taskbar
-/// stays when signing in or out moves the height.
+/// The classic panel signed out (Mac ClassicPanelSizing, vibe-usage-app#304): as tall as its
+/// content and footer until the account is linked, then the dashboard's 620; the edge against the
+/// taskbar stays when signing in or out moves the height.
 /// </summary>
 public class ClassicSizingTests
 {
@@ -26,19 +27,12 @@ public class ClassicSizingTests
         Assert.Equal(620, ClassicSizing.HeightDip(true, () => throw new InvalidOperationException("measured")));
 
     [Theory]
-    // About what the three signed-out states measure (idle, waiting with the code, failed).
-    [InlineData(331.4, 332.0)]
-    [InlineData(466.0, 466.0)]
-    [InlineData(352.01, 353.0)]
+    // About what the signed-out states measure with the footer (idle, the code, failed).
+    [InlineData(381.4, 382.0)]
+    [InlineData(489.0, 489.0)]
+    [InlineData(404.01, 405.0)]
     public void SignedOutTheHeightIsTheContentsOwnRoundedUp(double content, double height) =>
         Assert.Equal(height, ClassicSizing.HeightDip(false, () => content));
-
-    [Fact]
-    public void OnlyTheDashboardHasAFooter()
-    {
-        Assert.True(ClassicSizing.ShowsFooter(true));
-        Assert.False(ClassicSizing.ShowsFooter(false));
-    }
 
     private static readonly Box Screen = new(0, 0, 1920, 1080);
 
@@ -117,9 +111,9 @@ public class ClassicSizingTests
     /// <summary>
     /// 136j's sign-in through the model, as the panel draws it: each start of the demo's device
     /// link (waiting without a code, waiting with WDJB-MJHT, expired, success), then a reset.
-    /// Signed out the panel keeps its content's height and has no footer, whatever step the sign-in
-    /// is at; the success makes it the 620 dashboard with its footer, the reset takes it back, and
-    /// each change of account reaches the whole panel, so it is drawn and measured again.
+    /// Signed out the panel keeps its content's height, whatever step the sign-in is at; the success
+    /// makes it the 620 dashboard, the reset takes it back, and each change of account reaches the
+    /// whole panel, so it is drawn and measured again.
     /// </summary>
     [Fact]
     public async Task SigningInAndOutSwitchesBetweenTheContentsHeightAndTheDashboard()
@@ -137,7 +131,6 @@ public class ClassicSizingTests
             Assert.True(app.Classic, step);
             Assert.False(app.IsConfigured, step);
             Assert.Equal(332, Height());
-            Assert.False(ClassicSizing.ShowsFooter(app.IsConfigured), step);
         }
 
         SignedOut("idle");
@@ -159,7 +152,8 @@ public class ClassicSizingTests
         await app.StartLinkAsync();
         WaitFor(() => app.IsConfigured);
         Assert.Equal(620, Height());
-        Assert.True(ClassicSizing.ShowsFooter(app.IsConfigured));
+        Assert.False(app.Linking);
+        Assert.Null(app.LinkCode);
         Assert.Contains(PanelArea.All, areas);
 
         areas.Clear();
@@ -167,6 +161,45 @@ public class ClassicSizingTests
         await app.ReloadStatusAsync();
         SignedOut("reset");
         Assert.Contains(PanelArea.All, areas);
+    }
+
+    /// <summary>
+    /// A success straight from the code with a slow account read (the success event comes first,
+    /// <c>get_app_status</c> after it): every state the panel is drawn in on the way is the code or
+    /// the dashboard, never the idle sign-in between, so the panel goes from the code's height to 620
+    /// in one step instead of shrinking to the idle height first.
+    /// </summary>
+    [Fact]
+    public async Task ASuccessFromTheCodeGoesStraightToTheDashboard()
+    {
+        ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
+        var backend = DemoBackend.Create(new DemoScenario("136j"), new Inline());
+        using var app = new AppModel(backend, style: new(true));
+        await app.StartAsync();
+        _ = app.StartLinkAsync(); // the demo holds the first code back; the second start shows it
+        await app.CancelLinkAsync();
+        await app.StartLinkAsync();
+        Assert.Equal("WDJB-MJHT", app.LinkCode);
+
+        var respond = backend.Respond!;
+        var accountRead = new TaskCompletionSource();
+        backend.Respond = async (name, args) =>
+        {
+            if (name != "get_app_status") return await respond(name, args);
+            await accountRead.Task;
+            using var doc = System.Text.Json.JsonDocument.Parse("""{"configured":true,"hostname":"demo","apiUrl":"https://example.invalid","version":"0.8.0","isDev":false,"runtimeAvailable":true,"testDiagnosticsAvailable":false,"updatesAvailable":true,"apiKeyDisplay":"vbu_k3f9...a41c"}""");
+            return doc.RootElement.Clone();
+        };
+        // What the panel would measure in each drawn state: the code 466, the idle sign-in 332.
+        var heights = new List<double>();
+        app.PanelChanged += _ => heights.Add(ClassicSizing.HeightDip(app.IsConfigured, () => app.LinkCode != null ? 466 : 332));
+        backend.Publish(new BackendEvent.DeviceLink(new DeviceLinkState("success")));
+        Assert.DoesNotContain(332.0, heights); // the account is not read yet: still the code
+        accountRead.SetResult();
+        WaitFor(() => app.IsConfigured && !app.Linking);
+        Assert.Null(app.LinkCode);
+        Assert.DoesNotContain(332.0, heights);
+        Assert.Equal(620, heights[^1]);
     }
 
     private static void WaitFor(Func<bool> done)
