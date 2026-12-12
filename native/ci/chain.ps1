@@ -184,6 +184,17 @@ function Test-Destinations([string]$Label, [datetime]$Since, $Proxy, $Https, [sc
 }
 
 # --- set-up -------------------------------------------------------------------------------------
+# The rounds below count reads within one day of the runner's clock (UTC, the app's local day and
+# the fake service's "today"). When the day changes while the panel shows, the panel reads its
+# period once more (AppModel.PanelClockTick, the Mac's calendarDayDidChange): right, but a round
+# would count it as unexpected (#197: two chains started at 23:57 failed Q1 on it at 00:00:12).
+# The chain takes 7 to 8 minutes; closer to midnight than 12, it waits for the new day first.
+$untilMidnight = [datetime]::Today.AddDays(1) - [datetime]::Now
+if ($untilMidnight -lt [timespan]::FromMinutes(12)) {
+    $wait = [math]::Ceiling($untilMidnight.TotalSeconds) + 5
+    Write-Host "waiting $wait s for midnight on the runner's clock, so the chain runs within one day"
+    Start-Sleep -Seconds $wait
+}
 Write-Host "python: $(python --version 2>&1)"
 Set-Resolution @('1920x1080')
 Set-DarkTheme
