@@ -83,6 +83,8 @@ internal sealed class DemoData
     private bool autoSyncStarted;
     /// <summary>136j-land: the account read after the success is answered 1.5 s late.</summary>
     private bool slowAccount;
+    /// <summary>136j-land: each start or cancel begins a new round, as the backend's link generation.</summary>
+    private int landRound;
     private readonly TaskCompletionSource<JsonElement> delayedCode = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public DemoData(DemoScenario scenario, DateTimeOffset now, DemoSettingsScene? settings = null)
@@ -142,7 +144,8 @@ internal sealed class DemoData
     {
         if (scene.Id == "136j-land")
         {
-            if (name == "start_device_link") _ = LandAfterCode(fake);
+            if (name == "start_device_link") _ = LandAfterCode(fake, NextLandRound());
+            else if (name is "cancel_device_link" or "reset_config") NextLandRound();
             else if (name == "get_app_status" && TakeSlowAccount()) return AnswerLater(fake, name, args, 1500);
         }
         if (name == "start_device_link" && scene.Id == "136j")
@@ -404,17 +407,24 @@ internal sealed class DemoData
     /// <summary>
     /// 136j-land: the code shows, 2.5 s later the browser confirms (linked, the success event), and the
     /// account read that follows is answered 1.5 s late, as a slow get_app_status. The panel must go from
-    /// the code straight to the dashboard (AppModel.LandLinkAsync).
+    /// the code straight to the dashboard (AppModel.LandLinkAsync). A round cancelled or started again
+    /// meanwhile confirms nothing, as the backend drops an old poll's result (device_link.rs generation).
     /// </summary>
-    private async Task LandAfterCode(FakeBackend fake)
+    private async Task LandAfterCode(FakeBackend fake, int round)
     {
         await Task.Delay(2500).ConfigureAwait(false);
         lock (gate)
         {
+            if (round != landRound) return;
             linked = true;
             slowAccount = true;
         }
         PublishSafe(fake, new BackendEvent.DeviceLink(new DeviceLinkState("success")));
+    }
+
+    private int NextLandRound()
+    {
+        lock (gate) return ++landRound;
     }
 
     private bool TakeSlowAccount()

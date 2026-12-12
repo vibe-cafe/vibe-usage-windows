@@ -106,14 +106,23 @@ function Classic-Step([string]$Scene, [string[]]$Names, [bool]$Linked, [long]$Sa
     # FlyoutController: 620 DIP, at most the work area less 8 DIP and the 6 DIP gap to the taskbar.
     $dashboard = [math]::Min([math]::Ceiling(620 * $s), $work.Height - [math]::Round(8 * $s) - [math]::Round(6 * $s))
     $left = $n[1]; $top = $n[2]; $right = $n[1] + $n[3]; $bottom = $n[2] + $n[4]
-    foreach ($name in $Names) {
-        $e = $rows | Where-Object { $_.Name -eq $name } | Select-Object -First 1
+    $inside = New-Object System.Collections.Generic.List[object]
+    foreach ($name in $Names) { $inside.Add(($rows | Where-Object { $_.Name -eq $name } | Select-Object -First 1)) }
+    # The footer, each part by its name: the buttons 更新数据 and 关闭 and, signed out, 本地配额可直接使用.
+    $footer = @()
+    foreach ($name in @('更新数据', '关闭')) {
+        $button = $rows | Where-Object { $_.Type -eq 'Button' -and $_.Name -eq $name } | Select-Object -First 1
+        if ($button) { $footer += $button; $inside.Add($button) } else { $classicProblems.Add("${Scene}: the footer's $name button is missing") }
+    }
+    if (-not $Linked) {
+        $localText = $rows | Where-Object { $_.Name -eq '本地配额可直接使用' } | Select-Object -First 1
+        if ($localText) { $inside.Add($localText) } else { $classicProblems.Add("${Scene}: the footer's 本地配额可直接使用 is missing") }
+    }
+    foreach ($e in $inside) {
         if ($e.X -lt $left -or $e.Y -lt $top -or $e.X + $e.W -gt $right + 1 -or $e.Y + $e.H -gt $bottom + 1) {
-            $classicProblems.Add("${Scene}: $name ($($e.X),$($e.Y) $($e.W)x$($e.H)) is not wholly inside the panel ($left,$top - $right,$bottom)")
+            $classicProblems.Add("${Scene}: $($e.Name) ($($e.X),$($e.Y) $($e.W)x$($e.H)) is not wholly inside the panel ($left,$top - $right,$bottom)")
         }
     }
-    $footer = @($rows | Where-Object { $_.Type -eq 'Button' -and $_.Name -in @('更新数据', '关闭') })
-    if ($footer.Count -ne 2) { $classicProblems.Add("${Scene}: the footer's 更新数据 and 关闭 are not both there") }
     # The empty band between the last control above the footer and the footer's buttons.
     $footerTop = if ($footer.Count) { ($footer | Measure-Object -Property Y -Minimum).Minimum } else { $bottom }
     $last = ($rows | Where-Object { $_.Type -in @('Button', 'Text') -and $_.Y -ge $top -and $_.Y + $_.H -le $footerTop } |
@@ -128,7 +137,9 @@ function Classic-Step([string]$Scene, [string[]]$Names, [bool]$Linked, [long]$Sa
     } else {
         if ($n[4] -ge $dashboard) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, as tall as the dashboard ($dashboard)") }
         # Under the sign-in box: its 12 DIP padding and border, the cards' 16 DIP, the footer's rule and 8 DIP: about 38 DIP.
+        # Much more is empty panel; much less, the footer measured short and the content cut under it.
         if ($gap -gt [math]::Ceiling(56 * $s)) { $classicProblems.Add("${Scene}: signed out, $gap px of empty panel above the footer") }
+        if ($gap -lt [math]::Floor(30 * $s)) { $classicProblems.Add("${Scene}: signed out, only $gap px above the footer (about 38 DIP expected): the content may be cut") }
         if ($SameHeightAs -gt 0 -and $n[4] -ne $SameHeightAs) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, not the idle $SameHeightAs") }
         if ($TallerThan -gt 0 -and $n[4] -le $TallerThan) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, not taller than the idle $TallerThan") }
     }
@@ -191,18 +202,32 @@ try {
     }
     Write-Host "classic signed out, Tab from 详情: $($trail -join ' → ')"
     if (-not $onLink) { $classicProblems.Add("classic-signed-out: Tab from 详情 did not reach 登录并链接数据 ($($trail -join ' → '))") }
+    # 「更新数据」 signed out: the quotas read once and no usage sync, nothing being linked (ClassicFooter). The
+    # demo's quota read takes 2.5 s; the next step starts after it.
+    New-LogLines | Out-Null
+    Press '更新数据'
+    Pump 3000
+    $updated = @(New-LogLines)
+    $quotaReads = Count $updated 'quota refresh requested scope=all'
+    $syncs = Count $updated 'sync requested'
+    $ignored = Count $updated '(quota refresh|update data) ignored'
+    Write-Host "classic signed out, 更新数据: $quotaReads quota refresh, $syncs sync, $ignored ignored"
+    if ($quotaReads -ne 1 -or $syncs -ne 0 -or $ignored -ne 0) {
+        $updated | ForEach-Object { Write-Host "  log: $_" }
+        $classicProblems.Add("classic-signed-out: 更新数据 asked $quotaReads quota refresh(es) and $syncs sync(s), $ignored ignored (1 and 0, 0 ignored expected)")
+    }
     Press '登录并链接数据'
-    Classic-Step 'classic-waiting' @('等待浏览器确认…', '取消，重新开始') $false -TallerThan $idle | Out-Null
+    $waiting = @(Classic-Step 'classic-waiting' @('等待浏览器确认…', '取消，重新开始') $false -TallerThan $idle)[-1]
     Press '取消，重新开始'
     Press '登录并链接数据'
-    Classic-Step 'classic-code' @('请确认浏览器中显示的验证码与下方一致', 'WDJB-MJHT', '取消，重新开始') $false -TallerThan $idle | Out-Null
+    $code = @(Classic-Step 'classic-code' @('请确认浏览器中显示的验证码与下方一致', 'WDJB-MJHT', '取消，重新开始') $false -TallerThan $idle)[-1]
     # Shorter while it shows: 取消 takes the code away, back to the idle height.
     Press '取消，重新开始'
     Classic-Step 'classic-cancelled' @('登录并链接数据') $false -SameHeightAs $idle | Out-Null
     Press '登录并链接数据'
     Classic-Step 'classic-failed' @('验证码已过期，请重新登录。', '登录并链接数据') $false -TallerThan $idle | Out-Null
     Press '登录并链接数据'
-    Classic-Step 'classic-linked' @('详情', '排行榜', '设置') $true | Out-Null
+    $dashboard = @(Classic-Step 'classic-linked' @('详情', '排行榜', '设置') $true)[-1]
     # Signing out: Settings → 数据同步 → 重置… → 重置. 「设置」 puts the panel away (pinned or not), so a start of
     # the exe opens it again, signed out.
     Press '设置'
@@ -216,6 +241,8 @@ try {
 
     # A success straight from the code, its account read 1.5 s late (136j-land): from the code's height
     # to the dashboard's in one step, never back to a signed-out height between (AppModel.LandLinkAsync).
+    # The heights are the ones measured above: idle, then the code (the waiting height may show while the
+    # code is read), then the dashboard, and nothing else.
     $proc = Open-Scene '136j-land' @('--test-style=classic')
     $heights = New-Object System.Collections.Generic.List[long]
     $heights.Add([long](Wait-SettledRect)[4])
@@ -227,9 +254,9 @@ try {
         Pump 30
     } while ([DateTime]::UtcNow -lt $until)
     Write-Host "classic landing, heights in order: $($heights -join ' → ') px"
-    $rising = $true
-    for ($i = 1; $i -lt $heights.Count; $i++) { if ($heights[$i] -le $heights[$i - 1]) { $rising = $false } }
-    if ($heights.Count -ne 3 -or -not $rising) { $classicProblems.Add("classic-landed: from the idle height through the code to the dashboard in one step each, not $($heights -join ' → ')") }
+    if (($heights -join ',') -notin @("$idle,$code,$dashboard", "$idle,$waiting,$code,$dashboard")) {
+        $classicProblems.Add("classic-landed: $($heights -join ' → ') px, not $idle → $code (the code, as in classic-code) → $dashboard (with $waiting before the code at most)")
+    }
     Classic-Step 'classic-landed' @('详情', '排行榜', '设置') $true | Out-Null
     if ($classicProblems.Count -eq 0) { Write-Host 'PASS classic panel signed out: content and footer height, the taskbar edge kept, one step to the dashboard' }
 

@@ -61,10 +61,10 @@ public class ClassicSizingTests
     [MemberData(nameof(Taskbars))]
     public void SigningInAndOutKeepsTheEdgeAgainstTheTaskbar(TaskbarEdge edge, Box work, Box icon, double scale)
     {
-        var (signedOut, placed) = Card(work, icon, 332, scale);
+        var (signedOut, placed) = Card(work, icon, 382, scale);
         var (dashboard, _) = Card(work, icon, ClassicSizing.DashboardDip, scale);
         Assert.Equal(edge, placed);
-        Assert.Equal(Math.Ceiling(332 * scale), signedOut.H);
+        Assert.Equal(Math.Ceiling(382 * scale), signedOut.H);
         Assert.Equal(Math.Ceiling(620 * scale), dashboard.H);
         double gap = Math.Round(6 * scale);
         switch (edge)
@@ -102,10 +102,10 @@ public class ClassicSizingTests
     public void OnAShortScreenTheDashboardIsCappedAndTheSignedOutPanelStillFollowsItsContent()
     {
         // 1366 × 768 at 125 % with a 40 px taskbar: 620 DIP (775 px) do not fit between the
-        // 8 px gap to the taskbar and the 10 px inset at the top (the middle scrolls); 332 DIP do.
+        // 8 px gap to the taskbar and the 10 px inset at the top (the middle scrolls); 382 DIP do.
         var work = new Box(0, 0, 1366, 728);
         Assert.Equal(728 - 8 - 10, PanelPlacement.Height(620, 1.25, 0, work.H, TaskbarEdge.Bottom));
-        Assert.Equal(415, PanelPlacement.Height(332, 1.25, 0, work.H, TaskbarEdge.Bottom));
+        Assert.Equal(478, PanelPlacement.Height(382, 1.25, 0, work.H, TaskbarEdge.Bottom));
     }
 
     /// <summary>
@@ -124,13 +124,13 @@ public class ClassicSizingTests
         await app.StartAsync();
         var areas = new List<PanelArea>();
         app.PanelChanged += areas.Add;
-        const double content = 331.4;
+        const double content = 381.4;
         double Height() => ClassicSizing.HeightDip(app.IsConfigured, () => content);
         void SignedOut(string step)
         {
             Assert.True(app.Classic, step);
             Assert.False(app.IsConfigured, step);
-            Assert.Equal(332, Height());
+            Assert.Equal(382, Height());
         }
 
         SignedOut("idle");
@@ -183,28 +183,62 @@ public class ClassicSizingTests
 
         var respond = backend.Respond!;
         var accountRead = new TaskCompletionSource();
+        int accountReads = 0;
         backend.Respond = async (name, args) =>
         {
             if (name != "get_app_status") return await respond(name, args);
+            Interlocked.Increment(ref accountReads);
             await accountRead.Task;
             using var doc = System.Text.Json.JsonDocument.Parse("""{"configured":true,"hostname":"demo","apiUrl":"https://example.invalid","version":"0.8.0","isDev":false,"runtimeAvailable":true,"testDiagnosticsAvailable":false,"updatesAvailable":true,"apiKeyDisplay":"vbu_k3f9...a41c"}""");
             return doc.RootElement.Clone();
         };
-        // What the panel would measure in each drawn state: the code 466, the idle sign-in 332.
+        // What the panel would measure in each drawn state, the footer included: the code 489, the idle sign-in 382.
         var heights = new List<double>();
-        app.PanelChanged += _ => heights.Add(ClassicSizing.HeightDip(app.IsConfigured, () => app.LinkCode != null ? 466 : 332));
+        app.PanelChanged += _ => heights.Add(ClassicSizing.HeightDip(app.IsConfigured, () => app.LinkCode != null ? 489 : 382));
         backend.Publish(new BackendEvent.DeviceLink(new DeviceLinkState("success")));
-        Assert.DoesNotContain(332.0, heights); // the account is not read yet: still the code
+        Assert.DoesNotContain(382.0, heights); // the account is not read yet: still the code
+        // A second success while the account is read lands nothing more: one read, one landing.
+        backend.Publish(new BackendEvent.DeviceLink(new DeviceLinkState("success")));
+        Assert.Equal(1, accountReads);
         accountRead.SetResult();
         WaitFor(() => app.IsConfigured && !app.Linking);
         Assert.Null(app.LinkCode);
-        Assert.DoesNotContain(332.0, heights);
+        Assert.DoesNotContain(382.0, heights);
         Assert.Equal(620, heights[^1]);
+        Assert.Equal(1, accountReads);
     }
 
-    private static void WaitFor(Func<bool> done)
+    /// <summary>
+    /// 136j-land, the CI scene of the landing: a round cancelled before its browser confirms
+    /// lands nothing, not the next round either (the backend drops an old poll's result). Started
+    /// again at once, only the new round's success comes, and it signs in.
+    /// </summary>
+    [Fact]
+    public async Task InTheLandingSceneACancelledRoundConfirmsNothing()
     {
-        for (int i = 0; i < 300 && !done(); i++) Thread.Sleep(10);
+        ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
+        var backend = DemoBackend.Create(new DemoScenario("136j-land"), new Inline());
+        using var app = new AppModel(backend, style: new(true));
+        await app.StartAsync();
+        int successes = 0;
+        using var watch = backend.Subscribe(e =>
+        {
+            if (e is BackendEvent.DeviceLink { Value.Status: "success" }) Interlocked.Increment(ref successes);
+        });
+        await app.StartLinkAsync();
+        Assert.Equal("WDJB-MJHT", app.LinkCode);
+        await app.CancelLinkAsync();
+        await app.StartLinkAsync();
+        Assert.Equal("WDJB-MJHT", app.LinkCode);
+        // 2.5 s to the browser's confirmation, then the account read answered 1.5 s late.
+        WaitFor(() => app.IsConfigured && !app.Linking, 8000);
+        Thread.Sleep(300);
+        Assert.Equal(1, successes);
+    }
+
+    private static void WaitFor(Func<bool> done, int ms = 3000)
+    {
+        for (int i = 0; i < ms / 10 && !done(); i++) Thread.Sleep(10);
         Assert.True(done());
     }
 }
