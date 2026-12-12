@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- The shell's pure parts (open and close rules, tray retry, placement,
-       click race, launch options, sync label, path markup, display mapping,
+       the classic panel's height, click race, launch options, sync label, path markup, display mapping,
        demo data and scenes, the open's step times and stall watch, subscription order, the settings window's rules and model, the colour palette and the appearance choice), compiled from the app's sources: no WinUI, runs on macOS. -->
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -37,6 +37,7 @@
     <Compile Include="../../src/VibeUsage.App/Panel/ProviderMarks.cs" Link="App/ProviderMarks.cs" />
     <Compile Include="../../src/VibeUsage.App/Panel/Palette.cs" Link="App/Palette.cs" />
     <Compile Include="../../src/VibeUsage.App/Panel/ClassicPalette.cs" Link="App/ClassicPalette.cs" />
+    <Compile Include="../../src/VibeUsage.App/Panel/ClassicSizing.cs" Link="App/ClassicSizing.cs" />
     <Compile Include="../../src/VibeUsage.App/Panel/CjkText.cs" Link="App/CjkText.cs" />
     <Compile Include="../../src/VibeUsage.App/State/DisplayMapping.cs" Link="App/DisplayMapping.cs" />
     <Compile Include="../../src/VibeUsage.App/State/DemoBackend.cs" Link="App/DemoBackend.cs" />
