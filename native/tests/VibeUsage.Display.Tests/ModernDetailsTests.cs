@@ -64,55 +64,86 @@ public class ModernDetailsTests
     }
 
     [Fact]
-    public void tokenFiguresTakeTheUnitOfTheCardsTotal()
+    public void tokenFiguresTakeTheirOwnUnit()
     {
-        (double value, double total, string text)[] cases = [(65500000,65500000,"65.5M"),(700000,65500000,"0.7M"),
-            (104000000,104000000,"104M"),(98800000,104000000,"98.8M"),(1000000,104000000,"1.0M"),
-            (20000,65500000,"<0.1M"),(1.5e9,21e9,"1.5B"),(1.5e9,2.1e9,"1.50B"),(999600,999600,"1.00M"),(48000,120000,"48.0K"),
-            (850,850,"850"),(0,0,"0")];
-        foreach (var (value, total, text) in cases) Assert.Equal(text, DetailsFormat.Value(value, Metric.Tokens, total));
-        Assert.Equal("$41.20", DetailsFormat.Value(41.2, Metric.Cost, 41.2));
+        // 135a and 135b keep their large figures; the small ones read at their own size (135a wrote 0.7M,
+        // 7.0M, 1.0M); a sliver of a large card reads what it is, not 「<0.1M」; under a thousand is a plain
+        // count, and a figure that would read 1000 of a unit takes the next.
+        (double value, string text)[] cases = [(65_500_000,"65.5M"),(62_200_000,"62.2M"),(104_000_000,"104M"),(98_800_000,"98.8M"),
+            (700_000,"700K"),(7_000_000,"7.00M"),(1_000_000,"1.00M"),(20_000,"20.0K"),
+            (850,"850"),(999.4,"999"),(999.5,"1.00K"),(999_499,"999K"),(999_600,"1.00M"),(1,"1"),(0,"0")];
+        foreach (var (value, text) in cases) Assert.Equal(text, DetailsFormat.Value(value, Metric.Tokens));
+        Assert.Equal("$41.20", DetailsFormat.Value(41.2, Metric.Cost));
     }
 
     [Fact]
-    public void aCardUnderTenOfItsUnitReadsToTheHundredth()
+    public void theRingsCenterKeepsItsFormat()
     {
-        // #298: 1.05B of models read 1.1B / 0.9B / 0.1B / <0.1B / <0.1B beside 88% / 6% / 3% / 3%.
-        const double total = 1_050_000_000;
-        Assert.Equal("1.05B", DetailsFormat.Center(total, Metric.Tokens));
-        Assert.Equal(["0.92B", "0.06B", "0.03B", "0.03B"],
-            new[] { 924_000_000, 63_000_000, 31_500_000, 31_500_000.0 }.Select(v => DetailsFormat.Value(v, Metric.Tokens, total)));
-        // B: a total that rounds to 1000M opens it; two decimals under 10B, one from there, none for a figure from 100B up.
-        // M and K the same way.
-        Assert.Equal(["999M", "1.00B", "9.99B", "10.0B", "120B", "2.50M", "9.99M", "9.99M", "10.0M", "10.0M", "999", "1.00K", "9.99K", "10.0K"],
-            new[] { 999_499_999, 999_500_000, 9_994_000_000, 9_995_000_000, 120_000_000_000, 2_500_000, 9_994_000, 9_994_999, 9_995_000,
-                9_996_000, 999, 999.5, 9_994, 9_995 }
+        // #298's card and the edges of every unit: two decimals under 10 of the unit, one under 100, none from there.
+        Assert.Equal(["1.05B", "1.22B", "999M", "1.00B", "9.99B", "10.0B", "120B", "2.50M", "9.99M", "9.99M", "10.0M", "10.0M", "65.5M",
+                "999", "1.00K", "9.99K", "10.0K", "0"],
+            new[] { 1_050_000_000, 1_220_000_000, 999_499_999, 999_500_000, 9_994_000_000, 9_995_000_000, 120_000_000_000, 2_500_000,
+                9_994_000, 9_994_999, 9_995_000, 9_996_000, 65_500_000, 999, 999.5, 9_994, 9_995, 0 }
                 .Select(t => DetailsFormat.Center(t, Metric.Tokens)));
-        (double value, double total, string text)[] cases = [(4_000_000,total,"<0.01B"),(4_999_999,total,"<0.01B"),(5_000_000,total,"0.01B"),
-            (6_000_000,total,"0.01B"),(0,total,"0.00B"),
-            (31_500_000,12e9,"<0.1B"),(924_000_000,12e9,"0.9B"),(31_500_000,120e9,"<0.1B"),
-            (1_234_567,2_500_000,"1.23M"),(4_000,2_500_000,"<0.01M"),(4,5_000,"<0.01K"),(1_234,5_000,"1.23K")];
-        foreach (var (value, cardTotal, text) in cases) Assert.Equal(text, DetailsFormat.Value(value, Metric.Tokens, cardTotal));
     }
 
     [Fact]
-    public void everyFigureAgreesWithItsShareWithinAPoint()
+    public void aBillionCardsSmallRowsReadAtTheirOwnSize()
     {
-        static double Number(string text) => double.Parse(new string(text.Where(c => char.IsDigit(c) || c == '.').ToArray()), CultureInfo.InvariantCulture);
+        // vibe-usage-app#307 (0.10.2, models of a 1.22B card). Before: 1.20B 98% · 0.01B 1% · 0.01B <1% ·
+        // 其余 2 个 <0.01B <1% (Kimi K3.1 Pro and GPT-6.1 Terra <0.01B <1% each).
+        const double astra = 1_196_300_000, luna = 12_200_000, deepSeek = 5_500_000, kimi = 4_900_000, terra = 1_000_000;
+        const double total = astra + luna + deepSeek + kimi + terra;
+        Assert.Equal("1.22B", DetailsFormat.Center(total, Metric.Tokens));
+        (double value, string text, string share)[] rows = [(astra, "1.20B", "98%"), (luna, "12.2M", "1%"), (deepSeek, "5.50M", "<1%"),
+            (kimi + terra, "5.90M", "<1%"), (kimi, "4.90M", "<1%"), (terra, "1.00M", "<1%")];
+        foreach (var (value, text, share) in rows)
+        {
+            Assert.Equal(text, DetailsFormat.Value(value, Metric.Tokens));
+            Assert.Equal(share, DetailsFormat.Share(value / total));
+        }
+        // The issue's other figures: 4.9M, 1M and 40K no longer read alike; #298's card (1.05B) and its tool card's ZCode.
+        Assert.Equal(["4.90M", "1.00M", "40.0K", "924M", "63.0M", "31.5M", "4.00M", "12.2M"],
+            new[] { 4_900_000, 1_000_000, 40_000, 924_000_000, 63_000_000, 31_500_000, 4_000_000, 12_234_567.0 }
+                .Select(v => DetailsFormat.Value(v, Metric.Tokens)));
+    }
+
+    [Fact]
+    public void everyFigureAgreesWithItsShareAndItsOwnValue()
+    {
+        static double Number(string text)
+        {
+            double scale = text[^1] switch { 'B' => 1e9, 'M' => 1e6, 'K' => 1e3, _ => 1 };
+            return double.Parse(new string(text.Where(c => char.IsDigit(c) || c == '.').ToArray()), CultureInfo.InvariantCulture) * scale;
+        }
         double[] totals = [1_000, 5_000, 9_994, 10_000, 120_000, 999_500, 2_500_000, 9_994_000, 9_996_000, 65_500_000,
-            104_000_000, 999_400_000, 999_500_000, 1_050_000_000, 9_994_000_000, 9_996_000_000, 12_000_000_000, 120_000_000_000];
+            104_000_000, 999_400_000, 999_500_000, 1_050_000_000, 1_219_900_000, 9_994_000_000, 9_996_000_000, 12_000_000_000, 120_000_000_000];
         foreach (var total in totals)
         {
             var center = Number(DetailsFormat.Center(total, Metric.Tokens));
-            // From 1% to the whole card, by half a percent.
-            for (int step = 2; step <= 200; step++)
+            // From a hundred-thousandth of the card to the whole of it.
+            for (var share = 0.00001; share <= 1; share *= 1.07)
             {
-                var share = step / 200.0;
-                var text = DetailsFormat.Value(total * share, Metric.Tokens, total);
+                var value = Math.Round(total * share, MidpointRounding.AwayFromZero);
+                if (value < 1) continue;
+                var text = DetailsFormat.Value(value, Metric.Tokens);
                 Assert.False(text.StartsWith('<'), $"{text} of {total}");
-                Assert.True(Math.Abs(Number(text) / center - share) <= 0.01, $"{text} of {total}");
+                // Three significant figures: within half a percent of the row's own value (a plain count is exact)...
+                Assert.True(Math.Abs(Number(text) - value) <= value * 0.005 + 0.5, $"{text} of {total}");
+                // ...and over the center within a point of its share.
+                Assert.True(Math.Abs(Number(text) / center - value / total) <= 0.01, $"{text} of {total}");
             }
         }
+    }
+
+    [Fact]
+    public void theRemainderRowAndItsListReadAlike()
+    {
+        // 「其余 N 个」 is the sum of the rows its list opens to, each written the same way.
+        double[] collapsed = [4_900_000, 1_000_000, 40_000];
+        Assert.Equal("5.94M", DetailsFormat.Value(collapsed.Sum(), Metric.Tokens));
+        Assert.Equal(["4.90M", "1.00M", "40.0K"], collapsed.Select(v => DetailsFormat.Value(v, Metric.Tokens)));
+        Assert.Equal("<1%", DetailsFormat.Share(collapsed.Sum() / 1_219_940_000));
     }
 
     [Fact]
@@ -120,7 +151,7 @@ public class ModernDetailsTests
     {
         Assert.Equal(["$41.20", "$99.99", "$0.0042", "$100", "$269", "$999", "$1000", "$1000", "$71711", "$123457", "$1234568", "$0"],
             new[] { 41.2, 99.99, 0.0042, 100, 268.6, 999.49, 999.99, 1000, 71711.27, 123456.78, 1234567.89, 0 }.Select(c => DetailsFormat.Center(c, Metric.Cost)));
-        Assert.Equal("$71711.27", DetailsFormat.Value(71711.27, Metric.Cost, 71711.27));
+        Assert.Equal("$71711.27", DetailsFormat.Value(71711.27, Metric.Cost));
         Assert.Equal("65.5M", DetailsFormat.Center(65500000, Metric.Tokens));
     }
 

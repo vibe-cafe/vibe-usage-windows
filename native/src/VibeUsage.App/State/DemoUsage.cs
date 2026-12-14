@@ -27,7 +27,7 @@ public enum DemoUsageSet
     Spend,
     /// <summary>
     /// Mac <c>PanelUsage.billion</c> (vibe-usage-app#298): 1.05B, GPT-6.2 Sol 924M (88%), Astra 63M (6%),
-    /// DeepSeek 31.5M (3%) and four more of 31.5M together (3%); ZCode's 4M reads 「&lt;0.01B」 in the tool card.
+    /// DeepSeek 31.5M (3%) and four more of 31.5M together (3%); ZCode's 4M in the tool card.
     /// </summary>
     Billion,
     /// <summary>

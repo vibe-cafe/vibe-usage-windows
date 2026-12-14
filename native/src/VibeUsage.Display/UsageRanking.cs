@@ -73,16 +73,17 @@ public static class DetailsFormat
     }
 
     /// <summary>
-    /// A figure of the card's metric (Mac <c>DetailsFormat.value</c>). Token figures take the unit of
-    /// the card's total (K, M or B) and its decimals: two while the total reads under 10 of the unit,
-    /// so a step of the last digit stays within 1% of the card like the share column (#298: 1.05B,
-    /// 0.92B, 0.06B), otherwise one, none for a figure from 100 up. A figure below the last digit
-    /// reads as present: "&lt;0.01B", "&lt;0.1M".
+    /// A figure of the card's metric (Mac <c>DetailsFormat.value</c>). Token figures are written the way
+    /// the ring's center writes the total, each in its own unit (K, M or B; a figure that would read 1000
+    /// of a unit takes the next): two decimals under 10 of the unit, one under 100, none from there, the
+    /// plain count under a thousand. Three significant figures, so a small row of a large card reads at
+    /// its own size (vibe-usage-app#307: 12.2M, 5.50M, 40.0K under 1.22B rather than 0.01B, "&lt;0.01B")
+    /// and a figure over the center stays within a point of its share (#298).
     /// </summary>
-    public static string Value(double value, Metric metric, double cardTotal)
+    public static string Value(double value, Metric metric)
     {
         if (metric == Metric.Cost) return RecentUsageNumber.Cost(value);
-        var (divisor, suffix) = cardTotal switch
+        var (divisor, suffix) = value switch
         {
             >= 999_500_000 => (1e9, "B"),
             >= 999_500 => (1e6, "M"),
@@ -90,16 +91,14 @@ public static class DetailsFormat
             _ => (1, "")
         };
         if (divisor == 1) return value.ToString("F0", CultureInfo.InvariantCulture);
-        var decimals = cardTotal / divisor < 9.995 ? 2 : 1;
-        var step = decimals == 2 ? 0.01 : 0.1;
         var scaled = value / divisor;
-        if (scaled > 0 && scaled < step / 2) return "<" + step.ToString("F" + decimals, CultureInfo.InvariantCulture) + suffix;
-        return scaled.ToString(scaled >= 99.95 ? "F0" : "F" + decimals, CultureInfo.InvariantCulture) + suffix;
+        var decimals = scaled < 9.995 ? 2 : scaled < 99.95 ? 1 : 0;
+        return scaled.ToString("F" + decimals, CultureInfo.InvariantCulture) + suffix;
     }
 
     public static string Center(double total, Metric metric)
     {
-        var text = Value(total, metric, total);
+        var text = Value(total, metric);
         if (metric == Metric.Tokens) return text;
         var parts = RecentUsageNumber.Parts(text, dropCents: true);
         return parts.Any(p => p.Role == NumberRole.Fraction) ? text : string.Concat(parts.Select(p => p.Text));
