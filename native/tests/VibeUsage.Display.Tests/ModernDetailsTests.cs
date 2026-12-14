@@ -135,6 +135,8 @@ public class ModernDetailsTests
                 var ratio = Number(text) / center;
                 var shown = DetailsFormat.Share(value / total);
                 Assert.False(text.StartsWith('<'), $"{text} of {total}");
+                // Never longer than five characters (1.20B, 12.2M, 999K, 850).
+                Assert.True(text.Length <= 5, $"{text} of {total}");
                 // Three significant figures: within half a percent of the row's own value (a plain count is exact)...
                 Assert.True(Math.Abs(Number(text) - value) <= value * 0.005 + 0.5, $"{text} of {total}");
                 // ...over the center within a point of the exact share...
