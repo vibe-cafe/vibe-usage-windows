@@ -90,8 +90,9 @@ public class ModernDetailsTests
     [Fact]
     public void aBillionCardsSmallRowsReadAtTheirOwnSize()
     {
-        // vibe-usage-app#307 (0.10.2, models of a 1.22B card). Before: 1.20B 98% · 0.01B 1% · 0.01B <1% ·
-        // 其余 2 个 <0.01B <1% (Kimi K3.1 Pro and GPT-6.1 Terra <0.01B <1% each).
+        // vibe-usage-app#307's report (0.10.2, models of a 1.22B card) read 1.20B 98% · 0.01B 1% · 0.01B <1% ·
+        // 其余 2 个 <0.01B <1% (Kimi K3.1 Pro and GPT-6.1 Terra <0.01B <1% each). The figures below are built from
+        // its shares; the old rule read this sample's 其余 2 个 (5.9M) as 0.01B.
         const double astra = 1_196_300_000, luna = 12_200_000, deepSeek = 5_500_000, kimi = 4_900_000, terra = 1_000_000;
         const double total = astra + luna + deepSeek + kimi + terra;
         Assert.Equal("1.22B", DetailsFormat.Center(total, Metric.Tokens));
@@ -117,33 +118,64 @@ public class ModernDetailsTests
             return double.Parse(new string(text.Where(c => char.IsDigit(c) || c == '.').ToArray()), CultureInfo.InvariantCulture) * scale;
         }
         double[] totals = [1_000, 5_000, 9_994, 10_000, 120_000, 999_500, 2_500_000, 9_994_000, 9_996_000, 65_500_000,
-            104_000_000, 999_400_000, 999_500_000, 1_050_000_000, 1_219_900_000, 9_994_000_000, 9_996_000_000, 12_000_000_000, 120_000_000_000];
+            104_000_000, 999_400_000, 999_500_000, 1_015_010_000, 1_050_000_000, 1_219_900_000, 9_994_000_000, 9_996_000_000,
+            12_000_000_000, 120_000_000_000];
+        // From a hundred-thousandth of the card to the whole of it.
+        var shares = new List<double>();
+        for (var step = 0.00001; step < 1; step *= 1.07) shares.Add(step);
+        shares.Add(1);
         foreach (var total in totals)
         {
             var center = Number(DetailsFormat.Center(total, Metric.Tokens));
-            // From a hundred-thousandth of the card to the whole of it.
-            for (var share = 0.00001; share <= 1; share *= 1.07)
+            foreach (var share in shares)
             {
                 var value = Math.Round(total * share, MidpointRounding.AwayFromZero);
                 if (value < 1) continue;
                 var text = DetailsFormat.Value(value, Metric.Tokens);
+                var ratio = Number(text) / center;
+                var shown = DetailsFormat.Share(value / total);
                 Assert.False(text.StartsWith('<'), $"{text} of {total}");
                 // Three significant figures: within half a percent of the row's own value (a plain count is exact)...
                 Assert.True(Math.Abs(Number(text) - value) <= value * 0.005 + 0.5, $"{text} of {total}");
-                // ...and over the center within a point of its share.
-                Assert.True(Math.Abs(Number(text) / center - value / total) <= 0.01, $"{text} of {total}");
+                // ...over the center within a point of the exact share...
+                Assert.True(Math.Abs(ratio - value / total) <= 0.01, $"{text} of {total}");
+                // ...and of the share the row shows, rounded to a whole percent, within a point and a half
+                // (vibe-usage-app#298 read 0.9B beside 88% of 1.1B: six points).
+                if (shown == "<1%") Assert.True(ratio < 0.01, $"{text} {shown} of {total}");
+                else Assert.True(Math.Abs(ratio - double.Parse(shown[..^1], CultureInfo.InvariantCulture) / 100) <= 0.015, $"{text} {shown} of {total}");
             }
+            // A card of one row reads the center's figure and 100%.
+            Assert.Equal(DetailsFormat.Center(total, Metric.Tokens), DetailsFormat.Value(total, Metric.Tokens));
+            Assert.Equal("100%", DetailsFormat.Share(total / total));
         }
     }
 
     [Fact]
-    public void theRemainderRowAndItsListReadAlike()
+    public void aFigureOverTheCenterCanMissTheShownShareByJustOverAPoint()
     {
-        // 「其余 N 个」 is the sum of the rows its list opens to, each written the same way.
+        // Where the center, the row and the whole percent all round the other way: 979M of 1.02B is 95.98%,
+        // shown 97% (979,490,000 of 1,015,010,000 is 96.50%). The old rule read 0.98B: 96.08%.
+        const double total = 1_015_010_000, value = 979_490_000;
+        Assert.Equal("1.02B", DetailsFormat.Center(total, Metric.Tokens));
+        Assert.Equal("979M", DetailsFormat.Value(value, Metric.Tokens));
+        Assert.Equal("97%", DetailsFormat.Share(value / total));
+        var gap = Math.Abs(979.0 / 1020 - 0.97);
+        Assert.InRange(gap, 0.01, 0.015);
+    }
+
+    [Fact]
+    public void theRemainderRowIsTheExactSumWrittenLikeItsList()
+    {
+        // 「其余 N 个」 is the exact sum of the rows its list opens to, written the same way, so by eye they agree up
+        // to the last digit's rounding.
         double[] collapsed = [4_900_000, 1_000_000, 40_000];
         Assert.Equal("5.94M", DetailsFormat.Value(collapsed.Sum(), Metric.Tokens));
         Assert.Equal(["4.90M", "1.00M", "40.0K"], collapsed.Select(v => DetailsFormat.Value(v, Metric.Tokens)));
         Assert.Equal("<1%", DetailsFormat.Share(collapsed.Sum() / 1_219_940_000));
+        // 4.94M and 1.00M shown, 5.95M for their sum (5,949,800): one step of the last digit apart.
+        double[] uneven = [4_944_900, 1_004_900];
+        Assert.Equal(["4.94M", "1.00M"], uneven.Select(v => DetailsFormat.Value(v, Metric.Tokens)));
+        Assert.Equal("5.95M", DetailsFormat.Value(uneven.Sum(), Metric.Tokens));
     }
 
     [Fact]

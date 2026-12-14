@@ -78,7 +78,7 @@ public static class DetailsFormat
     /// of a unit takes the next): two decimals under 10 of the unit, one under 100, none from there, the
     /// plain count under a thousand. Three significant figures, so a small row of a large card reads at
     /// its own size (vibe-usage-app#307: 12.2M, 5.50M, 40.0K under 1.22B rather than 0.01B, "&lt;0.01B")
-    /// and a figure over the center stays within a point of its share (#298).
+    /// and a figure over the center agrees with its share to about a point (#298).
     /// </summary>
     public static string Value(double value, Metric metric)
     {
