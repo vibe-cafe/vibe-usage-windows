@@ -52,6 +52,8 @@ public static partial class DemoScenes
             new("win-details-remainder-up", "工具的其余：下面放不下时开在上面") { Usage = DemoUsageSet.Many, DetailsExpanded = true, OpenRemainder = Dimension.Tool },
             new("win-details-remainder-scroll", "模型的其余很长：列表滚动") { Usage = DemoUsageSet.Many, DetailsExpanded = true, OpenRemainder = Dimension.Model },
             new("win-details-billion", "过 10 亿：两位小数（Mac 298-billion）") { Usage = DemoUsageSet.Billion, DetailsExpanded = true },
+            new("win-details-billion-small", "过 10 亿的小项，点开其余 2 个（Mac 307-billion）") { Usage = DemoUsageSet.BillionSmallRows, DetailsExpanded = true, OpenRemainder = Dimension.Model },
+            new("win-details-thousand", "千级的卡：几百 Token 的小项（Mac 307-thousand）") { Usage = DemoUsageSet.Thousands, DetailsExpanded = true },
         ];
     }
 }
