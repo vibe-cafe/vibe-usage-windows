@@ -190,11 +190,13 @@ impl ConfigManager {
 
     /// 重置配置 in the native app: like [`reset`](Self::reset), but config.json
     /// keeps [`KEYS_KEPT_ON_RESET`] — this machine's upload hostname and the
-    /// Magpie / Kiki cuts, which the CLI's `init` carries over too. Deleting
+    /// Magpie / Kiki cuts. The CLI's `init` keeps these three as well (and
+    /// more: `codexExtraHome`, `extraRoots`, which a reset removes). Deleting
     /// them let the next link pick a new hostname or cut and upload part of the
     /// history a second time under other names (vibe-cafe/vibe-usage#163).
     /// The file is deleted when none of them is there, when it cannot be read,
-    /// or when the smaller file cannot be written, so the key never survives.
+    /// or when the smaller file cannot be written; only if that delete fails
+    /// too can the old file, key included, remain.
     /// The frozen Tauri app keeps calling `reset`.
     pub fn reset_keeping_upload_identity(&self) -> std::io::Result<()> {
         let path = self.config_path();
@@ -364,7 +366,7 @@ mod tests {
         std::fs::write(
             mgr.config_path(),
             r#"{"apiKey":"vbu_old","apiUrl":"https://vibefriends.com","hostname":"my-pc",
-                "magpieStartAt":"2026-11-06T10:30:00.000Z","kikiStartAt":"none",
+                "magpieStartAt":"none","kikiStartAt":"2026-11-20T08:30:00.000Z",
                 "codexExtraHome":"D:\\codex","extraRoots":{"codex":["D:\\orca"]},
                 "lastUploadProject":true,"futureField":{"x":1}}"#,
         )
@@ -379,8 +381,8 @@ mod tests {
             kept,
             serde_json::json!({
                 "hostname": "my-pc",
-                "magpieStartAt": "2026-11-06T10:30:00.000Z",
-                "kikiStartAt": "none",
+                "magpieStartAt": "none",
+                "kikiStartAt": "2026-11-20T08:30:00.000Z",
             })
         );
         assert!(!mgr.is_configured(), "the key must go");
@@ -395,8 +397,8 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(mgr.config_path()).unwrap()).unwrap();
         assert_eq!(raw["apiKey"], "vbu_new");
         assert_eq!(raw["hostname"], "my-pc");
-        assert_eq!(raw["magpieStartAt"], "2026-11-06T10:30:00.000Z");
-        assert_eq!(raw["kikiStartAt"], "none");
+        assert_eq!(raw["magpieStartAt"], "none");
+        assert_eq!(raw["kikiStartAt"], "2026-11-20T08:30:00.000Z");
     }
 
     #[test]

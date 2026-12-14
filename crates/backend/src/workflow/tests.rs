@@ -1442,3 +1442,34 @@ async fn preloading_panels_about_history_and_settings_snapshots_are_offline() {
     );
     assert_eq!(f.net.take(), [Call::Diagnostics]);
 }
+
+// vibe-cafe/vibe-usage#163: 重置配置 through the native command keeps this
+// machine's upload hostname and the Magpie / Kiki cuts, and removes the key.
+// Calling the frozen app's `reset()` here instead would fail this test.
+#[tokio::test(start_paused = true)]
+async fn reset_config_keeps_the_upload_hostname_and_cuts() {
+    let f = Fixture::new(false, true, vec![]);
+    settle().await;
+    let config = &f.app.ctx().config;
+    let path = config.config_path();
+    let mut linked: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    linked["hostname"] = "kept-host".into();
+    linked["magpieStartAt"] = "none".into();
+    linked["kikiStartAt"] = "2026-11-20T08:30:00.000Z".into();
+    std::fs::write(&path, linked.to_string()).unwrap();
+    std::fs::write(config.state_path(), "{}").unwrap();
+
+    commands::reset_config(f.app.clone()).unwrap();
+
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(
+        kept,
+        serde_json::json!({
+            "hostname": "kept-host",
+            "magpieStartAt": "none",
+            "kikiStartAt": "2026-11-20T08:30:00.000Z",
+        })
+    );
+    assert!(!config.is_configured());
+    assert!(!config.state_path().exists());
+}
