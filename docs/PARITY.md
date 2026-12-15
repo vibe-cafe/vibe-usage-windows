@@ -108,7 +108,7 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 
 | 文件 | 说明 |
 |---|---|
-| `%USERPROFILE%\.vibe-usage\config.json` | `apiKey` / `apiUrl` / `hostname`（camelCase，与 CLI 共享）。正式版默认地址为 `https://vibefriends.com`，开发版默认使用 `http://localhost:3000`。App 在内存中将旧生产地址映射到新站，自定义地址沿用原值。设备绑定、手动 Key 校验、面板用量、「详情」和「排行榜」都使用解析后的地址。绑定成功时，若服务端返回旧生产地址则保存新地址，未返回地址则保存本次绑定所用地址。 |
+| `%USERPROFILE%\.vibe-usage\config.json` | `apiKey` / `apiUrl` / `hostname`（camelCase，与 CLI 共享）。正式版默认地址为 `https://vibefriends.com`，开发版默认使用 `http://localhost:3000`。App 在内存中将旧生产地址映射到新站，自定义地址沿用原值。设备绑定、手动 Key 校验、面板用量、「详情」和「排行榜」都使用解析后的地址。绑定成功时，若服务端返回旧生产地址则保存新地址，未返回地址则保存本次绑定所用地址。原生版「重置配置」只留下 `hostname`、`magpieStartAt`、`kikiStartAt`（本机上传用的设备名和 Magpie / Kiki 模型归属起点；CLI 的 `init` 也保留这三项，另外还保留 `codexExtraHome`、`extraRoots`，这两项重置会删；整个删掉会让重新链接后换设备名或起点，部分历史换个名字再传一遍，vibe-cafe/vibe-usage#163），其余字段连同 Key 一起删除，三项都没有时删除整个文件；Mac 相同。冻结的 Tauri 版仍整个删除。 |
 | `%USERPROFILE%\.vibe-usage\state.json` | CLI 增量同步状态；「重置配置」时一并删除（修复 macOS/CLI 的 reset 不清 state 问题） |
 | `%USERPROFILE%\.vibe-usage\claude-rate-limits.json` | 旧版本 statusline 留下的抓取文件；当前版本不再读取（`crates/core/rate_limit/claude.rs` 的旧解析器已无调用方），也不安装 statusline |
 | `%USERPROFILE%\.codex\sessions\` | Codex 配额日志（只读）。设置了非空 `CODEX_HOME` 时，原生版只读该目录的 `sessions`。Windows 实时读取器按传入的路径取值，Mac 还会展开路径开头的 `~`。 |

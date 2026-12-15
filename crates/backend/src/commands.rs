@@ -486,7 +486,9 @@ pub fn reset_config(app: Backend) -> Result<(), String> {
     *generation += 1;
     scheduler::stop(&app);
     let ctx = app.ctx();
-    ctx.config.reset().map_err(|e| e.to_string())?;
+    ctx.config
+        .reset_keeping_upload_identity()
+        .map_err(|e| e.to_string())?;
     // The app's own sync history goes with the configuration it describes.
     if let Some(dir) = ctx.settings_path.parent() {
         let _ = std::fs::remove_file(crate::services::sync_history::path_in(dir));

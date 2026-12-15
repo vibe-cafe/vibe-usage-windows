@@ -187,6 +187,57 @@ impl ConfigManager {
         let _ = fs::remove_file(self.state_path());
         Ok(())
     }
+
+    /// 重置配置 in the native app: like [`reset`](Self::reset), but config.json
+    /// keeps [`KEYS_KEPT_ON_RESET`] — this machine's upload hostname and the
+    /// Magpie / Kiki cuts. The CLI's `init` keeps these three as well (and
+    /// more: `codexExtraHome`, `extraRoots`, which a reset removes). Deleting
+    /// them let the next link pick a new hostname or cut and upload part of the
+    /// history a second time under other names (vibe-cafe/vibe-usage#163).
+    /// The file is deleted when none of them is there, when it cannot be read,
+    /// or when the smaller file cannot be written; only if that delete fails
+    /// too can the old file, key included, remain.
+    /// The frozen Tauri app keeps calling `reset`.
+    pub fn reset_keeping_upload_identity(&self) -> std::io::Result<()> {
+        let path = self.config_path();
+        let kept = fs::read_to_string(&path)
+            .ok()
+            .and_then(|raw| kept_on_reset(&raw));
+        match kept {
+            Some(data) => {
+                if atomic_write(&path, data.as_bytes()).is_err() {
+                    let _ = fs::remove_file(&path);
+                }
+            }
+            None => {
+                let _ = fs::remove_file(&path);
+            }
+        }
+        let _ = fs::remove_file(self.state_path());
+        Ok(())
+    }
+}
+
+/// What 重置配置 keeps in config.json (see
+/// [`ConfigManager::reset_keeping_upload_identity`]). A per-machine key the CLI
+/// adds to config.json later belongs here, and in the Mac app's
+/// `ConfigManager.keysKeptOnReset`.
+pub const KEYS_KEPT_ON_RESET: [&str; 3] = ["hostname", "kikiStartAt", "magpieStartAt"];
+
+/// The config a reset leaves, or `None` when nothing is to be kept.
+fn kept_on_reset(raw: &str) -> Option<String> {
+    let serde_json::Value::Object(existing) = serde_json::from_str::<serde_json::Value>(raw).ok()?
+    else {
+        return None;
+    };
+    let kept: serde_json::Map<String, serde_json::Value> = existing
+        .into_iter()
+        .filter(|(key, value)| KEYS_KEPT_ON_RESET.contains(&key.as_str()) && !value.is_null())
+        .collect();
+    if kept.is_empty() {
+        return None;
+    }
+    serde_json::to_string_pretty(&serde_json::Value::Object(kept)).ok()
 }
 
 /// Write beside the destination, then replace it in one rename.
@@ -305,6 +356,70 @@ mod tests {
         mgr.reset().unwrap();
         assert!(!mgr.config_path().exists());
         assert!(!mgr.state_path().exists());
+    }
+
+    // vibe-cafe/vibe-usage#163
+    #[test]
+    fn reset_keeping_upload_identity_keeps_only_hostname_and_cuts() {
+        let dir = tempdir().unwrap();
+        let mgr = ConfigManager::with_dir(dir.path().to_path_buf(), false);
+        std::fs::write(
+            mgr.config_path(),
+            r#"{"apiKey":"vbu_old","apiUrl":"https://vibefriends.com","hostname":"my-pc",
+                "magpieStartAt":"none","kikiStartAt":"2026-11-20T08:30:00.000Z",
+                "codexExtraHome":"D:\\codex","extraRoots":{"codex":["D:\\orca"]},
+                "lastUploadProject":true,"futureField":{"x":1}}"#,
+        )
+        .unwrap();
+        std::fs::write(mgr.state_path(), "{}").unwrap();
+
+        mgr.reset_keeping_upload_identity().unwrap();
+
+        let kept: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(mgr.config_path()).unwrap()).unwrap();
+        assert_eq!(
+            kept,
+            serde_json::json!({
+                "hostname": "my-pc",
+                "magpieStartAt": "none",
+                "kikiStartAt": "2026-11-20T08:30:00.000Z",
+            })
+        );
+        assert!(!mgr.is_configured(), "the key must go");
+        assert!(!mgr.state_path().exists());
+
+        // Linking again (device_link::configure) merges into what was kept.
+        let mut relinked = mgr.load().unwrap();
+        relinked.api_key = Some("vbu_new".into());
+        relinked.api_url = Some(RELEASE_API_URL.into());
+        mgr.save(&relinked).unwrap();
+        let raw: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(mgr.config_path()).unwrap()).unwrap();
+        assert_eq!(raw["apiKey"], "vbu_new");
+        assert_eq!(raw["hostname"], "my-pc");
+        assert_eq!(raw["magpieStartAt"], "none");
+        assert_eq!(raw["kikiStartAt"], "2026-11-20T08:30:00.000Z");
+    }
+
+    #[test]
+    fn reset_keeping_upload_identity_deletes_a_config_with_nothing_to_keep() {
+        let dir = tempdir().unwrap();
+        let mgr = ConfigManager::with_dir(dir.path().to_path_buf(), false);
+        for raw in [
+            r#"{"apiKey":"vbu_x","apiUrl":"https://vibefriends.com"}"#,
+            r#"{"apiKey":"vbu_x","magpieStartAt":null}"#,
+            "not json",
+            "[]",
+        ] {
+            std::fs::write(mgr.config_path(), raw).unwrap();
+            std::fs::write(mgr.state_path(), "{}").unwrap();
+            mgr.reset_keeping_upload_identity().unwrap();
+            assert!(!mgr.config_path().exists(), "{raw}");
+            assert!(!mgr.state_path().exists(), "{raw}");
+        }
+        // Nothing there stays nothing.
+        mgr.reset_keeping_upload_identity().unwrap();
+        assert!(!mgr.config_path().exists());
     }
 
     #[test]
