@@ -19,7 +19,8 @@
 //!    a broken script, no entries), the manual proxy below applies if it is on
 //!    (what WinINet does), otherwise the route is `Unresolved`. The older
 //!    `WinHttpGetProxyForUrl` reported a SOCKS-only PAC as direct
-//!    (vibe-usage-windows#203).
+//!    (vibe-usage-windows#203). WinHTTP knows `SOCKS`, not `SOCKS5`: an
+//!    answer with only `SOCKS5 …; DIRECT` is direct to Windows itself.
 //! 3. The manual proxy (`ProxyEnable` + `ProxyServer`), honouring the bypass
 //!    list (`ProxyOverride`, with `<local>`). A per-protocol list picks the
 //!    entry for the URL's scheme (`https=` for https, falling back to
@@ -1344,11 +1345,11 @@ mod tests {
         assert_eq!(evaluate_pac(&pac("broken.pac"), anthropic), None);
         assert_eq!(evaluate_pac(&pac("missing.pac"), anthropic), None);
         assert_eq!(evaluate_pac("http://127.0.0.1:1/closed.pac", anthropic), None);
-        // `SOCKS5` without a plain `SOCKS` entry.
-        assert_eq!(
-            (evaluate_pac(&pac("socks5-direct.pac"), anthropic), evaluate_pac(&pac("socks5.pac"), anthropic)),
-            (Some("socks=127.0.0.1:7891".to_string()), Some("socks=127.0.0.1:7891".to_string()))
-        );
+        // WinHTTP does not know the `SOCKS5` keyword and skips the entry:
+        // `SOCKS5 a; DIRECT` is direct to Windows itself, and `SOCKS5 a`
+        // alone has no answer (unresolved). Pinned so a change shows up.
+        assert_eq!(evaluate_pac(&pac("socks5-direct.pac"), anthropic).as_deref(), Some(""));
+        assert_eq!(evaluate_pac(&pac("socks5.pac"), anthropic), None);
     }
 
     #[test]
