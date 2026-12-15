@@ -395,8 +395,10 @@ pub enum PacEntry {
 /// Only the first entry counts (the route is the first proxy, as before). An
 /// HTTP proxy the script named with `HTTPS` (`marks.tls`, rewritten to
 /// `PROXY` for WinHTTP) is a TLS proxy, unless the script also names that
-/// address with `PROXY`: then it cannot be told apart. That, no entries, a
-/// scheme the app cannot use, or no host is `None`: unresolved, never direct.
+/// address with `PROXY`: then it cannot be told apart. When some `HTTPS`
+/// address is only put together at run time (`marks.tls_unknown`), no HTTP
+/// proxy can be told apart. Those, no entries, a scheme the app cannot use,
+/// or no host is `None`: unresolved, never direct.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn pac_answer(entries: &[PacEntry], marks: &crate::pac_script::PacMarks) -> Option<String> {
     let (scheme, raw_host, port) = match entries.first()? {
@@ -412,6 +414,7 @@ fn pac_answer(entries: &[PacEntry], marks: &crate::pac_script::PacMarks) -> Opti
     let port = |default: u16| if port == 0 { default } else { port };
     let named = |list: &[String]| list.iter().any(|token| crate::pac_script::names_address(token, raw_host, port(80)));
     match scheme {
+        PacScheme::Http if marks.tls_unknown => None,
         PacScheme::Http if named(&marks.tls) => (!named(&marks.plain)).then(|| format!("https://{host}:{}", port(80))),
         PacScheme::Http => Some(format!("{host}:{}", port(80))),
         PacScheme::Https => Some(format!("https://{host}:{}", port(443))),
@@ -1497,10 +1500,17 @@ mod tests {
         assert_eq!(route("p.example", 8443, &marks), Route::Http("https://p.example:8443".into()));
         assert_eq!(route("::1", 8443, &marks), Route::Http("https://[::1]:8443".into()));
         assert_eq!(route("q", 3128, &marks), Route::Http("http://q:3128".into()));
-        let both = PacMarks { tls: vec!["p.example:8443".into()], plain: vec!["p.example:8443".into()] };
+        let both = PacMarks { tls: vec!["p.example:8443".into()], plain: vec!["p.example:8443".into()], tls_unknown: false };
         assert_eq!(route("p.example", 8443, &both), Route::Unresolved);
-        let no_port = PacMarks { tls: vec!["p.example".into()], plain: vec![] };
+        let no_port = PacMarks { tls: vec!["p.example".into()], plain: vec![], tls_unknown: false };
         assert_eq!(route("p.example", 8443, &no_port), Route::Http("https://p.example:8443".into()));
+        // An `HTTPS` address put together at run time: no HTTP proxy can be
+        // told apart; SOCKS and DIRECT answers are unaffected.
+        let unknown = rewrite("return \"HTTPS \" + addr;").marks;
+        assert!(unknown.tls_unknown);
+        assert_eq!(route("q", 3128, &unknown), Route::Unresolved);
+        assert_eq!(pac_answer(&[pac_proxy(PacScheme::Socks, "127.0.0.1", 1080)], &unknown).as_deref(), Some("socks=127.0.0.1:1080"));
+        assert_eq!(pac_answer(&[PacEntry::Direct], &unknown).as_deref(), Some(""));
         // A TLS proxy goes to reqwest and the children as `https://`.
         assert_eq!(Route::Http("https://p.example:8443".into()).proxy_endpoint(), Some(("p.example".into(), 8443)));
     }
@@ -1537,6 +1547,20 @@ mod tests {
             ("DIRECT", Route::Direct),
         ] {
             assert_eq!(route(&returns(answer), a), expected, "{answer}");
+        }
+        // Only string literals change: properties named like keywords keep
+        // their names; an `HTTPS` address put together at run time leaves
+        // every HTTP answer unresolved; `SOCKS5 ` before one is SOCKS.
+        let body = |body: &str| pac(&format!("function FindProxyForURL(url, host) {{ {body} }}"));
+        for (script, expected) in [
+            (r#"var proxies = {https: "PROXY 127.0.0.1:7890"}; return proxies.https || "DIRECT";"#, Route::Http("http://127.0.0.1:7890".into())),
+            (r#"var proxies = {socks5: "SOCKS5 127.0.0.1:1080"}; return proxies.socks5 || "DIRECT";"#, socks()),
+            (r#"var addr = "127.0.0.1:8443"; return "HTTPS " + addr;"#, Route::Unresolved),
+            (r#"var addr = "127.0.0.1:1080"; return "SOCKS5 " + addr;"#, socks()),
+            (r#"var port = 8443; return "HTTPS 127.0.0.1:" + port;"#, Route::Unresolved),
+            ("var port = 8443; return `HTTPS 127.0.0.1:${port}`;", Route::Unresolved),
+        ] {
+            assert_eq!(route(&body(script), a), expected, "{script}");
         }
         // The copy was served on loopback, and its listener is closed now.
         let served = crate::pac_script::LAST_SERVED_PORT.with(|last| last.get());
