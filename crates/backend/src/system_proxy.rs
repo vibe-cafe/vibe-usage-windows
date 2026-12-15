@@ -12,11 +12,14 @@
 //! Order, per URL:
 //! 1. Proxy variables already in the app's environment (`HTTPS_PROXY`, …), as
 //!    before.
-//! 2. A PAC (`AutoConfigURL`), evaluated by WinHTTP (`WinHttpGetProxyForUrl`,
+//! 2. A PAC (`AutoConfigURL`), evaluated by WinHTTP (`WinHttpGetProxyForUrlEx`,
 //!    3 s timeouts); the app never runs PAC JavaScript itself. The first
-//!    proxy in the answer is the route; a `DIRECT` answer is the user's rule.
-//!    When the PAC cannot be evaluated, the manual proxy below applies if it
-//!    is on (what WinINet does), otherwise the route is `Unresolved`.
+//!    entry in the answer is the route: an HTTP or SOCKS proxy, or `DIRECT`
+//!    as the user's rule. When the PAC cannot be evaluated (unreachable, 404,
+//!    a broken script, no entries), the manual proxy below applies if it is on
+//!    (what WinINet does), otherwise the route is `Unresolved`. The older
+//!    `WinHttpGetProxyForUrl` reported a SOCKS-only PAC as direct
+//!    (vibe-usage-windows#203).
 //! 3. The manual proxy (`ProxyEnable` + `ProxyServer`), honouring the bypass
 //!    list (`ProxyOverride`, with `<local>`). A per-protocol list picks the
 //!    entry for the URL's scheme (`https=` for https, falling back to
@@ -127,8 +130,8 @@ pub fn env_proxy(lookup: &impl Fn(&str) -> Option<String>, https: bool) -> Optio
 }
 
 /// The route for `url` under `settings`. `evaluate_pac(pac_url, target)` is
-/// the WinHTTP answer: `Some("")` for direct, `Some(list)` for proxies,
-/// `None` when it could not be evaluated.
+/// the WinHTTP answer (`pac_answer`): `Some("")` for direct, `Some(list)` for
+/// proxies, `None` when it could not be evaluated.
 pub fn route_for(
     url: &Url,
     settings: &ProxySettings,
@@ -269,7 +272,8 @@ fn ipv4_in_cidr(host: &str, network: &str, bits: &str) -> bool {
     (u32::from(host) & mask) == (u32::from(network) & mask)
 }
 
-/// WinHTTP's answer: proxies separated by `;` or spaces, the first wins.
+/// The PAC answer (`pac_answer`): proxies separated by `;` or spaces, the
+/// first wins.
 fn route_from_pac_answer(answer: &str) -> Route {
     match answer.split([';', ' ']).map(str::trim).find(|item| !item.is_empty()) {
         None => Route::Direct,
@@ -361,17 +365,117 @@ pub fn live_route(url: &Url) -> Route {
     route_for(url, &settings, &|name| std::env::var(name).ok(), &|pac, _| cached_pac(pac, url))
 }
 
+/// A proxy scheme in WinHTTP's PAC answer (`WINHTTP_INTERNET_SCHEME_*`).
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PacScheme {
+    Http,
+    Https,
+    /// `SOCKS` in the PAC; WinHTTP does not tell SOCKS versions apart.
+    Socks,
+    Other,
+}
+
+/// One entry of WinHTTP's PAC answer (`WINHTTP_PROXY_RESULT_ENTRY`), in the
+/// PAC's order.
+#[cfg_attr(not(windows), allow(dead_code))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PacEntry {
+    Direct,
+    Proxy { scheme: PacScheme, host: String, port: u16 },
+}
+
+/// The answer `route_for` reads, from WinHTTP's entries: `""` for direct,
+/// `host:port` for an HTTP proxy, `https://host:port`, `socks=host:port`.
+/// Only the first entry counts (the route is the first proxy, as before). No
+/// entries, a scheme the app cannot use, or no host is `None`: unresolved,
+/// never direct.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn pac_answer(entries: &[PacEntry]) -> Option<String> {
+    let (scheme, host, port) = match entries.first()? {
+        PacEntry::Direct => return Some(String::new()),
+        PacEntry::Proxy { scheme, host, port } => (*scheme, host.trim(), *port),
+    };
+    if host.is_empty() {
+        return None;
+    }
+    // An IPv6 literal takes brackets before its port.
+    let host = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
+    // Port 0 is WinHTTP's "the scheme's default port".
+    let port = |default: u16| if port == 0 { default } else { port };
+    match scheme {
+        PacScheme::Http => Some(format!("{host}:{}", port(80))),
+        PacScheme::Https => Some(format!("https://{host}:{}", port(443))),
+        PacScheme::Socks => Some(format!("socks={host}:{}", port(1080))),
+        PacScheme::Other => None,
+    }
+}
+
 #[cfg(windows)]
 fn evaluate_pac(pac_url: &str, target: &str) -> Option<String> {
-    use windows_sys::Win32::Foundation::GlobalFree;
+    pac_answer(&winhttp_pac::evaluate(pac_url, target)?)
+}
+
+#[cfg(not(windows))]
+fn evaluate_pac(_pac_url: &str, _target: &str) -> Option<String> {
+    None
+}
+
+/// PAC evaluation with `WinHttpGetProxyForUrlEx`, which reports each entry
+/// with its scheme. The older `WinHttpGetProxyForUrl` drops SOCKS entries and
+/// answers a SOCKS-only PAC as "no proxy" (vibe-usage-windows#203). The Ex
+/// call is asynchronous: WinHTTP calls `on_status` on its own thread, which
+/// copies the entries out, closes the resolver and wakes the caller
+/// (Microsoft's WinhttpProxy sample).
+#[cfg(windows)]
+mod winhttp_pac {
+    use core::ffi::c_void;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::time::Duration;
+
+    use windows_sys::Win32::Foundation::ERROR_IO_PENDING;
     use windows_sys::Win32::Networking::WinHttp::{
-        WinHttpCloseHandle, WinHttpGetProxyForUrl, WinHttpOpen, WinHttpSetTimeouts,
-        ERROR_WINHTTP_LOGIN_FAILURE, WINHTTP_ACCESS_TYPE_NAMED_PROXY, WINHTTP_ACCESS_TYPE_NO_PROXY,
-        WINHTTP_AUTOPROXY_CONFIG_URL, WINHTTP_AUTOPROXY_OPTIONS, WINHTTP_PROXY_INFO,
+        WinHttpCloseHandle, WinHttpCreateProxyResolver, WinHttpFreeProxyResult, WinHttpGetProxyForUrlEx,
+        WinHttpGetProxyResult, WinHttpOpen, WinHttpSetStatusCallback, WinHttpSetTimeouts, API_GET_PROXY_FOR_URL,
+        ERROR_WINHTTP_LOGIN_FAILURE, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_ASYNC_RESULT,
+        WINHTTP_AUTOPROXY_CONFIG_URL, WINHTTP_AUTOPROXY_OPTIONS, WINHTTP_CALLBACK_FLAG_GETPROXYFORURL_COMPLETE,
+        WINHTTP_CALLBACK_FLAG_REQUEST_ERROR, WINHTTP_CALLBACK_STATUS_GETPROXYFORURL_COMPLETE,
+        WINHTTP_CALLBACK_STATUS_REQUEST_ERROR, WINHTTP_FLAG_ASYNC, WINHTTP_INTERNET_SCHEME_HTTP,
+        WINHTTP_INTERNET_SCHEME_HTTPS, WINHTTP_INTERNET_SCHEME_SOCKS, WINHTTP_PROXY_RESULT,
     };
+
+    use super::{PacEntry, PacScheme};
+
+    /// The longest one evaluation waits for WinHTTP's callback, on top of its
+    /// own 3 s timeouts. Past it the PAC counts as not evaluated; a late
+    /// callback still closes its resolver and finds no one waiting.
+    const WAIT: Duration = Duration::from_secs(10);
+
+    type Outcome = Result<Vec<PacEntry>, u32>;
+
+    #[derive(Default)]
+    struct Waiter {
+        outcome: Mutex<Option<Outcome>>,
+        ready: Condvar,
+    }
+
+    /// Evaluations in flight, by the context id WinHTTP hands the callback.
+    /// The callback takes its waiter out, so a late or repeated callback never
+    /// reaches memory the caller has already let go of.
+    static PENDING: Mutex<Vec<(usize, Arc<Waiter>)>> = Mutex::new(Vec::new());
+    static NEXT_ID: AtomicUsize = AtomicUsize::new(1);
+
+    fn take_waiter(id: usize) -> Option<Arc<Waiter>> {
+        let mut pending = PENDING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let index = pending.iter().position(|(key, _)| *key == id)?;
+        Some(pending.swap_remove(index).1)
+    }
+
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
+
     unsafe fn read_wide(pointer: *const u16) -> String {
         if pointer.is_null() {
             return String::new();
@@ -382,60 +486,139 @@ fn evaluate_pac(pac_url: &str, target: &str) -> Option<String> {
         }
         String::from_utf16_lossy(std::slice::from_raw_parts(pointer, length))
     }
-    let agent = wide("VibeUsage");
-    let pac = wide(pac_url);
-    let url = wide(target);
-    unsafe {
-        let session = WinHttpOpen(
-            agent.as_ptr(),
-            WINHTTP_ACCESS_TYPE_NO_PROXY,
-            std::ptr::null(),
-            std::ptr::null(),
-            0,
-        );
-        if session.is_null() {
+
+    /// The PAC's entries for `target`, or `None` when the PAC cannot be
+    /// evaluated (unreachable, 404, a broken script, a timeout).
+    pub(super) fn evaluate(pac_url: &str, target: &str) -> Option<Vec<PacEntry>> {
+        let agent = wide("VibeUsage");
+        let pac = wide(pac_url);
+        let url = wide(target);
+        unsafe {
+            let session = WinHttpOpen(
+                agent.as_ptr(),
+                WINHTTP_ACCESS_TYPE_NO_PROXY,
+                std::ptr::null(),
+                std::ptr::null(),
+                WINHTTP_FLAG_ASYNC,
+            );
+            if session.is_null() {
+                return None;
+            }
+            WinHttpSetTimeouts(session, 3000, 3000, 3000, 3000);
+            // Anonymous first; the Windows login is offered only when the PAC
+            // server asks for it (Microsoft's documented pattern).
+            let mut outcome = resolve(session, &pac, &url, false);
+            if matches!(outcome, Some(Err(ERROR_WINHTTP_LOGIN_FAILURE))) {
+                outcome = resolve(session, &pac, &url, true);
+            }
+            WinHttpCloseHandle(session);
+            outcome?.ok()
+        }
+    }
+
+    unsafe fn resolve(session: *mut c_void, pac: &[u16], url: &[u16], logon: bool) -> Option<Outcome> {
+        let mut resolver: *mut c_void = std::ptr::null_mut();
+        if WinHttpCreateProxyResolver(session, &mut resolver) != 0 || resolver.is_null() {
             return None;
         }
-        WinHttpSetTimeouts(session, 3000, 3000, 3000, 3000);
-        // Anonymous first; the Windows login is offered only when the PAC
-        // server asks for it (Microsoft's documented pattern).
-        let mut options = WINHTTP_AUTOPROXY_OPTIONS {
+        let previous = WinHttpSetStatusCallback(
+            resolver,
+            Some(on_status),
+            WINHTTP_CALLBACK_FLAG_REQUEST_ERROR | WINHTTP_CALLBACK_FLAG_GETPROXYFORURL_COMPLETE,
+            0,
+        );
+        // WINHTTP_INVALID_STATUS_CALLBACK is -1.
+        if previous.is_some_and(|callback| callback as usize == usize::MAX) {
+            WinHttpCloseHandle(resolver);
+            return None;
+        }
+        let options = WINHTTP_AUTOPROXY_OPTIONS {
             dwFlags: WINHTTP_AUTOPROXY_CONFIG_URL,
             dwAutoDetectFlags: 0,
             lpszAutoConfigUrl: pac.as_ptr(),
             lpvReserved: std::ptr::null_mut(),
             dwReserved: 0,
-            fAutoLogonIfChallenged: 0,
+            fAutoLogonIfChallenged: i32::from(logon),
         };
-        let mut info: WINHTTP_PROXY_INFO = std::mem::zeroed();
-        let mut ok = WinHttpGetProxyForUrl(session, url.as_ptr(), &mut options, &mut info) != 0;
-        if !ok && windows_sys::Win32::Foundation::GetLastError() == ERROR_WINHTTP_LOGIN_FAILURE {
-            options.fAutoLogonIfChallenged = 1;
-            ok = WinHttpGetProxyForUrl(session, url.as_ptr(), &mut options, &mut info) != 0;
+        let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+        let waiter = Arc::new(Waiter::default());
+        PENDING
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push((id, waiter.clone()));
+        let started = WinHttpGetProxyForUrlEx(resolver, url.as_ptr(), &options, id);
+        if started != ERROR_IO_PENDING {
+            take_waiter(id);
+            WinHttpCloseHandle(resolver);
+            return Some(Err(started));
         }
-        let answer = if !ok {
-            None
-        } else if info.dwAccessType == WINHTTP_ACCESS_TYPE_NO_PROXY {
-            Some(String::new())
-        } else if info.dwAccessType == WINHTTP_ACCESS_TYPE_NAMED_PROXY {
-            Some(read_wide(info.lpszProxy))
-        } else {
-            None
-        };
-        if !info.lpszProxy.is_null() {
-            GlobalFree(info.lpszProxy.cast());
-        }
-        if !info.lpszProxyBypass.is_null() {
-            GlobalFree(info.lpszProxyBypass.cast());
-        }
-        WinHttpCloseHandle(session);
-        answer
+        // From here on the callback owns the resolver and closes it.
+        let guard = waiter.outcome.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let (mut guard, _) = waiter
+            .ready
+            .wait_timeout_while(guard, WAIT, |outcome| outcome.is_none())
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let outcome = guard.take();
+        drop(guard);
+        // After a timeout the callback must find no one waiting.
+        take_waiter(id);
+        outcome
     }
-}
 
-#[cfg(not(windows))]
-fn evaluate_pac(_pac_url: &str, _target: &str) -> Option<String> {
-    None
+    unsafe extern "system" fn on_status(
+        resolver: *mut c_void,
+        context: usize,
+        status: u32,
+        info: *mut c_void,
+        _length: u32,
+    ) {
+        let outcome = match status {
+            WINHTTP_CALLBACK_STATUS_GETPROXYFORURL_COMPLETE => read_result(resolver),
+            WINHTTP_CALLBACK_STATUS_REQUEST_ERROR => {
+                let error = info as *const WINHTTP_ASYNC_RESULT;
+                if error.is_null() || (*error).dwResult != API_GET_PROXY_FOR_URL as usize {
+                    return;
+                }
+                Err((*error).dwError)
+            }
+            _ => return,
+        };
+        WinHttpCloseHandle(resolver);
+        if let Some(waiter) = take_waiter(context) {
+            *waiter.outcome.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(outcome);
+            waiter.ready.notify_all();
+        }
+    }
+
+    unsafe fn read_result(resolver: *mut c_void) -> Outcome {
+        let mut result: WINHTTP_PROXY_RESULT = std::mem::zeroed();
+        let code = WinHttpGetProxyResult(resolver, &mut result);
+        if code != 0 {
+            return Err(code);
+        }
+        let mut entries = Vec::new();
+        if !result.pEntries.is_null() {
+            for index in 0..result.cEntries as usize {
+                let entry = &*result.pEntries.add(index);
+                entries.push(if entry.fProxy == 0 {
+                    PacEntry::Direct
+                } else {
+                    PacEntry::Proxy {
+                        scheme: match entry.ProxyScheme {
+                            WINHTTP_INTERNET_SCHEME_HTTP => PacScheme::Http,
+                            WINHTTP_INTERNET_SCHEME_HTTPS => PacScheme::Https,
+                            WINHTTP_INTERNET_SCHEME_SOCKS => PacScheme::Socks,
+                            _ => PacScheme::Other,
+                        },
+                        host: read_wide(entry.pwszProxy),
+                        port: entry.ProxyPort,
+                    }
+                });
+            }
+        }
+        WinHttpFreeProxyResult(&mut result);
+        Ok(entries)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1051,6 +1234,121 @@ mod tests {
             let answer = self.answer;
             route_for(target, &self.settings, &no_env, &|_, _| answer.map(str::to_string))
         }
+    }
+
+    fn pac_proxy(scheme: PacScheme, host: &str, port: u16) -> PacEntry {
+        PacEntry::Proxy { scheme, host: host.into(), port }
+    }
+
+    /// WinHTTP's entries, through the route the app uses.
+    fn pac_route(target: &str, entries: &[PacEntry]) -> Route {
+        let settings = ProxySettings { auto_config_url: Some("http://127.0.0.1:33331/pac".into()), ..ProxySettings::default() };
+        let answer = pac_answer(entries);
+        route_for(&url(target), &settings, &no_env, &|_, _| answer.clone())
+    }
+
+    /// vibe-usage-windows#203: a SOCKS-only PAC (`SOCKS5 a; SOCKS a; DIRECT`,
+    /// what genpac writes) is a SOCKS proxy, not direct. The first entry
+    /// wins; an answer the app cannot use is unresolved, never direct.
+    #[test]
+    fn pac_entries_become_routes() {
+        use PacScheme::{Http, Https, Other, Socks};
+        let target = "https://api.anthropic.com/v1/messages";
+        let socks = [pac_proxy(Socks, "127.0.0.1", 7891), pac_proxy(Socks, "127.0.0.1", 7891), PacEntry::Direct];
+        assert_eq!(pac_route(target, &socks), Route::Socks("127.0.0.1:7891".into()));
+        assert_eq!(Route::Socks("127.0.0.1:7891".into()).reqwest_proxy().as_deref(), Some("socks5h://127.0.0.1:7891"));
+        let mixed = [pac_proxy(Http, "127.0.0.1", 7890), pac_proxy(Socks, "127.0.0.1", 7891), PacEntry::Direct];
+        assert_eq!(pac_route(target, &mixed), Route::Http("http://127.0.0.1:7890".into()));
+        assert_eq!(pac_route(target, &[PacEntry::Direct, pac_proxy(Http, "127.0.0.1", 7890)]), Route::Direct);
+        assert_eq!(
+            pac_route(target, &[pac_proxy(Https, "proxy.corp", 8443)]),
+            Route::Http("https://proxy.corp:8443".into())
+        );
+        // Port 0 is the scheme's default; an IPv6 literal gets brackets.
+        assert_eq!(pac_route(target, &[pac_proxy(Socks, "::1", 0)]), Route::Socks("[::1]:1080".into()));
+        assert_eq!(pac_route(target, &[pac_proxy(Http, "proxy.corp", 0)]), Route::Http("http://proxy.corp".into()));
+        // Unresolved, never direct.
+        for entries in [vec![], vec![pac_proxy(Other, "h", 21)], vec![pac_proxy(Http, " ", 7890)]] {
+            assert_eq!(pac_route(target, &entries), Route::Unresolved, "{entries:?}");
+        }
+    }
+
+    /// A SOCKS-only PAC reaches the CLI as SOCKS (so it refuses requests with
+    /// a vendor account instead of connecting directly) and gives Claude Code
+    /// no proxy (the app then does not start it).
+    #[test]
+    fn a_socks_only_pac_is_not_direct_for_children() {
+        let settings = ProxySettings { auto_config_url: Some("http://127.0.0.1:33331/pac".into()), ..ProxySettings::default() };
+        let evaluate = |_: &str, target: &str| {
+            let domestic = url(target).host_str().is_some_and(|host| host == "vibefriends.com" || host == "open.bigmodel.cn");
+            pac_answer(&if domestic {
+                vec![PacEntry::Direct]
+            } else {
+                vec![pac_proxy(PacScheme::Socks, "127.0.0.1", 7891), PacEntry::Direct]
+            })
+        };
+        let routes: Vec<(String, Route)> = cli_urls(None, Some("https://vibefriends.com"))
+            .iter()
+            .map(|u| (u.host_str().unwrap().to_string(), route_for(u, &settings, &no_env, &evaluate)))
+            .collect();
+        assert!(routes.iter().any(|(host, route)| host == "api.anthropic.com" && *route == Route::Socks("127.0.0.1:7891".into())));
+        let cli = proxy_variables(&routes, &no_env, true, true);
+        assert!(cli.contains(&("ALL_PROXY", "socks5://127.0.0.1:7891".into())));
+        assert!(cli.contains(&("HTTPS_PROXY", "socks5://127.0.0.1:7891".into())));
+        assert!(cli.contains(&("NODE_USE_ENV_PROXY", "0".into())));
+        assert!(cli.contains(&("NO_PROXY", "localhost,127.0.0.1,::1,[::1],vibefriends.com,open.bigmodel.cn".into())));
+        assert!(proxy_variables(&routes, &no_env, false, false).is_empty());
+    }
+
+    /// The real WinHTTP call, against PAC files served on loopback: the
+    /// answers the old call got wrong or could not give (Windows CI only).
+    #[cfg(windows)]
+    #[test]
+    fn winhttp_evaluates_socks_proxy_direct_and_broken_pacs() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { continue };
+                let mut request = [0u8; 4096];
+                let read = stream.read(&mut request).unwrap_or(0);
+                let head = String::from_utf8_lossy(&request[..read]).to_string();
+                let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
+                let answer = match path.as_str() {
+                    "/socks.pac" => Some(r#""SOCKS5 127.0.0.1:7891; SOCKS 127.0.0.1:7891; DIRECT""#),
+                    "/split.pac" => Some(r#"host == "open.bigmodel.cn" ? "DIRECT" : "PROXY 127.0.0.1:7890; SOCKS5 127.0.0.1:7891; DIRECT""#),
+                    "/socks5-direct.pac" => Some(r#""SOCKS5 127.0.0.1:7891; DIRECT""#),
+                    "/socks5.pac" => Some(r#""SOCKS5 127.0.0.1:7891""#),
+                    "/broken.pac" => Some("("),
+                    _ => None,
+                };
+                let response = match answer {
+                    Some(answer) => {
+                        let body = format!("function FindProxyForURL(url, host) {{ return {answer}; }}");
+                        format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                            body.len()
+                        )
+                    }
+                    None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+                };
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        let pac = |name: &str| format!("http://127.0.0.1:{port}/{name}");
+        let anthropic = "https://api.anthropic.com/";
+        assert_eq!(evaluate_pac(&pac("socks.pac"), anthropic).as_deref(), Some("socks=127.0.0.1:7891"));
+        assert_eq!(evaluate_pac(&pac("split.pac"), anthropic).as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(evaluate_pac(&pac("split.pac"), "https://open.bigmodel.cn/").as_deref(), Some(""));
+        assert_eq!(evaluate_pac(&pac("broken.pac"), anthropic), None);
+        assert_eq!(evaluate_pac(&pac("missing.pac"), anthropic), None);
+        assert_eq!(evaluate_pac("http://127.0.0.1:1/closed.pac", anthropic), None);
+        // `SOCKS5` without a plain `SOCKS` entry.
+        assert_eq!(
+            (evaluate_pac(&pac("socks5-direct.pac"), anthropic), evaluate_pac(&pac("socks5.pac"), anthropic)),
+            (Some("socks=127.0.0.1:7891".to_string()), Some("socks=127.0.0.1:7891".to_string()))
+        );
     }
 
     #[test]

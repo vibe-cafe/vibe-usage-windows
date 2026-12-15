@@ -47,8 +47,9 @@ windows-sys = { version = "0.59", features = [
     # Credential Manager, only for this app's own entries (ZCode keys, the
     # Cursor sign-in); never another program's (workspace rule, 2026-11-25).
     "Win32_Security_Credentials",
-    # PAC evaluation by the system (WinHttpGetProxyForUrl); a network API,
-    # not an input hook. Approved 2026-11-24 (privacy fix plan, item 9).
+    # PAC evaluation by the system (WinHttpGetProxyForUrlEx, which reports
+    # SOCKS entries; vibe-usage-windows#203); a network API, not an input
+    # hook. Approved 2026-11-24 (privacy fix plan, item 9).
     "Win32_Networking_WinHttp",
     # The egress check's network fingerprint (GetAdaptersAddresses): network
     # APIs, not input hooks (network-privacy principle, rule 3, 2026-11-24).
