@@ -151,26 +151,45 @@ public class DemoUsageTests
         }
     }
 
-    [Fact]
-    public async Task TheBillionSceneReadsToTheHundredth()
+    [Theory]
+    [InlineData("win-details-billion")]
+    [InlineData("win-details-billion-small")]
+    [InlineData("win-details-thousand")]
+    public async Task TheLargeAndSmallCardsReadEachRowAtItsOwnSize(string id)
     {
-        // win-details-billion (Mac 298-billion): vibe-usage-app#298's model card, and ZCode's 4M in the tool card.
-        var (backend, demo) = Start("win-details-billion");
+        // win-details-billion (Mac 298-billion): vibe-usage-app#298's card; win-details-billion-small (Mac 307-billion):
+        // #307's; win-details-thousand (Mac 307-thousand): a card in thousands.
+        var (backend, demo) = Start(id);
         using var _ = backend;
-        var range = new UsageRange(DemoScenes.DetailScenes.Single(s => s.Id == "win-details-billion").Period);
+        var range = new UsageRange(DemoScenes.DetailScenes.Single(s => s.Id == id).Period);
         var data = await backend.FetchUsageAsync(UsageQueries.For(range, demo.Now, TimeZoneInfo.Local));
         var snapshot = new UsageDisplaySnapshot(DisplayMapping.Buckets(data), range, demo.Now, TimeZoneInfo.Local,
             new UsageFilters([], [], []), DisplayMapping.Names(data.Names));
         string Card(Dimension dimension)
         {
             var r = snapshot.Ranking(dimension, Metric.Tokens);
-            var rows = r.Listed.Select(row => $"{row.Name} {DetailsFormat.Value(row.Value, Metric.Tokens, r.Total)} {DetailsFormat.Share(row.Share)}");
+            var rows = r.Listed.Select(row => $"{row.Name} {DetailsFormat.Value(row.Value, Metric.Tokens)} {DetailsFormat.Share(row.Share)}");
             if (r.RemainderLabel is { } label)
-                rows = rows.Append($"{label} {DetailsFormat.Value(r.RemainderValue, Metric.Tokens, r.Total)} {DetailsFormat.Share(r.RemainderValue / r.Total)}");
+                rows = rows.Append($"{label} {DetailsFormat.Value(r.RemainderValue, Metric.Tokens)} {DetailsFormat.Share(r.RemainderValue / r.Total)}")
+                    .Concat(r.Collapsed.Select(row => $"↳ {row.Name} {DetailsFormat.Value(row.Value, Metric.Tokens)} {DetailsFormat.Share(row.Share)}"));
             return DetailsFormat.Center(r.Total, Metric.Tokens) + " | " + string.Join(" | ", rows);
         }
-        Assert.Equal("1.05B | GPT-6.2 Sol 0.92B 88% | GPT-6.2 Astra 0.06B 6% | DeepSeek V4 0.03B 3% | 其余 4 个 0.03B 3%", Card(Dimension.Model));
-        Assert.Equal("1.05B | Codex 0.99B 94% | OpenCode 0.05B 4% | Kimi Code 0.01B 1% | ZCode <0.01B <1%", Card(Dimension.Tool));
+        (string Model, string Tool) expected = id switch
+        {
+            "win-details-billion" => (
+                "1.05B | GPT-6.2 Sol 924M 88% | GPT-6.2 Astra 63.0M 6% | DeepSeek V4 31.5M 3% | 其余 4 个 31.5M 3%"
+                    + " | ↳ Kimi K3 12.0M 1% | ↳ MiniMax M3 9.50M 1% | ↳ Qwen4 Coder 6.00M 1% | ↳ GLM-5.1 4.00M <1%",
+                "1.05B | Codex 987M 94% | OpenCode 47.0M 4% | Kimi Code 12.0M 1% | ZCode 4.00M <1%"),
+            "win-details-billion-small" => (
+                "1.22B | GPT-6.3 Astra 1.20B 98% | GPT-6 Luna 12.2M 1% | DeepSeek V4.1 Flash 5.50M <1% | 其余 2 个 5.90M <1%"
+                    + " | ↳ Kimi K3.1 Pro 4.90M <1% | ↳ GPT-6.1 Terra 1.00M <1%",
+                "1.22B | Codex 1.21B 99% | OpenCode 5.50M <1% | Kimi Code 4.90M <1% | Cursor 40.0K <1%"),
+            _ => (
+                "52.4K | Claude Opus 5.5 48.0K 92% | GPT-6.2 Sol 3.20K 6% | Claude Haiku 5.5 901 2% | Gemini 3.5 Pro 300 1%",
+                "52.4K | Claude Code 48.0K 92% | Codex 3.20K 6% | Cursor 1.20K 2%"),
+        };
+        Assert.Equal(expected.Model, Card(Dimension.Model));
+        Assert.Equal(expected.Tool, Card(Dimension.Tool));
     }
 }
 

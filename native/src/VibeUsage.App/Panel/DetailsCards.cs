@@ -151,7 +151,7 @@ internal sealed partial class PanelWindow
             if (!ReferenceEquals(parts.Rows.Children[i], kept)) parts.Rows.Children.RemoveAt(i);
         int at = 0;
         if (figures != null)
-            foreach (var row in figures.Listed) parts.Rows.Children.Insert(at++, DetailRow(row, metric, figures.Total, dynamicNames, null));
+            foreach (var row in figures.Listed) parts.Rows.Children.Insert(at++, DetailRow(row, metric, dynamicNames, null));
         if (dimension is not { } d) return;
         if (figures != null && figures.Collapsed.Count > 0)
         {
@@ -250,7 +250,7 @@ internal sealed partial class PanelWindow
         var parts = new DetailCardParts(body, rows, DetailKey(metric, figures, phase, stale));
         if (figures != null)
         {
-            foreach (var row in figures.Listed) rows.Children.Add(DetailRow(row, metric, figures.Total, dynamicNames, null));
+            foreach (var row in figures.Listed) rows.Children.Add(DetailRow(row, metric, dynamicNames, null));
             if (dimension is { } d && figures.Collapsed.Count > 0) rows.Children.Add(parts.Remainder = RemainderRow(figures, metric, d));
         }
         body.Children.Add(rows);
@@ -346,12 +346,12 @@ internal sealed partial class PanelWindow
     // -- rows ----------------------------------------------------------------------------------
 
     /// <summary>A ranked row: a 7 DIP swatch, the name (truncated in the middle when long), the value, the share in 32 DIP.</summary>
-    private static Grid DetailRow(RankingRow row, Metric metric, double cardTotal, bool dynamicNames, Color? swatch)
+    private static Grid DetailRow(RankingRow row, Metric metric, bool dynamicNames, Color? swatch)
     {
         var g = DetailRowLayout(swatch ?? RankColor(row.Color), Theme.Block(Theme.R(row.Name, 13, Face.Text, Wt.Medium)),
-            DetailsFormat.Value(row.Value, metric, cardTotal), row.Share, dynamicNames, Theme.Text);
+            DetailsFormat.Value(row.Value, metric), row.Share, dynamicNames, Theme.Text);
         if (dynamicNames) ToolTipService.SetToolTip(g, row.Name);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(g, $"{row.Name} {DetailsFormat.Value(row.Value, metric, cardTotal)} {DetailsFormat.Share(row.Share)}");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(g, $"{row.Name} {DetailsFormat.Value(row.Value, metric)} {DetailsFormat.Share(row.Share)}");
         return g;
     }
 
@@ -444,7 +444,7 @@ internal sealed partial class PanelWindow
         var name = Theme.Block(Theme.R("其余 ", 13, Face.Text, Wt.Medium), Theme.R(figures.Collapsed.Count.ToString(System.Globalization.CultureInfo.InvariantCulture), 13, Face.Mono, Wt.Medium), Theme.R(" 个", 13, Face.Text, Wt.Medium));
         remainderNames[dimension] = name;
         double share = figures.Total > 0 ? figures.RemainderValue / figures.Total : 0;
-        return DetailRowLayout(RankColor(Display.RankColor.Gray), name, DetailsFormat.Value(figures.RemainderValue, metric, figures.Total), share, false, Theme.Secondary);
+        return DetailRowLayout(RankColor(Display.RankColor.Gray), name, DetailsFormat.Value(figures.RemainderValue, metric), share, false, Theme.Secondary);
     }
 
     /// <summary>The same 「其余 N 个」 button takes the rest of a new reading (#163): its line, its name for Narrator, the list it opens.</summary>
@@ -495,7 +495,7 @@ internal sealed partial class PanelWindow
         var frame = PanelLayout.RemainderList(new((float)row.X, (float)row.Y, (float)row.Width, (float)row.Height), figures.Collapsed.Count,
             new((float)visible.X, (float)visible.Y, (float)visible.Width, (float)visible.Height));
         var list = new StackPanel { Padding = new Thickness(9, 5, 9, 5) };
-        foreach (var r in figures.Collapsed) list.Children.Add(DetailRow(r, metric, figures.Total, true, RankColor(Display.RankColor.Gray)));
+        foreach (var r in figures.Collapsed) list.Children.Add(DetailRow(r, metric, true, RankColor(Display.RankColor.Gray)));
         var scroll = new ScrollViewer { Content = list, VerticalScrollBarVisibility = ScrollBarVisibility.Hidden, HorizontalScrollMode = ScrollMode.Disabled };
         remainderScroll = scroll;
         if (scrolled > 0) scroll.Loaded += (_, _) => scroll.ChangeView(null, scrolled, null, true);

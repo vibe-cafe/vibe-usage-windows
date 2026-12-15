@@ -27,9 +27,17 @@ public enum DemoUsageSet
     Spend,
     /// <summary>
     /// Mac <c>PanelUsage.billion</c> (vibe-usage-app#298): 1.05B, GPT-6.2 Sol 924M (88%), Astra 63M (6%),
-    /// DeepSeek 31.5M (3%) and four more of 31.5M together (3%); ZCode's 4M reads 「&lt;0.01B」 in the tool card.
+    /// DeepSeek 31.5M (3%) and four more of 31.5M together (3%); ZCode's 4M in the tool card.
     /// </summary>
     Billion,
+    /// <summary>
+    /// Mac <c>PanelUsage.billionSmallRows</c> (vibe-usage-app#307): 1.22B, GPT-6.3 Astra 1.20B (98%), GPT-6 Luna
+    /// 12.2M (1%), DeepSeek V4.1 Flash 5.5M and two more (Kimi K3.1 Pro 4.9M, GPT-6.1 Terra 1M) under 1%;
+    /// Cursor's 40K in the tool card.
+    /// </summary>
+    BillionSmallRows,
+    /// <summary>Mac <c>PanelUsage.thousands</c>: a card in thousands, 52.4K, the smallest rows a few hundred Token.</summary>
+    Thousands,
     /// <summary>
     /// Mac <c>AppearancePanelSample</c>: Codex in the seven hours up to the current one, shares
     /// 1, 3, 2, 5, 4, 2, 3 of $44.50 and 70.8M (3.375M cached, 120K in, 45K out per share), 666 s of
@@ -236,6 +244,22 @@ public sealed class DemoUsage(DemoScene scene, DateTimeOffset now, TimeZoneInfo 
             new("opencode", "qwen4-coder", "Mac-mini", 6, 1.20),
             new("opencode", "minimax-m3", "Mac-Studio", 9.5, 2.40),
         ],
+        DemoUsageSet.BillionSmallRows =>
+        [
+            new("codex", "gpt-6.3-astra", "MacBook-Pro", 1_196.3, 610),
+            new("codex", "gpt-6-luna", "MacBook-Pro", 12.2, 4.10),
+            new("opencode", "deepseek-v4.1-flash", "Mac-Studio", 5.5, 0.70),
+            new("kimi-code", "kimi-k3.1-pro", "Mac-Studio", 4.9, 1.50),
+            new("codex", "gpt-6.1-terra", "Mac-mini", 0.96, 0.40),
+            new("cursor", "gpt-6.1-terra", "Mac-mini", 0.04, 0.02),
+        ],
+        DemoUsageSet.Thousands =>
+        [
+            new("claude-code", "claude-opus-5-5", "MacBook-Pro", 0.048, 0.31),
+            new("codex", "gpt-6.2-sol", "MacBook-Pro", 0.0032, 0.02),
+            new("cursor", "claude-haiku-5-5", "Mac-Studio", 0.0009, 0.001),
+            new("cursor", "gemini-3.5-pro", "Mac-Studio", 0.0003, 0.0004),
+        ],
         DemoUsageSet.Spend => TodayLines("claude-opus-5-5").Select(l => l with { Cost = l.Cost * scene.Spend / 41.20 }).ToArray(),
         _ => [],
     };
@@ -270,6 +294,8 @@ public sealed class DemoUsage(DemoScene scene, DateTimeOffset now, TimeZoneInfo 
             ["gemini-3.5-pro"] = "Gemini 3.5 Pro", ["gemini-3.5-flash"] = "Gemini 3.5 Flash", ["kimi-k3"] = "Kimi K3",
             ["glm-5.1"] = "GLM-5.1", ["grok-5-code"] = "Grok 5 Code", ["deepseek-v4"] = "DeepSeek V4",
             ["qwen4-coder"] = "Qwen4 Coder", ["minimax-m3"] = "MiniMax M3", ["mistral-devstral-3"] = "Devstral 3",
+            ["gpt-6.3-astra"] = "GPT-6.3 Astra", ["gpt-6.1-terra"] = "GPT-6.1 Terra",
+            ["deepseek-v4.1-flash"] = "DeepSeek V4.1 Flash", ["kimi-k3.1-pro"] = "Kimi K3.1 Pro",
         },
         new(), []);
 
