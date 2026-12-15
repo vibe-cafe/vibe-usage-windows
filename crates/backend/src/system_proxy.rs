@@ -13,14 +13,17 @@
 //! 1. Proxy variables already in the app's environment (`HTTPS_PROXY`, …), as
 //!    before.
 //! 2. A PAC (`AutoConfigURL`), evaluated by WinHTTP (`WinHttpGetProxyForUrlEx`,
-//!    3 s timeouts); the app never runs PAC JavaScript itself. The first
+//!    3 s timeouts); the app never runs PAC JavaScript itself. The app reads
+//!    the script (no proxy, 3 s, 1 MiB) and WinHTTP evaluates a copy served on
+//!    loopback, with the `SOCKS5` and `HTTPS` keywords WinHTTP skips rewritten
+//!    (`pac_script`, vibe-usage-windows#205). The first
 //!    entry in the answer is the route: an HTTP or SOCKS proxy, or `DIRECT`
 //!    as the user's rule. When the PAC cannot be evaluated (unreachable, 404,
 //!    a broken script, no entries), the manual proxy below applies if it is on
 //!    (what WinINet does), otherwise the route is `Unresolved`. The older
 //!    `WinHttpGetProxyForUrl` reported a SOCKS-only PAC as direct
-//!    (vibe-usage-windows#203). WinHTTP knows `SOCKS`, not `SOCKS5`: an
-//!    answer with only `SOCKS5 …; DIRECT` is direct to Windows itself.
+//!    (vibe-usage-windows#203). WinHTTP knows `SOCKS`, not `SOCKS5`: without
+//!    the rewrite, `SOCKS5 …; DIRECT` was direct.
 //! 3. The manual proxy (`ProxyEnable` + `ProxyServer`), honouring the bypass
 //!    list (`ProxyOverride`, with `<local>`). A per-protocol list picks the
 //!    entry for the URL's scheme (`https=` for https, falling back to
@@ -372,7 +375,8 @@ pub fn live_route(url: &Url) -> Route {
 pub enum PacScheme {
     Http,
     Https,
-    /// `SOCKS` in the PAC (WinHTTP skips `SOCKS5` entries).
+    /// `SOCKS` in the PAC (WinHTTP skips `SOCKS5` entries; the app rewrites
+    /// them to `SOCKS` first).
     Socks,
     Other,
 }
@@ -388,23 +392,27 @@ pub enum PacEntry {
 
 /// The answer `route_for` reads, from WinHTTP's entries: `""` for direct,
 /// `host:port` for an HTTP proxy, `https://host:port`, `socks=host:port`.
-/// Only the first entry counts (the route is the first proxy, as before). No
-/// entries, a scheme the app cannot use, or no host is `None`: unresolved,
-/// never direct.
+/// Only the first entry counts (the route is the first proxy, as before). An
+/// HTTP proxy the script named with `HTTPS` (`marks.tls`, rewritten to
+/// `PROXY` for WinHTTP) is a TLS proxy, unless the script also names that
+/// address with `PROXY`: then it cannot be told apart. That, no entries, a
+/// scheme the app cannot use, or no host is `None`: unresolved, never direct.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn pac_answer(entries: &[PacEntry]) -> Option<String> {
-    let (scheme, host, port) = match entries.first()? {
+fn pac_answer(entries: &[PacEntry], marks: &crate::pac_script::PacMarks) -> Option<String> {
+    let (scheme, raw_host, port) = match entries.first()? {
         PacEntry::Direct => return Some(String::new()),
         PacEntry::Proxy { scheme, host, port } => (*scheme, host.trim(), *port),
     };
-    if host.is_empty() {
+    if raw_host.is_empty() {
         return None;
     }
     // An IPv6 literal takes brackets before its port.
-    let host = if host.contains(':') && !host.starts_with('[') { format!("[{host}]") } else { host.to_string() };
+    let host = if raw_host.contains(':') && !raw_host.starts_with('[') { format!("[{raw_host}]") } else { raw_host.to_string() };
     // Port 0 is WinHTTP's "the scheme's default port".
     let port = |default: u16| if port == 0 { default } else { port };
+    let named = |list: &[String]| list.iter().any(|token| crate::pac_script::names_address(token, raw_host, port(80)));
     match scheme {
+        PacScheme::Http if named(&marks.tls) => (!named(&marks.plain)).then(|| format!("https://{host}:{}", port(80))),
         PacScheme::Http => Some(format!("{host}:{}", port(80))),
         PacScheme::Https => Some(format!("https://{host}:{}", port(443))),
         PacScheme::Socks => Some(format!("socks={host}:{}", port(1080))),
@@ -412,9 +420,17 @@ fn pac_answer(entries: &[PacEntry]) -> Option<String> {
     }
 }
 
+/// The PAC's answer for `target`: the app reads the script (no proxy), hands
+/// WinHTTP a copy with the `SOCKS5` and `HTTPS` keywords it skips rewritten,
+/// served on loopback only while this call runs (`pac_script`), and reads the
+/// first entry with what the script said about its address.
 #[cfg(windows)]
 fn evaluate_pac(pac_url: &str, target: &str) -> Option<String> {
-    pac_answer(&winhttp_pac::evaluate(pac_url, target)?)
+    let script = crate::pac_script::cached_script(pac_url)?;
+    let served = crate::pac_script::serve(&script.script)?;
+    let entries = winhttp_pac::evaluate(&served.url, target);
+    drop(served);
+    pac_answer(&entries?, &script.marks)
 }
 
 #[cfg(not(windows))]
@@ -1249,7 +1265,7 @@ mod tests {
     /// WinHTTP's entries, through the route the app uses.
     fn pac_route(target: &str, entries: &[PacEntry]) -> Route {
         let settings = ProxySettings { auto_config_url: Some("http://127.0.0.1:33331/pac".into()), ..ProxySettings::default() };
-        let answer = pac_answer(entries);
+        let answer = pac_answer(entries, &Default::default());
         route_for(&url(target), &settings, &no_env, &|_, _| answer.clone())
     }
 
@@ -1286,11 +1302,12 @@ mod tests {
         let settings = ProxySettings { auto_config_url: Some("http://127.0.0.1:33331/pac".into()), ..ProxySettings::default() };
         let evaluate = |_: &str, target: &str| {
             let domestic = url(target).host_str().is_some_and(|host| host == "vibefriends.com" || host == "open.bigmodel.cn");
-            pac_answer(&if domestic {
+            let entries = if domestic {
                 vec![PacEntry::Direct]
             } else {
                 vec![pac_proxy(PacScheme::Socks, "127.0.0.1", 7891), PacEntry::Direct]
-            })
+            };
+            pac_answer(&entries, &Default::default())
         };
         let routes: Vec<(String, Route)> = cli_urls(None, Some("https://vibefriends.com"))
             .iter()
@@ -1314,10 +1331,10 @@ mod tests {
     fn an_unresolved_host_never_borrows_another_hosts_proxy() {
         let settings = ProxySettings { auto_config_url: Some("http://127.0.0.1:33331/pac".into()), ..ProxySettings::default() };
         let evaluate = |_: &str, target: &str| match url(target).host_str() {
-            Some("registry.npmjs.org") => pac_answer(&[pac_proxy(PacScheme::Socks, "127.0.0.1", 7891)]),
-            Some("vibefriends.com") => pac_answer(&[PacEntry::Direct]),
+            Some("registry.npmjs.org") => pac_answer(&[pac_proxy(PacScheme::Socks, "127.0.0.1", 7891)], &Default::default()),
+            Some("vibefriends.com") => pac_answer(&[PacEntry::Direct], &Default::default()),
             Some("cursor.com" | "claude.ai") => None,
-            _ => pac_answer(&[pac_proxy(PacScheme::Http, "127.0.0.1", 7890), PacEntry::Direct]),
+            _ => pac_answer(&[pac_proxy(PacScheme::Http, "127.0.0.1", 7890), PacEntry::Direct], &Default::default()),
         };
         let routes = |urls: Vec<Url>| -> Vec<(String, Route)> {
             urls.iter()
@@ -1396,9 +1413,9 @@ mod tests {
         let _ = stream.write_all(response.as_bytes());
     }
 
-    /// The real WinHTTP call, against PAC files served on loopback: the
-    /// answers the old call got wrong or could not give, and a PAC server
-    /// that never answers (Windows CI only).
+    /// The real chain (the app's read, the rewritten copy, WinHTTP), against
+    /// PAC files served on loopback: the answers the old call got wrong or
+    /// could not give, and a PAC server that never answers (Windows CI only).
     #[cfg(windows)]
     #[test]
     fn winhttp_evaluates_socks_proxy_direct_and_broken_pacs() {
@@ -1440,19 +1457,17 @@ mod tests {
         assert_eq!(evaluate_pac(&pac("broken.pac"), anthropic), None);
         assert_eq!(evaluate_pac(&pac("missing.pac"), anthropic), None);
         assert_eq!(evaluate_pac(&format!("http://127.0.0.1:{closed}/closed.pac"), anthropic), None);
-        // WinHTTP does not know the `SOCKS5` keyword and skips the entry:
-        // `SOCKS5 a; DIRECT` is direct to Windows itself, and `SOCKS5 a`
-        // alone has no answer (unresolved). Pinned so a change shows up.
-        assert_eq!(evaluate_pac(&pac("socks5-direct.pac"), anthropic).as_deref(), Some(""));
-        assert_eq!(evaluate_pac(&pac("socks5.pac"), anthropic), None);
-        // A PAC server that takes the connection and never answers: no answer
-        // within WinHTTP's timeouts or the 10 s backstop, then the server is
-        // let go so a late callback can still arrive without harm.
+        // WinHTTP alone skips `SOCKS5` (#204 pinned `SOCKS5 a; DIRECT` as
+        // direct and `SOCKS5 a` as no answer); the rewritten copy is SOCKS (#205).
+        assert_eq!(evaluate_pac(&pac("socks5-direct.pac"), anthropic).as_deref(), Some("socks=127.0.0.1:7891"));
+        assert_eq!(evaluate_pac(&pac("socks5.pac"), anthropic).as_deref(), Some("socks=127.0.0.1:7891"));
+        // A PAC server that takes the connection and never answers: the app's
+        // read gives up (3 s timeouts), then the server is let go.
         let started = Instant::now();
         let hung = evaluate_pac(&pac("hang.pac"), anthropic);
         let took = started.elapsed();
-        // Written past the test harness's capture, so CI's log shows which
-        // timeout ended it (WinHTTP's 3 s, or the backstop).
+        // Written past the test harness's capture, so CI's log shows how long
+        // the read waited.
         let _ = std::io::Write::write_all(
             &mut std::io::stderr(),
             format!("winhttp hang.pac: {hung:?} after {} ms\n", took.as_millis()).as_bytes(),
@@ -1465,6 +1480,85 @@ mod tests {
         std::thread::sleep(Duration::from_secs(2));
         stop.store(true, Ordering::SeqCst);
         server.join().unwrap();
+    }
+
+    /// An HTTP proxy the script named with `HTTPS` (rewritten to `PROXY` for
+    /// WinHTTP) is a TLS proxy; an address named both ways cannot be told
+    /// apart (the CLI's rule, vibe-cafe/vibe-usage#273).
+    #[test]
+    fn a_proxy_the_script_named_with_https_is_a_tls_proxy() {
+        use crate::pac_script::{rewrite, PacMarks};
+        let marks = rewrite("if (host == 'x') return 'HTTPS p.example:8443; PROXY q:3128'; return \"HTTPS [::1]:8443\";").marks;
+        let route = |host: &str, port: u16, marks: &PacMarks| {
+            let settings = ProxySettings { auto_config_url: Some("http://127.0.0.1:33331/pac".into()), ..ProxySettings::default() };
+            let answer = pac_answer(&[pac_proxy(PacScheme::Http, host, port)], marks);
+            route_for(&url("https://api.anthropic.com/"), &settings, &no_env, &|_, _| answer.clone())
+        };
+        assert_eq!(route("p.example", 8443, &marks), Route::Http("https://p.example:8443".into()));
+        assert_eq!(route("::1", 8443, &marks), Route::Http("https://[::1]:8443".into()));
+        assert_eq!(route("q", 3128, &marks), Route::Http("http://q:3128".into()));
+        let both = PacMarks { tls: vec!["p.example:8443".into()], plain: vec!["p.example:8443".into()] };
+        assert_eq!(route("p.example", 8443, &both), Route::Unresolved);
+        let no_port = PacMarks { tls: vec!["p.example".into()], plain: vec![] };
+        assert_eq!(route("p.example", 8443, &no_port), Route::Http("https://p.example:8443".into()));
+        // A TLS proxy goes to reqwest and the children as `https://`.
+        assert_eq!(Route::Http("https://p.example:8443".into()).proxy_endpoint(), Some(("p.example".into(), 8443)));
+    }
+
+    /// The CLI's PAC cases (vibe-cafe/vibe-usage#273) through the real chain:
+    /// the app reads the file, WinHTTP evaluates the rewritten copy, and the
+    /// copy's listener is closed afterwards (Windows CI only).
+    #[cfg(windows)]
+    #[test]
+    fn winhttp_follows_the_rewritten_keywords() {
+        let dir = tempfile::tempdir().unwrap();
+        let count = std::cell::Cell::new(0);
+        let pac = |body: &str| {
+            count.set(count.get() + 1);
+            let path = dir.path().join(format!("case-{}.pac", count.get()));
+            std::fs::write(&path, body).unwrap();
+            Url::from_file_path(&path).unwrap().to_string()
+        };
+        let returns = |answer: &str| pac(&format!("function FindProxyForURL(url, host) {{ return \"{answer}\"; }}"));
+        let route = |pac: &str, target: &str| {
+            let settings = ProxySettings { auto_config_url: Some(pac.into()), ..ProxySettings::default() };
+            route_for(&url(target), &settings, &no_env, &|pac, target| evaluate_pac(pac, target))
+        };
+        let a = "https://a.example/";
+        let socks = || Route::Socks("127.0.0.1:1080".into());
+        for (answer, expected) in [
+            ("SOCKS5 127.0.0.1:1080; DIRECT", socks()),
+            ("socks5 127.0.0.1:1080; DIRECT", socks()),
+            ("SOCKS5 127.0.0.1:1080; SOCKS 127.0.0.1:1080; DIRECT", socks()),
+            ("SOCKS5 127.0.0.1:1080", socks()),
+            ("PROXY 127.0.0.1:7890; SOCKS5 127.0.0.1:1080; DIRECT", Route::Http("http://127.0.0.1:7890".into())),
+            ("HTTPS 127.0.0.1:8443; DIRECT", Route::Http("https://127.0.0.1:8443".into())),
+            ("PROXY 127.0.0.1:7890; DIRECT", Route::Http("http://127.0.0.1:7890".into())),
+            ("DIRECT", Route::Direct),
+        ] {
+            assert_eq!(route(&returns(answer), a), expected, "{answer}");
+        }
+        // The copy was served on loopback, and its listener is closed now.
+        let served = crate::pac_script::LAST_SERVED_PORT.with(|last| last.get());
+        assert!(served > 0);
+        assert!(std::net::TcpStream::connect(("127.0.0.1", served)).is_err(), "port {served} still open");
+        // The same address named with HTTPS and with PROXY: unresolved.
+        let both = pac(
+            "function FindProxyForURL(url, host) {\n  if (host == \"a.example\") return \"HTTPS 127.0.0.1:8443; DIRECT\";\n  return \"PROXY 127.0.0.1:8443\";\n}\n",
+        );
+        assert_eq!(route(&both, a), Route::Unresolved);
+        assert_eq!(route(&both, "https://b.example/"), Route::Unresolved);
+        // `https:` in the script is not a keyword.
+        let scheme = pac(
+            "function FindProxyForURL(url, host) {\n  if (url.substring(0, 6) == \"https:\") return \"PROXY 127.0.0.1:7890; DIRECT\";\n  return \"DIRECT\";\n}\n",
+        );
+        assert_eq!(route(&scheme, a), Route::Http("http://127.0.0.1:7890".into()));
+        assert_eq!(route(&scheme, "http://a.example/"), Route::Direct);
+        // A script that cannot be read or is too big: unresolved, never direct.
+        let missing = Url::from_file_path(dir.path().join("missing.pac")).unwrap().to_string();
+        assert_eq!(route(&missing, a), Route::Unresolved);
+        let big = format!("function FindProxyForURL(url, host) {{ return \"DIRECT\"; }}\n//{}\n", "x".repeat(1024 * 1024));
+        assert_eq!(route(&pac(&big), a), Route::Unresolved);
     }
 
     #[test]
