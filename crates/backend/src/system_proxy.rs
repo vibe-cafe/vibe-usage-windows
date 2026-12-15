@@ -372,7 +372,7 @@ pub fn live_route(url: &Url) -> Route {
 pub enum PacScheme {
     Http,
     Https,
-    /// `SOCKS` in the PAC; WinHTTP does not tell SOCKS versions apart.
+    /// `SOCKS` in the PAC (WinHTTP skips `SOCKS5` entries).
     Socks,
     Other,
 }
@@ -745,9 +745,12 @@ pub fn cli_urls(npmrc: Option<&str>, api_url: Option<&str>) -> Vec<Url> {
 /// macOS app. Proxy variables already in the app's environment are kept as
 /// they are (then only loopback and Node's switch are added). An HTTP proxy
 /// gets `NODE_USE_ENV_PROXY=1` when `node_switch`; a SOCKS-only proxy goes as
-/// `socks5://` without the switch (Node cannot follow SOCKS, and the CLI then
-/// refuses requests carrying a vendor account instead of connecting
-/// directly), and only where `allow_socks`.
+/// `socks5://` without the switch (Node's own proxy support cannot follow
+/// SOCKS; the CLI tunnels SOCKS5 itself and skips what it cannot follow
+/// instead of connecting directly), and only where `allow_socks`. When any
+/// host's route is unresolved, every host not sent direct goes to the
+/// closed port: one variable cannot tell hosts apart, and a host the PAC
+/// could not answer for must not borrow another host's proxy.
 pub fn proxy_variables(
     routes: &[(String, Route)],
     lookup: &impl Fn(&str) -> Option<String>,
@@ -822,6 +825,11 @@ pub fn proxy_variables(
     }));
     let unresolved = routes.iter().any(|(_, route)| *route == Route::Unresolved);
     let (proxy, is_http) = match (http, socks) {
+        // A host whose PAC answer is missing right now (the PAC down, a
+        // timeout, an answer the app cannot use): a closed local port, so the
+        // child fails instead of connecting directly or borrowing the proxy
+        // the PAC gave another host. Hosts the PAC sends direct stay direct.
+        _ if unresolved => (FAIL_CLOSED_PROXY.to_string(), true),
         (Some(http), _) => (http, true),
         (None, Some(socks)) if allow_socks => {
             out.push(("ALL_PROXY", socks.clone()));
@@ -832,9 +840,6 @@ pub fn proxy_variables(
             }
             (socks, false)
         }
-        // A PAC that cannot be evaluated right now: a closed local port, so
-        // the child fails instead of connecting directly.
-        _ if unresolved => (FAIL_CLOSED_PROXY.to_string(), true),
         _ => {
             // Nothing to follow. Node's switch stays, as before: harmless
             // without a proxy, and it keeps an inherited proxy honoured.
@@ -1248,8 +1253,8 @@ mod tests {
         route_for(&url(target), &settings, &no_env, &|_, _| answer.clone())
     }
 
-    /// vibe-usage-windows#203: a SOCKS-only PAC (`SOCKS5 a; SOCKS a; DIRECT`,
-    /// what genpac writes) is a SOCKS proxy, not direct. The first entry
+    /// vibe-usage-windows#203: a SOCKS-only PAC (`SOCKS5 a; SOCKS a`, as
+    /// SwitchyOmega exports it) is a SOCKS proxy, not direct. The first entry
     /// wins; an answer the app cannot use is unresolved, never direct.
     #[test]
     fn pac_entries_become_routes() {
@@ -1274,9 +1279,8 @@ mod tests {
         }
     }
 
-    /// A SOCKS-only PAC reaches the CLI as SOCKS (so it refuses requests with
-    /// a vendor account instead of connecting directly) and gives Claude Code
-    /// no proxy (the app then does not start it).
+    /// A SOCKS-only PAC reaches the CLI as SOCKS (it tunnels SOCKS5 itself)
+    /// and gives Claude Code no proxy (the app then does not start it).
     #[test]
     fn a_socks_only_pac_is_not_direct_for_children() {
         let settings = ProxySettings { auto_config_url: Some("http://127.0.0.1:33331/pac".into()), ..ProxySettings::default() };
@@ -1301,42 +1305,127 @@ mod tests {
         assert!(proxy_variables(&routes, &no_env, false, false).is_empty());
     }
 
+    /// The PAC answered SOCKS for the registry, nothing for Cursor and Claude
+    /// (a timeout) and DIRECT for the sync server. A vendor without an answer
+    /// never borrows another host's proxy: everything not direct goes to the
+    /// closed port this round, so it gets no request at all; the sync server
+    /// stays direct.
+    #[test]
+    fn an_unresolved_host_never_borrows_another_hosts_proxy() {
+        let settings = ProxySettings { auto_config_url: Some("http://127.0.0.1:33331/pac".into()), ..ProxySettings::default() };
+        let evaluate = |_: &str, target: &str| match url(target).host_str() {
+            Some("registry.npmjs.org") => pac_answer(&[pac_proxy(PacScheme::Socks, "127.0.0.1", 7891)]),
+            Some("vibefriends.com") => pac_answer(&[PacEntry::Direct]),
+            Some("cursor.com" | "claude.ai") => None,
+            _ => pac_answer(&[pac_proxy(PacScheme::Http, "127.0.0.1", 7890), PacEntry::Direct]),
+        };
+        let routes = |urls: Vec<Url>| -> Vec<(String, Route)> {
+            urls.iter()
+                .map(|u| (u.host_str().unwrap().to_string(), route_for(u, &settings, &no_env, &evaluate)))
+                .collect()
+        };
+        let cli_routes = routes(cli_urls(None, Some("https://vibefriends.com")));
+        assert!(cli_routes.contains(&("cursor.com".into(), Route::Unresolved)));
+        assert!(cli_routes.contains(&("registry.npmjs.org".into(), Route::Socks("127.0.0.1:7891".into()))));
+        let cli = proxy_variables(&cli_routes, &no_env, true, true);
+        assert_eq!(
+            cli,
+            vec![
+                ("HTTPS_PROXY", FAIL_CLOSED_PROXY.into()),
+                ("HTTP_PROXY", FAIL_CLOSED_PROXY.into()),
+                ("NODE_USE_ENV_PROXY", "1".into()),
+                ("NO_PROXY", "localhost,127.0.0.1,::1,[::1],vibefriends.com".into()),
+            ]
+        );
+        // Neither the SOCKS nor the HTTP proxy is named anywhere.
+        assert!(!cli.iter().any(|(_, value)| value.contains(":7890") || value.contains(":7891")));
+        let claude = proxy_variables(&routes(host_urls(&CLAUDE_HOSTS)), &no_env, false, false);
+        assert!(claude.contains(&("HTTPS_PROXY", FAIL_CLOSED_PROXY.into())));
+        assert!(!claude.iter().any(|(_, value)| value.contains(":7890")));
+    }
+
+    /// One request to the loopback PAC server: the request line (read with a
+    /// timeout), then the PAC whose `FindProxyForURL` returns `answer` for the
+    /// path, or a 404. `/hang.pac` takes the connection and says nothing until
+    /// `release` (at most 30 s).
+    #[cfg(windows)]
+    fn serve_pac(mut stream: std::net::TcpStream, release: &std::sync::atomic::AtomicBool) {
+        use std::io::{Read, Write};
+        let _ = stream.set_nonblocking(false);
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        let mut head = Vec::new();
+        let mut chunk = [0u8; 1024];
+        while !head.windows(2).any(|pair| pair == b"\r\n") && head.len() < 16 * 1024 {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(read) => head.extend_from_slice(&chunk[..read]),
+            }
+        }
+        let head = String::from_utf8_lossy(&head).to_string();
+        let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
+        if path == "/hang.pac" {
+            let until = Instant::now() + Duration::from_secs(30);
+            while !release.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        }
+        let answer = match path.as_str() {
+            "/socks.pac" => Some(r#""SOCKS5 127.0.0.1:7891; SOCKS 127.0.0.1:7891; DIRECT""#),
+            "/split.pac" => Some(r#"host == "open.bigmodel.cn" ? "DIRECT" : "PROXY 127.0.0.1:7890; SOCKS5 127.0.0.1:7891; DIRECT""#),
+            "/socks5-direct.pac" => Some(r#""SOCKS5 127.0.0.1:7891; DIRECT""#),
+            "/socks5.pac" => Some(r#""SOCKS5 127.0.0.1:7891""#),
+            "/hang.pac" => Some(r#""DIRECT""#),
+            "/broken.pac" => Some("("),
+            _ => None,
+        };
+        let response = match answer {
+            Some(answer) => {
+                let body = format!("function FindProxyForURL(url, host) {{ return {answer}; }}");
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+            }
+            None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
+        };
+        let _ = stream.write_all(response.as_bytes());
+    }
+
     /// The real WinHTTP call, against PAC files served on loopback: the
-    /// answers the old call got wrong or could not give (Windows CI only).
+    /// answers the old call got wrong or could not give, and a PAC server
+    /// that never answers (Windows CI only).
     #[cfg(windows)]
     #[test]
     fn winhttp_evaluates_socks_proxy_direct_and_broken_pacs() {
-        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { continue };
-                let mut request = [0u8; 4096];
-                let read = stream.read(&mut request).unwrap_or(0);
-                let head = String::from_utf8_lossy(&request[..read]).to_string();
-                let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
-                let answer = match path.as_str() {
-                    "/socks.pac" => Some(r#""SOCKS5 127.0.0.1:7891; SOCKS 127.0.0.1:7891; DIRECT""#),
-                    "/split.pac" => Some(r#"host == "open.bigmodel.cn" ? "DIRECT" : "PROXY 127.0.0.1:7890; SOCKS5 127.0.0.1:7891; DIRECT""#),
-                    "/socks5-direct.pac" => Some(r#""SOCKS5 127.0.0.1:7891; DIRECT""#),
-                    "/socks5.pac" => Some(r#""SOCKS5 127.0.0.1:7891""#),
-                    "/broken.pac" => Some("("),
-                    _ => None,
-                };
-                let response = match answer {
-                    Some(answer) => {
-                        let body = format!("function FindProxyForURL(url, host) {{ return {answer}; }}");
-                        format!(
-                            "HTTP/1.1 200 OK\r\nContent-Type: application/x-ns-proxy-autoconfig\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                            body.len()
-                        )
+        let (stop, release) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let server = {
+            let (stop, release) = (stop.clone(), release.clone());
+            std::thread::spawn(move || {
+                let mut workers = Vec::new();
+                while !stop.load(Ordering::SeqCst) {
+                    match listener.accept() {
+                        Ok((stream, _)) => {
+                            let release = release.clone();
+                            workers.push(std::thread::spawn(move || serve_pac(stream, &release)));
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                        Err(_) => break,
                     }
-                    None => "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string(),
-                };
-                let _ = stream.write_all(response.as_bytes());
-            }
-        });
+                }
+                for worker in workers {
+                    let _ = worker.join();
+                }
+            })
+        };
+        // A port nothing listens on: bound once, then let go.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let pac = |name: &str| format!("http://127.0.0.1:{port}/{name}");
         let anthropic = "https://api.anthropic.com/";
         assert_eq!(evaluate_pac(&pac("socks.pac"), anthropic).as_deref(), Some("socks=127.0.0.1:7891"));
@@ -1344,12 +1433,30 @@ mod tests {
         assert_eq!(evaluate_pac(&pac("split.pac"), "https://open.bigmodel.cn/").as_deref(), Some(""));
         assert_eq!(evaluate_pac(&pac("broken.pac"), anthropic), None);
         assert_eq!(evaluate_pac(&pac("missing.pac"), anthropic), None);
-        assert_eq!(evaluate_pac("http://127.0.0.1:1/closed.pac", anthropic), None);
+        assert_eq!(evaluate_pac(&format!("http://127.0.0.1:{closed}/closed.pac"), anthropic), None);
         // WinHTTP does not know the `SOCKS5` keyword and skips the entry:
         // `SOCKS5 a; DIRECT` is direct to Windows itself, and `SOCKS5 a`
         // alone has no answer (unresolved). Pinned so a change shows up.
         assert_eq!(evaluate_pac(&pac("socks5-direct.pac"), anthropic).as_deref(), Some(""));
         assert_eq!(evaluate_pac(&pac("socks5.pac"), anthropic), None);
+        // A PAC server that takes the connection and never answers: no answer
+        // within WinHTTP's timeouts or the 10 s backstop, then the server is
+        // let go so a late callback can still arrive without harm.
+        let started = Instant::now();
+        let hung = evaluate_pac(&pac("hang.pac"), anthropic);
+        let took = started.elapsed();
+        // Written past the test harness's capture, so CI's log shows which
+        // timeout ended it (WinHTTP's 3 s, or the backstop).
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            format!("winhttp hang.pac: {hung:?} after {} ms\n", took.as_millis()).as_bytes(),
+        );
+        assert_eq!(hung, None);
+        assert!(took < Duration::from_secs(12), "{took:?}");
+        release.store(true, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_secs(2));
+        stop.store(true, Ordering::SeqCst);
+        server.join().unwrap();
     }
 
     #[test]
