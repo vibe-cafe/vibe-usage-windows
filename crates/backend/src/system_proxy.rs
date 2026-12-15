@@ -679,14 +679,17 @@ pub const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
 /// Routes for `urls`, read now; each keeps its own answer. A failed PAC is
 /// not cached, so a later URL tries again.
 pub fn live_routes(urls: &[Url]) -> Vec<(String, Route)> {
-    let settings = read_settings();
-    let env = |name: &str| std::env::var(name).ok();
+    routes_with(urls, &read_settings(), &|name| std::env::var(name).ok())
+}
+
+/// `live_routes` under given settings and environment.
+fn routes_with(urls: &[Url], settings: &ProxySettings, env: &impl Fn(&str) -> Option<String>) -> Vec<(String, Route)> {
     // One batch gets at most this long for PAC answers; what is left after it
     // is unresolved (and fails closed) instead of each URL waiting in turn.
     let deadline = Instant::now() + BATCH_PAC_BUDGET;
     urls.iter()
         .map(|url| {
-            let route = route_for(url, &settings, &env, &|pac, _| {
+            let route = route_for(url, settings, env, &|pac, _| {
                 if Instant::now() < deadline { cached_pac(pac, url) } else { None }
             });
             (url.host_str().unwrap_or_default().to_string(), route)
@@ -1597,6 +1600,47 @@ mod tests {
         assert_eq!(route(&missing, a), Route::Unresolved);
         let big = format!("function FindProxyForURL(url, host) {{ return \"DIRECT\"; }}\n//{}\n", "x".repeat(1024 * 1024));
         assert_eq!(route(&pac(&big), a), Route::Unresolved);
+    }
+
+    /// A gfwlist-sized PAC (about 300 KB of rules, `SOCKS5 …; DIRECT` at the
+    /// end of each) over one batch of 20 hosts, through the real chain; the
+    /// time is written past the harness's capture for CI's log (Windows CI only).
+    #[cfg(windows)]
+    #[test]
+    fn a_gfwlist_sized_pac_over_one_batch() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut script = String::from("function FindProxyForURL(url, host) {\n");
+        let mut rules = 0;
+        while script.len() < 300 * 1024 {
+            script.push_str(&format!(
+                "  if (dnsDomainIs(host, \".d{rules}.example\") || shExpMatch(host, \"*.s{rules}.example\")) return \"SOCKS5 127.0.0.1:1080; DIRECT\";\n"
+            ));
+            rules += 1;
+        }
+        script.push_str("  return \"DIRECT\";\n}\n");
+        let path = dir.path().join("gfwlist.pac");
+        std::fs::write(&path, &script).unwrap();
+        let settings = ProxySettings { auto_config_url: Some(Url::from_file_path(&path).unwrap().to_string()), ..ProxySettings::default() };
+        let urls: Vec<Url> = (0..20)
+            .map(|i| url(&if i % 2 == 0 { format!("https://h{i}.d{}.example/", i * 100) } else { format!("https://h{i}.unlisted.example/") }))
+            .collect();
+        let started = Instant::now();
+        let routes = routes_with(&urls, &settings, &no_env);
+        let took = started.elapsed();
+        let count = |wanted: fn(&Route) -> bool| routes.iter().filter(|(_, route)| wanted(route)).count();
+        let _ = std::io::Write::write_all(
+            &mut std::io::stderr(),
+            format!(
+                "winhttp gfwlist batch: {rules} rules, {} KB, {} hosts, {} ms; socks {}, direct {}, unresolved {}\n",
+                script.len() / 1024,
+                urls.len(),
+                took.as_millis(),
+                count(|route| matches!(route, Route::Socks(_))),
+                count(|route| *route == Route::Direct),
+                count(|route| *route == Route::Unresolved),
+            )
+            .as_bytes(),
+        );
     }
 
     #[test]
