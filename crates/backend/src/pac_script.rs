@@ -7,14 +7,18 @@
 //! `SOCKS5 ` becomes `SOCKS `, `HTTPS a` becomes `PROXY a` with `a` remembered
 //! as a TLS proxy (`PacMarks`).
 //!
-//! Only inside string literals (`'…'`, `"…"`, and the text of `` `…` ``):
-//! names, properties, comments and expressions stay as written, so
-//! `proxies.https || "DIRECT"` keeps reading the `https` property. An `HTTPS`
-//! whose address is not a whole `host:port` in the literal (`"HTTPS " + addr`,
-//! `"HTTPS 127.0.0.1:" + port`, `` `HTTPS 127.0.0.1:${port}` ``) is still
-//! rewritten, but leaves the TLS address unknown: any HTTP proxy the system
-//! answers is then unresolved. A keyword the script puts together at run time
-//! (`"SOCKS" + "5 "`) or writes with escapes is not rewritten.
+//! Only inside string literals (`'…'`, `"…"`, and the text of `` `…` ``),
+//! where a PAC script writes its answers: names, properties, comments,
+//! regular expressions and expressions stay as written, so
+//! `proxies.https || "DIRECT"` keeps reading the `https` property (#273
+//! cross-review). An `HTTPS` whose address the literal does not hold whole --
+//! nothing after it (`"HTTPS " + addr`), an address ending in `:`
+//! (`"HTTPS 127.0.0.1:" + port`, `` `HTTPS 127.0.0.1:${port}` ``), or one that
+//! ends a literal the script adds to -- is still rewritten, but leaves the TLS
+//! address unknown: any HTTP proxy the system answers is then unresolved. The
+//! scanner and the rewrite follow the CLI's `pacStringLiterals()` and
+//! `rewritePacScript()` step for step. A keyword the script puts together at
+//! run time (`"SOCKS" + "5 "`) or writes with escapes is not rewritten.
 //!
 //! - Read directly, never through a proxy, as Windows reads it: http and https
 //!   with WinHTTP (3 s timeouts, and 3 s for the whole body), file URLs from
@@ -57,218 +61,221 @@ pub struct Rewritten {
     pub marks: PacMarks,
 }
 
-// Inside one literal. An entry's address: anything up to a space, `;` or a
-// quote. `HTTPS` only before whitespace, so `https:` is left alone.
-static SOCKS5: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bSOCKS5(\s)").unwrap());
-static HTTPS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\bHTTPS(\s+)([^\s;"'`]*)"#).unwrap());
-static PROXY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)\bPROXY\s+([^\s;"'`]+)"#).unwrap());
+// The CLI's `PAC_PATTERNS` (vibe-cafe/vibe-usage src/pac.js), matched inside
+// one string literal. JavaScript's `\b` is an ASCII word boundary, its `i`
+// folds ASCII only, and its `\s` is `JS_SPACE`: written so here. An entry's
+// address: anything up to whitespace or `;`. `HTTPS` only before whitespace,
+// so `https:` in a URL is left alone; `HTTPS ` at the end of a literal
+// (`"HTTPS " + address`) names an address the app cannot see.
+const JS_SPACE: &str = r"\t\n\x0B\x0C\r \u{00A0}\u{1680}\u{2000}-\u{200A}\u{2028}\u{2029}\u{202F}\u{205F}\u{3000}\u{FEFF}";
+static SOCKS5: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?-u:\b)(?i-u:SOCKS5)([{JS_SPACE}])")).unwrap());
+static HTTPS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"(?-u:\b)(?i-u:HTTPS)([{JS_SPACE}]+)([^{JS_SPACE};]+)")).unwrap());
+static HTTPS_OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?-u:\b)(?i-u:HTTPS)([{JS_SPACE}]+)$")).unwrap());
+static PROXY: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?-u:\b)(?i-u:PROXY)[{JS_SPACE}]+([^{JS_SPACE};]+)")).unwrap());
 static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\[([^\]]+)\]|([^:]+))(?::(\d+))?$").unwrap());
-static WHOLE_ADDRESS: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:\[[^\]\s]+\]|[^\s:\[\]]+):(\d{1,5})$").unwrap());
 
-/// The script with the `SOCKS5` and `HTTPS` entries in its string literals
-/// rewritten for WinHTTP, and what those literals say about addresses.
+/// JavaScript's `\s`: WhiteSpace and LineTerminator.
+fn js_space(c: char) -> bool {
+    matches!(
+        c,
+        '\t' | '\n' | '\u{0B}' | '\u{0C}' | '\r' | ' ' | '\u{00A0}' | '\u{1680}' | '\u{2000}'..='\u{200A}'
+            | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
+    )
+}
+
+/// The CLI's `rewritePacScript()`, step for step: the script with the
+/// `SOCKS5` and `HTTPS` entries in its string literals rewritten for WinHTTP
+/// (an identifier such as `proxies.https` is never touched), and what the
+/// original said: the addresses named after `HTTPS` (`tls`) and `PROXY`
+/// (`plain`), and whether an `HTTPS` address is built at run time
+/// (`tls_unknown`): an `HTTPS` with nothing after it in the literal, an
+/// address ending in `:` (`"HTTPS 127.0.0.1:" + port`), or one that ends the
+/// literal while the script adds to it.
 pub fn rewrite(text: &str) -> Rewritten {
     let mut marks = PacMarks::default();
     let mut script = String::with_capacity(text.len());
-    let mut copied = 0;
-    for literal in literals(text) {
-        script.push_str(&text[copied..literal.start]);
-        script.push_str(&rewrite_literal(&text[literal.start..literal.end], literal.joined, &mut marks));
-        copied = literal.end;
+    let mut at = 0;
+    for (start, end, continued) in string_literals(text) {
+        let literal = &text[start..end];
+        marks.plain.extend(PROXY.captures_iter(literal).map(|found| found[1].to_string()));
+        let with_socks = SOCKS5.replace_all(literal, "SOCKS${1}");
+        let rewritten = HTTPS
+            .replace_all(&with_socks, |found: &Captures| {
+                let address = &found[2];
+                let ends_literal = found.get(0).is_some_and(|whole| whole.end() == with_socks.len());
+                if address.ends_with(':') || (continued && ends_literal) {
+                    marks.tls_unknown = true;
+                } else {
+                    marks.tls.push(address.to_string());
+                }
+                format!("PROXY{}{}", &found[1], address)
+            })
+            .into_owned();
+        let rewritten = HTTPS_OPEN.replace(&rewritten, |found: &Captures| {
+            marks.tls_unknown = true;
+            format!("PROXY{}", &found[1])
+        });
+        script.push_str(&text[at..start]);
+        script.push_str(&rewritten);
+        at = end;
     }
-    script.push_str(&text[copied..]);
+    script.push_str(&text[at..]);
     Rewritten { script, marks }
 }
 
-/// One literal's text: `'…'` or `"…"` without its quotes, or one text part of
-/// a template literal; `joined` when the script adds more to it right after
-/// (`+` after the closing quote, or `${` in a template).
-struct Literal {
-    start: usize,
-    end: usize,
-    joined: bool,
-}
+/// Punctuation after which a `/` starts a regular expression, not a division
+/// (the CLI's list, character for character).
+const REGEX_AFTER_PUNCTUATION: &str = "(,=:[!&|?{};+-*%<>~^";
+/// Words after which a `/` starts a regular expression (`REGEX_AFTER_WORDS`).
+const REGEX_AFTER_WORDS: [&str; 12] =
+    ["return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "instanceof"];
 
-fn rewrite_literal(text: &str, joined: bool, marks: &mut PacMarks) -> String {
-    marks.plain.extend(PROXY.captures_iter(text).map(|found| found[1].to_string()));
-    let socks = SOCKS5.replace_all(text, "SOCKS${1}");
-    HTTPS
-        .replace_all(&socks, |found: &Captures| {
-            let address = &found[2];
-            let runs_on = joined && found.get(0).is_some_and(|whole| whole.end() == socks.len());
-            if WHOLE_ADDRESS.captures(address).is_some_and(|parts| parts[1].parse::<u16>().is_ok_and(|port| port > 0))
-                && !runs_on
-            {
-                marks.tls.push(address.to_string());
-            } else {
-                marks.tls_unknown = true;
-            }
-            format!("PROXY{}{}", &found[1], address)
-        })
-        .into_owned()
-}
-
-/// The string literals of a script, in order: quotes and escapes are
-/// followed, comments and regular expression literals skipped, and the text
-/// parts of template literals found around their `${…}` expressions.
-fn literals(source: &str) -> Vec<Literal> {
-    const KEYWORDS: [&str; 11] = ["return", "typeof", "case", "do", "else", "in", "instanceof", "new", "delete", "void", "throw"];
-    let bytes = source.as_bytes();
-    let length = bytes.len();
-    let mut found = Vec::new();
-    // Brace depth inside each `${…}` we are in, innermost last.
-    let mut expressions: Vec<usize> = Vec::new();
-    // The last significant code byte, and the word it ended, for telling a
-    // regular expression from a division.
-    let mut last: Option<u8> = None;
-    let mut word = String::new();
-    let joined_after = |end: usize| {
-        let mut at = end;
-        while at < length && bytes[at].is_ascii_whitespace() {
-            at += 1;
+/// The string literals of a JavaScript source: `(start, end, continued)`,
+/// byte offsets of each one's contents ('…', "…", and the text parts of `…`
+/// around `${…}`); `continued` when the script adds something right after it
+/// (a `${…}` in a template, or a `+` after the literal). Comments,
+/// regular-expression literals, identifiers, property names and expressions
+/// are skipped.
+///
+/// The CLI's `pacStringLiterals()`, step for step. It walks UTF-16 code
+/// units, this walks characters: every character either one tests is in the
+/// Basic Multilingual Plane, and an astral character is no more than a
+/// non-space, non-punctuation step in both.
+pub fn string_literals(source: &str) -> Vec<(usize, usize, bool)> {
+    let chars: Vec<(usize, char)> = source.char_indices().collect();
+    let n = chars.len();
+    let char_at = |k: usize| chars.get(k).map(|&(_, c)| c);
+    let offset = |k: usize| chars.get(k).map_or(source.len(), |&(byte, _)| byte);
+    let identifier = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '$';
+    // Whether the next character that is not a space, after `from`, is a `+`.
+    let plus_after = |from: usize| {
+        let mut k = from;
+        while k < n && js_space(chars[k].1) {
+            k += 1;
         }
-        at < length && bytes[at] == b'+'
+        char_at(k) == Some('+')
     };
-    // The text of a template from `start` up to its closing backtick or a
-    // `${`: returns where code resumes and whether an expression starts.
-    let template = |start: usize, found: &mut Vec<Literal>| -> (usize, bool) {
-        let mut at = start;
-        while at < length {
-            match bytes[at] {
-                b'\\' => at += 2,
-                b'`' => {
-                    found.push(Literal { start, end: at, joined: joined_after(at + 1) });
-                    return (at + 1, false);
+    let mut literals = Vec::new();
+    let mut templates: Vec<usize> = Vec::new(); // brace depth inside each open `${`
+    let mut in_template = false;
+    let mut start = 0;
+    let mut last = String::new(); // the last token of code: a punctuation character or a word
+    let mut i = 0;
+    while i < n {
+        let c = chars[i].1;
+        if in_template {
+            if c == '\\' {
+                i += 2;
+                continue;
+            }
+            if c == '`' {
+                literals.push((offset(start), offset(i), plus_after(i + 1)));
+                in_template = false;
+                last = "`".into();
+                i += 1;
+                continue;
+            }
+            if c == '$' && char_at(i + 1) == Some('{') {
+                literals.push((offset(start), offset(i), true));
+                templates.push(0);
+                in_template = false;
+                last = "{".into();
+                i += 2;
+                continue;
+            }
+            i += 1;
+            continue;
+        }
+        if c == '/' && char_at(i + 1) == Some('/') {
+            while i < n && chars[i].1 != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '/' && char_at(i + 1) == Some('*') {
+            // `text.indexOf('*/', i + 2)`
+            let mut k = i + 2;
+            while k + 1 < n && !(chars[k].1 == '*' && chars[k + 1].1 == '/') {
+                k += 1;
+            }
+            i = if k + 1 < n { k + 2 } else { n };
+            continue;
+        }
+        if c == '"' || c == '\'' {
+            let mut j = i + 1;
+            while j < n && chars[j].1 != c && chars[j].1 != '\n' {
+                j += if chars[j].1 == '\\' { 2 } else { 1 };
+            }
+            literals.push((offset(i + 1), offset(j.min(n)), plus_after(j + 1)));
+            last = c.to_string();
+            i = j + 1;
+            continue;
+        }
+        if c == '`' {
+            in_template = true;
+            start = i + 1;
+            i += 1;
+            continue;
+        }
+        if c == '/'
+            && (last.is_empty() || REGEX_AFTER_PUNCTUATION.contains(last.as_str()) || REGEX_AFTER_WORDS.contains(&last.as_str()))
+        {
+            let mut j = i + 1;
+            let mut in_class = false;
+            while j < n && chars[j].1 != '\n' {
+                match chars[j].1 {
+                    '\\' => {
+                        j += 2;
+                        continue;
+                    }
+                    '[' => in_class = true,
+                    ']' => in_class = false,
+                    '/' if !in_class => break,
+                    _ => {}
                 }
-                b'$' if bytes.get(at + 1) == Some(&b'{') => {
-                    found.push(Literal { start, end: at, joined: true });
-                    return (at + 2, true);
-                }
-                _ => at += 1,
+                j += 1;
+            }
+            last = "/".into();
+            i = j + 1;
+            continue;
+        }
+        if identifier(c) {
+            let mut j = i + 1;
+            while j < n && identifier(chars[j].1) {
+                j += 1;
+            }
+            last = source[offset(i)..offset(j)].to_string();
+            i = j;
+            continue;
+        }
+        if c == '{' {
+            if let Some(depth) = templates.last_mut() {
+                *depth += 1;
             }
         }
-        found.push(Literal { start, end: length, joined: false });
-        (length, false)
-    };
-    let mut at = 0;
-    while at < length {
-        let byte = bytes[at];
-        match byte {
-            b'/' if bytes.get(at + 1) == Some(&b'/') => {
-                while at < length && bytes[at] != b'\n' {
-                    at += 1;
+        if c == '}' {
+            match templates.last_mut() {
+                Some(0) => {
+                    templates.pop();
+                    in_template = true;
+                    start = i + 1;
+                    i += 1;
+                    continue;
                 }
-            }
-            b'/' if bytes.get(at + 1) == Some(&b'*') => {
-                at = source[at + 2..].find("*/").map_or(length, |close| at + 2 + close + 2);
-            }
-            b'/' if last.is_none_or(|before| b"(,=:[!&|?{};+-*%<>~^".contains(&before))
-                || (last == Some(b'a') && KEYWORDS.contains(&word.as_str())) =>
-            {
-                // A regular expression literal, up to its unescaped closing
-                // slash outside a class; a line break first means a division.
-                let mut scan = at + 1;
-                let mut class = false;
-                let mut closed = None;
-                while scan < length && bytes[scan] != b'\n' {
-                    match bytes[scan] {
-                        b'\\' => scan += 1,
-                        b'[' => class = true,
-                        b']' => class = false,
-                        b'/' if !class => {
-                            closed = Some(scan);
-                            break;
-                        }
-                        _ => {}
-                    }
-                    scan += 1;
-                }
-                match closed {
-                    Some(close) => {
-                        at = close + 1;
-                        while at < length && bytes[at].is_ascii_alphabetic() {
-                            at += 1;
-                        }
-                        last = Some(b')');
-                    }
-                    None => {
-                        last = Some(b'/');
-                        at += 1;
-                    }
-                }
-                word.clear();
-            }
-            b'\'' | b'"' => {
-                let start = at + 1;
-                let mut scan = start;
-                while scan < length && bytes[scan] != byte && bytes[scan] != b'\n' {
-                    scan += if bytes[scan] == b'\\' { 2 } else { 1 };
-                }
-                let end = scan.min(length);
-                found.push(Literal { start, end, joined: joined_after(end + 1) });
-                at = end + 1;
-                last = Some(b'"');
-                word.clear();
-            }
-            b'`' => {
-                let (resume, expression) = template(at + 1, &mut found);
-                if expression {
-                    expressions.push(0);
-                    last = None;
-                } else {
-                    last = Some(b'"');
-                }
-                at = resume;
-                word.clear();
-            }
-            b'{' => {
-                if let Some(depth) = expressions.last_mut() {
-                    *depth += 1;
-                }
-                last = Some(byte);
-                word.clear();
-                at += 1;
-            }
-            b'}' if expressions.last() == Some(&0) => {
-                expressions.pop();
-                let (resume, expression) = template(at + 1, &mut found);
-                if expression {
-                    expressions.push(0);
-                    last = None;
-                } else {
-                    last = Some(b'"');
-                }
-                at = resume;
-                word.clear();
-            }
-            b'}' => {
-                if let Some(depth) = expressions.last_mut() {
-                    *depth -= 1;
-                }
-                last = Some(byte);
-                word.clear();
-                at += 1;
-            }
-            _ if byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'$' || byte >= 0x80 => {
-                let start = at;
-                while at < length && (bytes[at].is_ascii_alphanumeric() || bytes[at] == b'_' || bytes[at] == b'$' || bytes[at] >= 0x80) {
-                    at += 1;
-                }
-                word = source[start..at].to_string();
-                last = Some(b'a');
-            }
-            _ if byte.is_ascii_whitespace() => at += 1,
-            _ => {
-                last = Some(byte);
-                word.clear();
-                at += 1;
+                Some(depth) => *depth -= 1,
+                None => {}
             }
         }
+        if !js_space(c) {
+            last = c.to_string();
+        }
+        i += 1;
     }
-    // Escapes may step past the end; keep every range inside the source.
-    found.retain(|literal| literal.start <= literal.end && literal.end <= length);
-    found
+    if in_template {
+        literals.push((offset(start), source.len(), false));
+    }
+    literals
 }
 
 /// Whether a script's address (`host`, `host:port`, `[v6]:port`) names this
@@ -520,95 +527,114 @@ fn random_name() -> String {
 mod tests {
     use super::*;
 
-    /// The CLI's case: both keywords, `https:` left alone, addresses remembered.
+    fn marks(tls: &[&str], plain: &[&str], tls_unknown: bool) -> PacMarks {
+        PacMarks {
+            tls: tls.iter().map(|token| token.to_string()).collect(),
+            plain: plain.iter().map(|token| token.to_string()).collect(),
+            tls_unknown,
+        }
+    }
+
+    /// The CLI's test, case for case (vibe-cafe/vibe-usage test/server-system-proxy.test.js,
+    /// 'the keyword rewrite'): both keywords, `https:` left alone, addresses
+    /// remembered; only string literals; addresses built at run time.
     #[test]
     fn the_keyword_rewrite() {
-        let Rewritten { script, marks } = rewrite(
+        let Rewritten { script, marks: found } = rewrite(
             &[
                 "function FindProxyForURL(url, host) {",
-                "  if (url.substring(0, 6) == \"https:\") return \"SOCKS5 a:1080; socks5 b:1080; DIRECT\";",
+                r#"  if (url.substring(0, 6) == "https:") return "SOCKS5 a:1080; socks5 b:1080; DIRECT";"#,
                 "  if (host == 'x') return 'HTTPS p.example:443; PROXY q:3128';",
-                "  return \"HTTPS [::1]:8443\";",
+                r#"  return "HTTPS [::1]:8443";"#,
                 "}",
             ]
             .join("\n"),
         );
-        assert!(script.contains("\"https:\""));
-        assert!(script.contains("\"SOCKS a:1080; SOCKS b:1080; DIRECT\""));
+        assert!(script.contains(r#""https:""#));
+        assert!(script.contains(r#""SOCKS a:1080; SOCKS b:1080; DIRECT""#));
         assert!(script.contains("'PROXY p.example:443; PROXY q:3128'"));
-        assert!(script.contains("\"PROXY [::1]:8443\""));
-        assert!(!script.to_ascii_uppercase().contains("SOCKS5") && !script.contains("HTTPS "));
-        assert_eq!(
-            marks,
-            PacMarks {
-                tls: vec!["p.example:443".into(), "[::1]:8443".into()],
-                plain: vec!["q:3128".into()],
-                tls_unknown: false
-            }
-        );
-        // `SOCKS5 a; SOCKS a; DIRECT` keeps its order; only the keyword changes.
-        assert_eq!(rewrite(r#""SOCKS5 a:1; SOCKS a:1; DIRECT""#).script, r#""SOCKS a:1; SOCKS a:1; DIRECT""#);
-        // Not a keyword: part of a longer word, or not followed by a space.
-        let words = r#""MYSOCKS5 a; SOCKS5; HTTPSX b; https://c""#;
-        assert_eq!(rewrite(words).script, words);
+        assert!(script.contains(r#""PROXY [::1]:8443""#));
+        let upper = script.to_ascii_uppercase();
+        assert!(!upper.contains("SOCKS5") && !upper.contains("HTTPS "));
+        assert_eq!(found, marks(&["p.example:443", "[::1]:8443"], &["q:3128"], false));
+        // Only string literals: identifiers, property names, comments and
+        // regular expressions are left as they are; template text is
+        // rewritten around `${…}`.
+        let code = [
+            r#"var proxies = { https: "PROXY 127.0.0.1:7890", socks5: 'SOCKS5 a:1' };"#,
+            "/* HTTPS b:1 */ // SOCKS5 c:1",
+            "function FindProxyForURL(url, host) {",
+            r#"  if (/HTTPS d:1"/.test(url)) return proxies.https || proxies.socks5 || "DIRECT";"#,
+            r#"  if (typeof /SOCKS5 e:1/ == "object") return `HTTPS ${host}:443`;"#,
+            r#"  return "say \"SOCKS5 f:1\"" && "HTTPS " + host;"#,
+            "}",
+        ]
+        .join("\n");
+        let kept = rewrite(&code);
+        let expected = code
+            .replacen("'SOCKS5 a:1'", "'SOCKS a:1'", 1)
+            .replacen("`HTTPS ${host}", "`PROXY ${host}", 1)
+            .replacen(r#"\"SOCKS5 f:1"#, r#"\"SOCKS f:1"#, 1)
+            .replacen(r#""HTTPS " + host"#, r#""PROXY " + host"#, 1);
+        assert_eq!(kept.script, expected);
+        assert_eq!(kept.marks, marks(&[], &["127.0.0.1:7890"], true));
+        // An address ending in `:`, or one that ends the literal while the
+        // script adds to it, is not whole.
+        for source in [
+            r#"return "HTTPS 127.0.0.1:" + port;"#,
+            "return `HTTPS 127.0.0.1:${port}; DIRECT`;",
+            r#"return "HTTPS proxy" + ".example:443";"#,
+        ] {
+            assert_eq!(rewrite(source).marks, marks(&[], &[], true), "{source}");
+        }
+        // A whole address, or one without a port that ends the script's
+        // answer: as written.
+        assert_eq!(rewrite(r#"return "HTTPS proxy.example";"#).marks, marks(&["proxy.example"], &[], false));
+        assert_eq!(rewrite(r#"return "HTTPS p:443; DIRECT" + x;"#).marks, marks(&["p:443"], &[], false));
     }
 
-    /// Only string literals change (#273 cross-review): a property or a
-    /// variable named like a keyword keeps its name, or the script would read
-    /// a different property and answer DIRECT.
+    /// More of the same rules: the keyword only before whitespace and at a
+    /// word's start; prose after `HTTPS` is remembered as written (it names
+    /// no answer, so it changes nothing); quotes inside a regular expression,
+    /// a division, a bracketed property, and `of` before a regular expression.
     #[test]
-    fn only_string_literals_are_rewritten() {
-        let unchanged = |source: &str| {
-            let rewritten = rewrite(source);
-            assert_eq!(rewritten.script, source, "{source}");
-            rewritten.marks
-        };
-        let https = unchanged(r#"var proxies = {https: "PROXY 127.0.0.1:7890"}; return proxies.https || "DIRECT";"#);
-        assert_eq!(https, PacMarks { tls: vec![], plain: vec!["127.0.0.1:7890".into()], tls_unknown: false });
-        assert_eq!(
-            rewrite(r#"var proxies = {socks5: "SOCKS5 127.0.0.1:1080"}; return proxies.socks5 || "DIRECT";"#).script,
-            r#"var proxies = {socks5: "SOCKS 127.0.0.1:1080"}; return proxies.socks5 || "DIRECT";"#
-        );
-        // Comments, and a regular expression holding a quote, stay as they are.
-        unchanged("// HTTPS a:1 and SOCKS5 b:2\n/* SOCKS5 c:3 */ var HTTPS = 1, SOCKS5 = 2;");
+    fn more_literal_cases() {
+        assert_eq!(rewrite(r#""SOCKS5 a:1; SOCKS a:1; DIRECT""#).script, r#""SOCKS a:1; SOCKS a:1; DIRECT""#);
+        let words = r#""MYSOCKS5 a; SOCKS5; HTTPSX b; https://c""#;
+        assert_eq!(rewrite(words).script, words);
+        let prose = rewrite(r#"alert("Use HTTPS for login");"#);
+        assert_eq!(prose.script, r#"alert("Use PROXY for login");"#);
+        assert_eq!(prose.marks, marks(&["for"], &[], false));
+        assert_eq!(rewrite(r#"return "HTTPS proxy.example; DIRECT";"#).marks, marks(&["proxy.example"], &[], false));
+        assert_eq!(rewrite(r#"return "HTTPS 127.0.0.1:84" + "43";"#).marks, marks(&[], &[], true));
+        let bracket = r#"var P = {"https": "PROXY 127.0.0.1:7890"}; return P["https"] || "DIRECT";"#;
+        assert_eq!(rewrite(bracket).script, bracket);
         assert_eq!(
             rewrite(r#"if (/"/.test(url)) return "SOCKS5 a:1"; return 'x"y';"#).script,
             r#"if (/"/.test(url)) return "SOCKS a:1"; return 'x"y';"#
         );
-        // A division is not a regular expression.
         assert_eq!(rewrite(r#"var n = a / 2; return "SOCKS5 a:1" / "x";"#).script, r#"var n = a / 2; return "SOCKS a:1" / "x";"#);
-        // Escaped quotes stay inside their literal; template text and the
-        // literals inside `${…}` are literals too.
-        assert_eq!(rewrite(r#""say \"SOCKS5 a:1\"""#).script, r#""say \"SOCKS a:1\"""#);
         assert_eq!(
-            rewrite("`SOCKS5 a:1; ${host == \"x\" ? \"SOCKS5 b:2\" : `HTTPS c:3`}; DIRECT`").script,
-            "`SOCKS a:1; ${host == \"x\" ? \"SOCKS b:2\" : `PROXY c:3`}; DIRECT`"
+            rewrite(r#"for (var m of /"/.exec(u)) return "SOCKS5 a:1";"#).script,
+            r#"for (var m of /"/.exec(u)) return "SOCKS a:1";"#
         );
-    }
-
-    /// An `HTTPS` address that is not a whole `host:port` inside its literal
-    /// is rewritten but leaves the TLS address unknown; `SOCKS5` put before a
-    /// run-time address is rewritten as usual.
-    #[test]
-    fn an_https_address_put_together_at_run_time_is_unknown() {
-        let unknown = |source: &str, expected: &str| {
-            let rewritten = rewrite(source);
-            assert_eq!(rewritten.script, expected, "{source}");
-            assert!(rewritten.marks.tls_unknown, "{source}");
-            assert!(rewritten.marks.tls.is_empty(), "{source}");
-        };
-        unknown(r#"return "HTTPS " + addr;"#, r#"return "PROXY " + addr;"#);
-        unknown(r#"return "HTTPS 127.0.0.1:" + port;"#, r#"return "PROXY 127.0.0.1:" + port;"#);
-        unknown("return `HTTPS 127.0.0.1:${port}`;", "return `PROXY 127.0.0.1:${port}`;");
-        unknown(r#"return "HTTPS proxy.example" + ":8443";"#, r#"return "PROXY proxy.example" + ":8443";"#);
-        unknown(r#"return "HTTPS 127.0.0.1:84" + "43";"#, r#"return "PROXY 127.0.0.1:84" + "43";"#);
-        unknown(r#"return "HTTPS proxy.example; DIRECT";"#, r#"return "PROXY proxy.example; DIRECT";"#);
-        // A whole address at the end of a literal nothing is added to is known.
-        let known = rewrite(r#"return "HTTPS 127.0.0.1:8443";"#).marks;
-        assert_eq!(known, PacMarks { tls: vec!["127.0.0.1:8443".into()], plain: vec![], tls_unknown: false });
         let socks = rewrite(r#"return "SOCKS5 " + addr;"#);
         assert_eq!(socks.script, r#"return "SOCKS " + addr;"#);
         assert_eq!(socks.marks, PacMarks::default());
+    }
+
+    /// The scanner's ranges and `continued`: a `+` after a literal, a `${`
+    /// in a template; nothing after the last part.
+    #[test]
+    fn the_string_literals_of_a_script() {
+        let source = r#"x = "a" + 'b' + `c${d}e` /* "f" */; // 'g'"#;
+        let found: Vec<(&str, bool)> =
+            string_literals(source).into_iter().map(|(start, end, continued)| (&source[start..end], continued)).collect();
+        assert_eq!(found, vec![("a", true), ("b", true), ("c", true), ("e", false)]);
+        // Unclosed: a quote ends at the line, a template at the end.
+        let open = "x = \"a\nb = `c";
+        let found: Vec<&str> = string_literals(open).into_iter().map(|(start, end, _)| &open[start..end]).collect();
+        assert_eq!(found, vec!["a", "c"]);
     }
 
     #[test]

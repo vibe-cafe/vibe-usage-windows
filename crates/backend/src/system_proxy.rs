@@ -1536,32 +1536,46 @@ mod tests {
         };
         let a = "https://a.example/";
         let socks = || Route::Socks("127.0.0.1:1080".into());
+        let http = || Route::Http("http://127.0.0.1:7890".into());
+        let tls = || Route::Http("https://127.0.0.1:8443".into());
+        // The CLI's KEYWORD_CASES (test/server-system-proxy.test.js), case for case.
         for (answer, expected) in [
             ("SOCKS5 127.0.0.1:1080; DIRECT", socks()),
             ("socks5 127.0.0.1:1080; DIRECT", socks()),
             ("SOCKS5 127.0.0.1:1080; SOCKS 127.0.0.1:1080; DIRECT", socks()),
+            ("HTTPS 127.0.0.1:8443; DIRECT", tls()),
+            ("PROXY 127.0.0.1:7890; DIRECT", http()),
+            ("PROXY 127.0.0.1:7890; SOCKS5 127.0.0.1:1080; DIRECT", http()),
             ("SOCKS5 127.0.0.1:1080", socks()),
-            ("PROXY 127.0.0.1:7890; SOCKS5 127.0.0.1:1080; DIRECT", Route::Http("http://127.0.0.1:7890".into())),
-            ("HTTPS 127.0.0.1:8443; DIRECT", Route::Http("https://127.0.0.1:8443".into())),
-            ("PROXY 127.0.0.1:7890; DIRECT", Route::Http("http://127.0.0.1:7890".into())),
+            ("https 127.0.0.1:8443; DIRECT", tls()),
             ("DIRECT", Route::Direct),
         ] {
             assert_eq!(route(&returns(answer), a), expected, "{answer}");
         }
-        // Only string literals change: properties named like keywords keep
-        // their names; an `HTTPS` address put together at run time leaves
-        // every HTTP answer unresolved; `SOCKS5 ` before one is SOCKS.
-        let body = |body: &str| pac(&format!("function FindProxyForURL(url, host) {{ {body} }}"));
+        // The CLI's SCRIPT_CASES, case for case: keywords live in string
+        // literals only, and an `HTTPS` address built at run time cannot be
+        // told from a plain one.
+        let proxies = r#"var proxies = { https: "PROXY 127.0.0.1:7890", socks5: "SOCKS5 127.0.0.1:1080; DIRECT" };"#;
         for (script, expected) in [
-            (r#"var proxies = {https: "PROXY 127.0.0.1:7890"}; return proxies.https || "DIRECT";"#, Route::Http("http://127.0.0.1:7890".into())),
-            (r#"var proxies = {socks5: "SOCKS5 127.0.0.1:1080"}; return proxies.socks5 || "DIRECT";"#, socks()),
-            (r#"var addr = "127.0.0.1:8443"; return "HTTPS " + addr;"#, Route::Unresolved),
-            (r#"var addr = "127.0.0.1:1080"; return "SOCKS5 " + addr;"#, socks()),
-            (r#"var port = 8443; return "HTTPS 127.0.0.1:" + port;"#, Route::Unresolved),
-            ("var port = 8443; return `HTTPS 127.0.0.1:${port}`;", Route::Unresolved),
+            (format!("{proxies}\nfunction FindProxyForURL(url, host) {{ return proxies.https || \"DIRECT\"; }}"), http()),
+            (format!("{proxies}\nfunction FindProxyForURL(url, host) {{ return proxies.socks5 || \"DIRECT\"; }}"), socks()),
+            (r#"function FindProxyForURL(url, host) { var a = "127.0.0.1:1080"; return "SOCKS5 " + a + "; DIRECT"; }"#.to_string(), socks()),
+            (r#"function FindProxyForURL(url, host) { var a = "127.0.0.1:8443"; return "HTTPS " + a + "; DIRECT"; }"#.to_string(), Route::Unresolved),
+            (
+                r#"function FindProxyForURL(url, host) { var port = 8443; return "HTTPS 127.0.0.1:" + port + "; DIRECT"; }"#.to_string(),
+                Route::Unresolved,
+            ),
+            ("function FindProxyForURL(url, host) { var port = 8443; return `HTTPS 127.0.0.1:${port}; DIRECT`; }".to_string(), Route::Unresolved),
+            (
+                "function FindProxyForURL(url, host) {\n  // HTTPS 10.0.0.1:443 in a comment is not an entry\n  if (/^https? \"x/.test(url)) return \"DIRECT\";\n  return `SOCKS5 127.0.0.1:${1000 + 80}; DIRECT`;\n}".to_string(),
+                socks(),
+            ),
         ] {
-            assert_eq!(route(&body(script), a), expected, "{script}");
+            assert_eq!(route(&pac(&script), a), expected, "{script}");
         }
+        // A bracketed property named like a keyword keeps its name too.
+        let bracket = r#"function FindProxyForURL(url, host) { var P = {"https": "PROXY 127.0.0.1:7890"}; return P["https"] || "DIRECT"; }"#;
+        assert_eq!(route(&pac(bracket), a), http());
         // The copy was served on loopback, and its listener is closed now.
         let served = crate::pac_script::LAST_SERVED_PORT.with(|last| last.get());
         assert!(served > 0);
