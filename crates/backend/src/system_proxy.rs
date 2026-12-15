@@ -1346,10 +1346,14 @@ mod tests {
 
     /// One request to the loopback PAC server: the request line (read with a
     /// timeout), then the PAC whose `FindProxyForURL` returns `answer` for the
-    /// path, or a 404. `/hang.pac` takes the connection and says nothing until
-    /// `release` (at most 30 s).
+    /// path, or a 404. `/hang.pac` sets `hang_entered`, then takes the
+    /// connection and says nothing until `release` (at most 30 s).
     #[cfg(windows)]
-    fn serve_pac(mut stream: std::net::TcpStream, release: &std::sync::atomic::AtomicBool) {
+    fn serve_pac(
+        mut stream: std::net::TcpStream,
+        release: &std::sync::atomic::AtomicBool,
+        hang_entered: &std::sync::atomic::AtomicBool,
+    ) {
         use std::io::{Read, Write};
         let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
@@ -1364,6 +1368,7 @@ mod tests {
         let head = String::from_utf8_lossy(&head).to_string();
         let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
         if path == "/hang.pac" {
+            hang_entered.store(true, std::sync::atomic::Ordering::SeqCst);
             let until = Instant::now() + Duration::from_secs(30);
             while !release.load(std::sync::atomic::Ordering::SeqCst) && Instant::now() < until {
                 std::thread::sleep(Duration::from_millis(20));
@@ -1403,15 +1408,16 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         let (stop, release) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let hang_entered = Arc::new(AtomicBool::new(false));
         let server = {
-            let (stop, release) = (stop.clone(), release.clone());
+            let (stop, release, hang_entered) = (stop.clone(), release.clone(), hang_entered.clone());
             std::thread::spawn(move || {
                 let mut workers = Vec::new();
                 while !stop.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let release = release.clone();
-                            workers.push(std::thread::spawn(move || serve_pac(stream, &release)));
+                            let (release, hang_entered) = (release.clone(), hang_entered.clone());
+                            workers.push(std::thread::spawn(move || serve_pac(stream, &release, &hang_entered)));
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             std::thread::sleep(Duration::from_millis(10));
@@ -1452,6 +1458,8 @@ mod tests {
             format!("winhttp hang.pac: {hung:?} after {} ms\n", took.as_millis()).as_bytes(),
         );
         assert_eq!(hung, None);
+        // The server really held the request (not a failure before it).
+        assert!(hang_entered.load(Ordering::SeqCst));
         assert!(took < Duration::from_secs(12), "{took:?}");
         release.store(true, Ordering::SeqCst);
         std::thread::sleep(Duration::from_secs(2));
