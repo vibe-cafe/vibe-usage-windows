@@ -21,19 +21,23 @@
 //! run time (`"SOCKS" + "5 "`) or writes with escapes is not rewritten.
 //!
 //! - Read directly, never through a proxy, as Windows reads it: http and https
-//!   with WinHTTP (3 s timeouts, and 3 s for the whole body), file URLs from
-//!   disk; at most 1 MiB. A script that cannot be read, is empty, too big or
-//!   late gives no answer, so the route is unresolved, never direct. A script
-//!   read is kept 60 s, as the answers are.
+//!   with WinHTTP (3 s for each step and 3 s for the body; longer in all,
+//!   about 5.7 s for a server that never answers in CI), file URLs from disk;
+//!   at most 1 MiB. A script that cannot be read, is empty, too big or late
+//!   gives no answer, so the route is unresolved, never direct.
+//! - Kept 60 s with the answers worked out from it (`PacCache`): both go
+//!   together. Read at most once per batch of route decisions, a failure
+//!   included, and once for callers that ask while a read is in flight.
 //! - Served to WinHTTP from 127.0.0.1, at a random port and name (`Served`),
-//!   only while one evaluation runs: dropping it stops the listener.
+//!   one copy per batch (`PacBatch`): dropping the batch stops the listener.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::cell::RefCell;
+use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -73,7 +77,8 @@ static HTTPS: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(&format!(r"(?-u:\b)(?i-u:HTTPS)([{JS_SPACE}]+)([^{JS_SPACE};]+)")).unwrap());
 static HTTPS_OPEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?-u:\b)(?i-u:HTTPS)([{JS_SPACE}]+)$")).unwrap());
 static PROXY: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?-u:\b)(?i-u:PROXY)[{JS_SPACE}]+([^{JS_SPACE};]+)")).unwrap());
-static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\[([^\]]+)\]|([^:]+))(?::(\d+))?$").unwrap());
+// The CLI's `namesAddress()` pattern (`\d` there is ASCII).
+static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\[([^\]]+)\]|([^:]+))(?::([0-9]+))?$").unwrap());
 
 /// JavaScript's `\s`: WhiteSpace and LineTerminator.
 fn js_space(c: char) -> bool {
@@ -279,11 +284,15 @@ pub fn string_literals(source: &str) -> Vec<(usize, usize, bool)> {
 }
 
 /// Whether a script's address (`host`, `host:port`, `[v6]:port`) names this
-/// host and port; without a port, any port of that host.
+/// host and port; without a port, any port of that host. The CLI's
+/// `namesAddress()`: both names lowercased as JavaScript's `toLowerCase()`
+/// does (Unicode), one bracket stripped from each end of the host.
 pub fn names_address(token: &str, host: &str, port: u16) -> bool {
     let Some(parts) = ADDRESS.captures(token) else { return false };
-    let name = parts.get(1).or_else(|| parts.get(2)).map(|m| m.as_str()).unwrap_or_default();
-    if !name.eq_ignore_ascii_case(host.trim_matches(['[', ']'])) {
+    let name = parts.get(1).or_else(|| parts.get(2)).map(|m| m.as_str()).unwrap_or_default().to_lowercase();
+    let host = host.to_lowercase();
+    let host = host.strip_prefix('[').unwrap_or(&host);
+    if name != host.strip_suffix(']').unwrap_or(host) {
         return false;
     }
     parts.get(3).is_none_or(|given| given.as_str().parse::<u32>().is_ok_and(|given| given == u32::from(port)))
@@ -350,7 +359,9 @@ fn read_http(url: &Url) -> Option<Vec<u8>> {
         if session.0.is_null() {
             return None;
         }
-        WinHttpSetTimeouts(session.0, 3000, 3000, 3000, 3000);
+        if WinHttpSetTimeouts(session.0, 3000, 3000, 3000, 3000) == 0 {
+            return None;
+        }
         let connection = Handle(WinHttpConnect(session.0, host.as_ptr(), port, 0));
         if connection.0.is_null() {
             return None;
@@ -407,29 +418,144 @@ fn read_http(_url: &Url) -> Option<Vec<u8>> {
     None
 }
 
-static SCRIPTS: Mutex<Option<HashMap<String, (Instant, Arc<Rewritten>)>>> = Mutex::new(None);
+/// A script read, with the answers worked out from it: they live and die
+/// together, so an answer never outlives the script it came from (#208
+/// review: separate 60 s timers let a DIRECT from replaced rules run on for
+/// nearly two minutes, and past a script already read again).
+struct Cached {
+    read_at: Instant,
+    script: Arc<Rewritten>,
+    answers: HashMap<String, String>,
+}
 
-/// The rewritten script behind a PAC address, read at most once a minute.
-/// A script that cannot be read is not remembered: the next request tries again.
-pub fn cached_script(pac_url: &str) -> Option<Arc<Rewritten>> {
-    if let Some((at, script)) = SCRIPTS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get_or_insert_with(HashMap::new)
-        .get(pac_url)
-        .cloned()
-    {
-        if at.elapsed() < SCRIPT_CACHE {
-            return Some(script);
+/// Scripts by PAC address, and the reads in flight.
+#[derive(Default)]
+pub struct PacCache {
+    scripts: Mutex<HashMap<String, Cached>>,
+    // Callers that ask while a read is in flight wait for that same read.
+    reading: Mutex<HashMap<String, Arc<OnceLock<Option<Arc<Rewritten>>>>>>,
+}
+
+pub static PAC_CACHE: LazyLock<PacCache> = LazyLock::new(PacCache::default);
+
+fn fresh(read_at: Instant, now: Instant) -> bool {
+    now.saturating_duration_since(read_at) < SCRIPT_CACHE
+}
+
+impl PacCache {
+    fn lock_scripts(&self) -> std::sync::MutexGuard<'_, HashMap<String, Cached>> {
+        self.scripts.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// An answer worked out from the script still in use for `pac`.
+    fn answer(&self, pac: &str, key: &str, now: Instant) -> Option<String> {
+        let scripts = self.lock_scripts();
+        let cached = scripts.get(pac).filter(|cached| fresh(cached.read_at, now))?;
+        cached.answers.get(key).cloned()
+    }
+
+    /// The script in use for `pac`, read when there is none: at most once a
+    /// minute, and once for every caller that asks while it is being read. A
+    /// script that cannot be read is not kept.
+    fn script(&self, pac: &str, now: Instant, read: &dyn Fn(&str) -> Option<String>) -> Option<Arc<Rewritten>> {
+        if let Some(cached) = self.lock_scripts().get(pac).filter(|cached| fresh(cached.read_at, now)) {
+            return Some(cached.script.clone());
+        }
+        let cell = self
+            .reading
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .entry(pac.to_string())
+            .or_default()
+            .clone();
+        let found = cell.get_or_init(|| read(pac).map(|text| Arc::new(rewrite(&text)))).clone();
+        if let Some(script) = &found {
+            let mut scripts = self.lock_scripts();
+            if !scripts.get(pac).is_some_and(|cached| Arc::ptr_eq(&cached.script, script)) {
+                // A changing address (`?t=…`) must not leave old scripts behind.
+                scripts.retain(|_, cached| fresh(cached.read_at, now));
+                scripts.insert(pac.to_string(), Cached { read_at: now, script: script.clone(), answers: HashMap::new() });
+            }
+        }
+        let mut reading = self.reading.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if reading.get(pac).is_some_and(|current| Arc::ptr_eq(current, &cell)) {
+            reading.remove(pac);
+        }
+        found
+    }
+
+    /// Keeps an answer with the script it came from, if that is still the one in use.
+    fn remember(&self, pac: &str, script: &Arc<Rewritten>, key: String, answer: String) {
+        if let Some(cached) = self.lock_scripts().get_mut(pac).filter(|cached| Arc::ptr_eq(&cached.script, script)) {
+            cached.answers.insert(key, answer);
         }
     }
-    let script = Arc::new(rewrite(&read_script(pac_url)?));
-    SCRIPTS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get_or_insert_with(HashMap::new)
-        .insert(pac_url.to_string(), (Instant::now(), script.clone()));
-    Some(script)
+}
+
+/// What a PAC answer depends on: the scheme, host and port (rarely the path).
+fn target_key(target: &Url) -> String {
+    format!("{}://{}:{}", target.scheme(), target.host_str().unwrap_or_default(), target.port_or_known_default().unwrap_or(0))
+}
+
+/// One batch of route decisions: one request, or the hosts a CLI run, a
+/// Claude probe or a launch check reaches. The script is read at most once
+/// per batch, a failure included (the next batch tries again), and WinHTTP
+/// evaluates every host against one copy served for the batch, so it keeps
+/// the compiled script between hosts (a gfwlist-sized script would not fit
+/// the batch's time otherwise). The copy closes with the batch; the next
+/// batch serves a new one at a new address.
+pub struct PacBatch<'a> {
+    cache: &'a PacCache,
+    now: Instant,
+    read: &'a dyn Fn(&str) -> Option<String>,
+    // The answer for a target from the copy at a URL, with the script's marks.
+    evaluate: &'a dyn Fn(&str, &str, &PacMarks) -> Option<String>,
+    scripts: RefCell<HashMap<String, Option<Arc<Rewritten>>>>,
+    copies: RefCell<HashMap<String, Option<Served>>>,
+}
+
+impl<'a> PacBatch<'a> {
+    pub fn new(
+        cache: &'a PacCache,
+        now: Instant,
+        read: &'a dyn Fn(&str) -> Option<String>,
+        evaluate: &'a dyn Fn(&str, &str, &PacMarks) -> Option<String>,
+    ) -> Self {
+        PacBatch { cache, now, read, evaluate, scripts: RefCell::default(), copies: RefCell::default() }
+    }
+
+    /// The PAC's answer for `target` (`""` for direct), or `None` when it
+    /// cannot be worked out.
+    pub fn answer(&self, pac: &str, target: &Url) -> Option<String> {
+        let key = target_key(target);
+        if let Some(answer) = self.cache.answer(pac, &key, self.now) {
+            return Some(answer);
+        }
+        let script = self.script(pac)?;
+        let copy = self.copy(pac, &script)?;
+        let answer = (self.evaluate)(&copy, target.as_str(), &script.marks)?;
+        self.cache.remember(pac, &script, key, answer.clone());
+        Some(answer)
+    }
+
+    fn script(&self, pac: &str) -> Option<Arc<Rewritten>> {
+        if let Some(known) = self.scripts.borrow().get(pac) {
+            return known.clone();
+        }
+        let script = self.cache.script(pac, self.now, self.read);
+        self.scripts.borrow_mut().insert(pac.to_string(), script.clone());
+        script
+    }
+
+    fn copy(&self, pac: &str, script: &Rewritten) -> Option<String> {
+        if let Some(served) = self.copies.borrow().get(pac) {
+            return served.as_ref().map(|served| served.url.clone());
+        }
+        let served = serve(&script.script);
+        let url = served.as_ref().map(|served| served.url.clone());
+        self.copies.borrow_mut().insert(pac.to_string(), served);
+        url
+    }
 }
 
 // The port this thread last served a copy on, for the test that checks it
@@ -646,6 +772,10 @@ mod tests {
         assert!(names_address("[::1]:8443", "[::1]", 8443));
         assert!(!names_address("::1", "::1", 8443), "a bare IPv6 address is not an address token");
         assert!(!names_address("q.example:3128", "p.example", 3128));
+        // Lowercased as JavaScript does, beyond ASCII too; ASCII digits only.
+        assert!(names_address("ÄRGER.example:8443", "ärger.EXAMPLE", 8443));
+        assert!(!names_address("p.example:８４４３", "p.example", 8443));
+        assert!(names_address("p.example:08443", "p.example", 8443));
     }
 
     /// Read from disk at most 1 MiB; empty or missing: none.
@@ -664,11 +794,6 @@ mod tests {
         assert_eq!(read_script(&file("empty.pac", " \n")), None);
         assert_eq!(read_script(&Url::from_file_path(dir.path().join("missing.pac")).unwrap().to_string()), None);
         assert_eq!(read_script("ftp://127.0.0.1/proxy.pac"), None);
-        // Remembered once read; a missing one is not.
-        let cached = cached_script(&small).unwrap();
-        assert_eq!(cached.script, "function FindProxyForURL(u, h) { return \"SOCKS a:1; DIRECT\"; }");
-        std::fs::remove_file(dir.path().join("small.pac")).unwrap();
-        assert!(Arc::ptr_eq(&cached_script(&small).unwrap(), &cached));
     }
 
     fn get(port: u16, path: &str) -> std::io::Result<String> {
@@ -696,5 +821,122 @@ mod tests {
         assert_ne!(serve("x").unwrap().url, served.url);
         drop(served);
         assert!(get(port, url.path()).is_err(), "the listener is closed once dropped");
+    }
+
+    fn target(host: &str) -> Url {
+        Url::parse(&format!("https://{host}.example/")).unwrap()
+    }
+
+    const PAC: &str = "http://127.0.0.1:33331/proxy.pac";
+
+    /// An answer lives and dies with the script it came from (#208 review):
+    /// replaced rules are used as soon as the script is read again, never an
+    /// answer kept from the old one.
+    #[test]
+    fn answers_live_and_die_with_their_script() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let cache = PacCache::default();
+        let rule = Mutex::new("DIRECT");
+        let (reads, evaluations) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let read = |_: &str| {
+            reads.fetch_add(1, SeqCst);
+            Some(format!("function FindProxyForURL(u, h) {{ return \"{}\"; }}", rule.lock().unwrap()))
+        };
+        // Reads the batch's copy, as WinHTTP would.
+        let evaluate = |copy: &str, _: &str, _: &PacMarks| {
+            evaluations.fetch_add(1, SeqCst);
+            let copy = Url::parse(copy).ok()?;
+            let body = get(copy.port()?, copy.path()).ok()?;
+            Some(if body.contains("\"DIRECT\"") { String::new() } else { "127.0.0.1:7890".to_string() })
+        };
+        let start = Instant::now();
+        let at = |seconds: u64| PacBatch::new(&cache, start + Duration::from_secs(seconds), &read, &evaluate);
+        assert_eq!(at(0).answer(PAC, &target("a")).as_deref(), Some(""));
+        assert_eq!(at(30).answer(PAC, &target("a")).as_deref(), Some(""));
+        assert_eq!(at(59).answer(PAC, &target("b")).as_deref(), Some(""));
+        assert_eq!((reads.load(SeqCst), evaluations.load(SeqCst)), (1, 2));
+        *rule.lock().unwrap() = "PROXY 127.0.0.1:7890";
+        // Read again at 60 s: b's answer from 59 s went with the old script.
+        assert_eq!(at(61).answer(PAC, &target("b")).as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(at(61).answer(PAC, &target("a")).as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(reads.load(SeqCst), 2);
+    }
+
+    /// A read that fails is shared by every host of the batch, and the next
+    /// batch tries again.
+    #[test]
+    fn a_failed_read_is_shared_by_one_batch_only() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let cache = PacCache::default();
+        let reads = AtomicUsize::new(0);
+        let read = |_: &str| {
+            reads.fetch_add(1, SeqCst);
+            None
+        };
+        let evaluate = |_: &str, _: &str, _: &PacMarks| -> Option<String> { panic!("no script to evaluate") };
+        let batch = PacBatch::new(&cache, Instant::now(), &read, &evaluate);
+        for host in ["a", "b", "c", "d", "e"] {
+            assert_eq!(batch.answer(PAC, &target(host)), None);
+        }
+        assert_eq!(reads.load(SeqCst), 1);
+        assert_eq!(PacBatch::new(&cache, Instant::now(), &read, &evaluate).answer(PAC, &target("a")), None);
+        assert_eq!(reads.load(SeqCst), 2);
+    }
+
+    /// Callers that ask while the script is being read wait for that read.
+    #[test]
+    fn reads_in_flight_are_shared() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let cache = PacCache::default();
+        let reads = AtomicUsize::new(0);
+        let read = |_: &str| {
+            reads.fetch_add(1, SeqCst);
+            std::thread::sleep(Duration::from_millis(200));
+            Some("function FindProxyForURL(u, h) { return \"DIRECT\"; }".to_string())
+        };
+        let now = Instant::now();
+        let start = std::sync::Barrier::new(8);
+        let found: Vec<Option<Arc<Rewritten>>> = std::thread::scope(|scope| {
+            let callers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        cache.script(PAC, now, &read)
+                    })
+                })
+                .collect();
+            callers.into_iter().map(|caller| caller.join().unwrap()).collect()
+        });
+        assert_eq!(reads.load(SeqCst), 1);
+        let first = found[0].clone().unwrap();
+        assert!(found.iter().all(|script| script.as_ref().is_some_and(|script| Arc::ptr_eq(script, &first))));
+    }
+
+    /// One copy serves the whole batch and closes with it, whatever the
+    /// evaluation did (here it fails without fetching the copy, as WinHTTP
+    /// failing, timing out or never asking would); the next batch serves a
+    /// new copy at a new address.
+    #[test]
+    fn one_copy_per_batch_closed_with_it() {
+        let cache = PacCache::default();
+        let read = |_: &str| Some("function FindProxyForURL(u, h) { return \"SOCKS5 a:1\"; }".to_string());
+        let copies = Mutex::new(Vec::new());
+        let evaluate = |copy: &str, _: &str, _: &PacMarks| -> Option<String> {
+            copies.lock().unwrap().push(copy.to_string());
+            None
+        };
+        let batch = PacBatch::new(&cache, Instant::now(), &read, &evaluate);
+        for host in ["a", "b", "c"] {
+            assert_eq!(batch.answer(PAC, &target(host)), None);
+        }
+        let first = copies.lock().unwrap().clone();
+        assert_eq!(first.len(), 3);
+        assert!(first.iter().all(|copy| *copy == first[0]), "{first:?}");
+        let copy = Url::parse(&first[0]).unwrap();
+        assert!(get(copy.port().unwrap(), copy.path()).unwrap().contains("\"SOCKS a:1\""));
+        drop(batch);
+        assert!(get(copy.port().unwrap(), copy.path()).is_err(), "closed with the batch");
+        assert_eq!(PacBatch::new(&cache, Instant::now(), &read, &evaluate).answer(PAC, &target("a")), None);
+        assert_ne!(copies.lock().unwrap().last(), Some(&first[0]));
     }
 }

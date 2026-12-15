@@ -33,8 +33,6 @@
 //! local port (`FAIL_CLOSED_PROXY`), never sent direct; pausing with an
 //! explanation is separate work.
 
-use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use url::Url;
@@ -328,45 +326,21 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 }
 
 // ---------------------------------------------------------------------------
-// Live resolution (registry + WinHTTP), with a short PAC cache.
+// Live resolution (registry + WinHTTP). PAC scripts and the answers worked
+// out from them are kept together for 60 s (`pac_script::PacCache`); each
+// request, and each batch of hosts, is one `PacBatch`.
 
-const PAC_CACHE: Duration = Duration::from_secs(60);
-static PAC_ANSWERS: Mutex<Option<HashMap<(String, String), (Instant, Option<String>)>>> = Mutex::new(None);
-
-fn cached_pac(pac: &str, target: &Url) -> Option<String> {
-    // PAC answers depend on the host (and rarely the path); cache per host.
-    let key = (
-        pac.to_string(),
-        format!("{}://{}:{}", target.scheme(), target.host_str().unwrap_or_default(), target.port_or_known_default().unwrap_or(0)),
-    );
-    if let Some((at, answer)) = PAC_ANSWERS
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .get_or_insert_with(HashMap::new)
-        .get(&key)
-        .cloned()
-    {
-        if at.elapsed() < PAC_CACHE {
-            return answer;
-        }
-    }
-    let answer = evaluate_pac(pac, target.as_str());
-    // Only answers are kept: a failure (the proxy client restarting) is
-    // tried again on the next request instead of being remembered.
-    if answer.is_some() {
-        PAC_ANSWERS
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get_or_insert_with(HashMap::new)
-            .insert(key, (Instant::now(), answer.clone()));
-    }
-    answer
+/// A batch of PAC answers from the live chain: the app's read of the script,
+/// and WinHTTP on the batch's copy.
+fn live_batch() -> crate::pac_script::PacBatch<'static> {
+    crate::pac_script::PacBatch::new(&crate::pac_script::PAC_CACHE, Instant::now(), &crate::pac_script::read_script, &winhttp_answer)
 }
 
 /// The route for `url` right now.
 pub fn live_route(url: &Url) -> Route {
     let settings = read_settings();
-    route_for(url, &settings, &|name| std::env::var(name).ok(), &|pac, _| cached_pac(pac, url))
+    let batch = live_batch();
+    route_for(url, &settings, &|name| std::env::var(name).ok(), &|pac, _| batch.answer(pac, url))
 }
 
 /// A proxy scheme in WinHTTP's PAC answer (`WINHTTP_INTERNET_SCHEME_*`).
@@ -408,37 +382,41 @@ fn pac_answer(entries: &[PacEntry], marks: &crate::pac_script::PacMarks) -> Opti
     if raw_host.is_empty() {
         return None;
     }
+    // An address without a port does not parse, as in the CLI's `address()`.
+    if port == 0 {
+        return None;
+    }
     // An IPv6 literal takes brackets before its port.
     let host = if raw_host.contains(':') && !raw_host.starts_with('[') { format!("[{raw_host}]") } else { raw_host.to_string() };
-    // Port 0 is WinHTTP's "the scheme's default port".
-    let port = |default: u16| if port == 0 { default } else { port };
-    let named = |list: &[String]| list.iter().any(|token| crate::pac_script::names_address(token, raw_host, port(80)));
+    let named = |list: &[String]| list.iter().any(|token| crate::pac_script::names_address(token, raw_host, port));
+    // An HTTPS entry WinHTTP reports itself is an HTTP proxy to the marks, as
+    // in the CLI's helper: the script's own words decide TLS.
     match scheme {
-        PacScheme::Http if marks.tls_unknown => None,
-        PacScheme::Http if named(&marks.tls) => (!named(&marks.plain)).then(|| format!("https://{host}:{}", port(80))),
-        PacScheme::Http => Some(format!("{host}:{}", port(80))),
-        PacScheme::Https => Some(format!("https://{host}:{}", port(443))),
-        PacScheme::Socks => Some(format!("socks={host}:{}", port(1080))),
+        PacScheme::Http | PacScheme::Https if marks.tls_unknown => None,
+        PacScheme::Http | PacScheme::Https if named(&marks.tls) => (!named(&marks.plain)).then(|| format!("https://{host}:{port}")),
+        PacScheme::Http | PacScheme::Https => Some(format!("{host}:{port}")),
+        PacScheme::Socks => Some(format!("socks={host}:{port}")),
         PacScheme::Other => None,
     }
 }
 
-/// The PAC's answer for `target`: the app reads the script (no proxy), hands
-/// WinHTTP a copy with the `SOCKS5` and `HTTPS` keywords it skips rewritten,
-/// served on loopback only while this call runs (`pac_script`), and reads the
-/// first entry with what the script said about its address.
+/// WinHTTP's answer for `target` from the batch's copy of the script (the
+/// `SOCKS5` and `HTTPS` keywords it skips rewritten, `pac_script`), read
+/// with what the script said about its addresses.
 #[cfg(windows)]
-fn evaluate_pac(pac_url: &str, target: &str) -> Option<String> {
-    let script = crate::pac_script::cached_script(pac_url)?;
-    let served = crate::pac_script::serve(&script.script)?;
-    let entries = winhttp_pac::evaluate(&served.url, target);
-    drop(served);
-    pac_answer(&entries?, &script.marks)
+fn winhttp_answer(copy: &str, target: &str, marks: &crate::pac_script::PacMarks) -> Option<String> {
+    pac_answer(&winhttp_pac::evaluate(copy, target)?, marks)
 }
 
 #[cfg(not(windows))]
-fn evaluate_pac(_pac_url: &str, _target: &str) -> Option<String> {
+fn winhttp_answer(_copy: &str, _target: &str, _marks: &crate::pac_script::PacMarks) -> Option<String> {
     None
+}
+
+/// One PAC answer through the live chain, as one request gets it.
+#[cfg(all(windows, test))]
+fn evaluate_pac(pac_url: &str, target: &str) -> Option<String> {
+    live_batch().answer(pac_url, &Url::parse(target).ok()?)
 }
 
 /// PAC evaluation with `WinHttpGetProxyForUrlEx`, which reports each entry
@@ -524,7 +502,10 @@ mod winhttp_pac {
             if session.is_null() {
                 return None;
             }
-            WinHttpSetTimeouts(session, 3000, 3000, 3000, 3000);
+            if WinHttpSetTimeouts(session, 3000, 3000, 3000, 3000) == 0 {
+                WinHttpCloseHandle(session);
+                return None;
+            }
             // Anonymous first; the Windows login is offered only when the PAC
             // server asks for it (Microsoft's documented pattern).
             let mut outcome = resolve(session, &pac, &url, false);
@@ -676,21 +657,22 @@ pub const CLAUDE_HOSTS: [&str; 3] = ["api.anthropic.com", "platform.claude.com",
 
 pub const LOOPBACK: [&str; 3] = ["localhost", "127.0.0.1", "::1"];
 
-/// Routes for `urls`, read now; each keeps its own answer. A failed PAC is
-/// not cached, so a later URL tries again.
+/// Routes for `urls`, read now, as one batch: the PAC script is read once
+/// and served once for all of them (`pac_script::PacBatch`).
 pub fn live_routes(urls: &[Url]) -> Vec<(String, Route)> {
     routes_with(urls, &read_settings(), &|name| std::env::var(name).ok())
 }
 
 /// `live_routes` under given settings and environment.
 fn routes_with(urls: &[Url], settings: &ProxySettings, env: &impl Fn(&str) -> Option<String>) -> Vec<(String, Route)> {
+    let batch = live_batch();
     // One batch gets at most this long for PAC answers; what is left after it
     // is unresolved (and fails closed) instead of each URL waiting in turn.
     let deadline = Instant::now() + BATCH_PAC_BUDGET;
     urls.iter()
         .map(|url| {
             let route = route_for(url, settings, env, &|pac, _| {
-                if Instant::now() < deadline { cached_pac(pac, url) } else { None }
+                if Instant::now() < deadline { batch.answer(pac, url) } else { None }
             });
             (url.host_str().unwrap_or_default().to_string(), route)
         })
@@ -1031,7 +1013,7 @@ pub async fn wait_for_launch_proxy(urls: Vec<Url>) -> bool {
                     .into_iter()
                     .collect();
                 let found = tokio::task::spawn_blocking(move || {
-                    urls.iter().map(live_route).collect::<Vec<_>>()
+                    live_routes(&urls).into_iter().map(|(_, route)| route).collect::<Vec<_>>()
                 })
                 .await
                 .unwrap_or_default();
@@ -1288,15 +1270,20 @@ mod tests {
         let mixed = [pac_proxy(Http, "127.0.0.1", 7890), pac_proxy(Socks, "127.0.0.1", 7891), PacEntry::Direct];
         assert_eq!(pac_route(target, &mixed), Route::Http("http://127.0.0.1:7890".into()));
         assert_eq!(pac_route(target, &[PacEntry::Direct, pac_proxy(Http, "127.0.0.1", 7890)]), Route::Direct);
-        assert_eq!(
-            pac_route(target, &[pac_proxy(Https, "proxy.corp", 8443)]),
-            Route::Http("https://proxy.corp:8443".into())
-        );
-        // Port 0 is the scheme's default; an IPv6 literal gets brackets.
-        assert_eq!(pac_route(target, &[pac_proxy(Socks, "::1", 0)]), Route::Socks("[::1]:1080".into()));
-        assert_eq!(pac_route(target, &[pac_proxy(Http, "proxy.corp", 0)]), Route::Http("http://proxy.corp".into()));
-        // Unresolved, never direct.
-        for entries in [vec![], vec![pac_proxy(Other, "h", 21)], vec![pac_proxy(Http, " ", 7890)]] {
+        // An HTTPS entry WinHTTP reports itself is an HTTP proxy to the
+        // script's marks (none here), as in the CLI.
+        assert_eq!(pac_route(target, &[pac_proxy(Https, "proxy.corp", 8443)]), Route::Http("http://proxy.corp:8443".into()));
+        // An IPv6 literal gets brackets.
+        assert_eq!(pac_route(target, &[pac_proxy(Socks, "::1", 1080)]), Route::Socks("[::1]:1080".into()));
+        // Unresolved, never direct: nothing, a scheme the app cannot use, no
+        // host, or no port (the CLI's `address()` stops there too).
+        for entries in [
+            vec![],
+            vec![pac_proxy(Other, "h", 21)],
+            vec![pac_proxy(Http, " ", 7890)],
+            vec![pac_proxy(Socks, "::1", 0)],
+            vec![pac_proxy(Http, "proxy.corp", 0)],
+        ] {
             assert_eq!(pac_route(target, &entries), Route::Unresolved, "{entries:?}");
         }
     }
@@ -1514,6 +1501,10 @@ mod tests {
         assert_eq!(route("q", 3128, &unknown), Route::Unresolved);
         assert_eq!(pac_answer(&[pac_proxy(PacScheme::Socks, "127.0.0.1", 1080)], &unknown).as_deref(), Some("socks=127.0.0.1:1080"));
         assert_eq!(pac_answer(&[PacEntry::Direct], &unknown).as_deref(), Some(""));
+        // An HTTPS entry WinHTTP reports itself goes through the same checks.
+        assert_eq!(pac_answer(&[pac_proxy(PacScheme::Https, "q", 3128)], &unknown), None);
+        assert_eq!(pac_answer(&[pac_proxy(PacScheme::Https, "p.example", 8443)], &both), None);
+        assert_eq!(pac_answer(&[pac_proxy(PacScheme::Https, "p.example", 8443)], &marks).as_deref(), Some("https://p.example:8443"));
         // A TLS proxy goes to reqwest and the children as `https://`.
         assert_eq!(Route::Http("https://p.example:8443".into()).proxy_endpoint(), Some(("p.example".into(), 8443)));
     }
@@ -1603,8 +1594,10 @@ mod tests {
     }
 
     /// A gfwlist-sized PAC (about 300 KB of rules, `SOCKS5 …; DIRECT` at the
-    /// end of each) over one batch of 20 hosts, through the real chain; the
-    /// time is written past the harness's capture for CI's log (Windows CI only).
+    /// end of each) over one batch of 20 hosts, through the real chain, well
+    /// within the batch's 6 s; the time is written past the harness's capture
+    /// for CI's log (Windows CI only). CI before one copy per batch: 868 and
+    /// 916 ms.
     #[cfg(windows)]
     #[test]
     fn a_gfwlist_sized_pac_over_one_batch() {
@@ -1641,6 +1634,9 @@ mod tests {
             )
             .as_bytes(),
         );
+        assert_eq!(count(|route| *route == Route::Socks("127.0.0.1:1080".into())), 10);
+        assert_eq!(count(|route| *route == Route::Direct), 10);
+        assert!(took < Duration::from_secs(4), "{took:?}");
     }
 
     #[test]
