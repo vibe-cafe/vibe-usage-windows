@@ -24,7 +24,10 @@
 //!   with WinHTTP (3 s for each step and 3 s for the body; longer in all,
 //!   about 5.7 s for a server that never answers in CI), file URLs from disk;
 //!   at most 1 MiB. A script that cannot be read, is empty, too big or late
-//!   gives no answer, so the route is unresolved, never direct.
+//!   gives no answer, so the route is unresolved, never direct. The app never
+//!   offers the Windows identity; a server that asks for a sign-in (401 /
+//!   407) has WinHTTP read the script at its own address instead, not
+//!   rewritten, as before (option B, approved 2026-12-16).
 //! - Kept 60 s with the answers worked out from it (`PacCache`): both go
 //!   together. Read at most once per batch of route decisions, a failure
 //!   included, and once for callers that ask while a read is in flight.
@@ -298,16 +301,32 @@ pub fn names_address(token: &str, host: &str, port: u16) -> bool {
     parts.get(3).is_none_or(|given| given.as_str().parse::<u32>().is_ok_and(|given| given == u32::from(port)))
 }
 
-/// The script behind a PAC address, read directly (no proxy), or `None`.
-pub fn read_script(pac_url: &str) -> Option<String> {
-    let url = Url::parse(pac_url).ok()?;
-    let bytes = match url.scheme() {
-        "file" => read_file(&url)?,
-        "http" | "https" => read_http(&url)?,
-        _ => return None,
+/// What reading a PAC script gave.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptRead {
+    Script(String),
+    /// The server asks for a sign-in (401 / 407). The app never offers the
+    /// Windows identity itself, so WinHTTP reads this script as it always
+    /// did, not rewritten (vibe-usage-windows#205, option B, approved
+    /// 2026-12-16).
+    SignIn,
+    Failed,
+}
+
+/// The script behind a PAC address, read directly (no proxy).
+pub fn read_script(pac_url: &str) -> ScriptRead {
+    let bytes = match Url::parse(pac_url) {
+        Ok(url) if url.scheme() == "file" => read_file(&url).ok_or(ScriptRead::Failed),
+        Ok(url) if matches!(url.scheme(), "http" | "https") => read_http(&url),
+        _ => Err(ScriptRead::Failed),
     };
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    (!text.trim().is_empty()).then_some(text)
+    match bytes {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            if text.trim().is_empty() { ScriptRead::Failed } else { ScriptRead::Script(text) }
+        }
+        Err(unread) => unread,
+    }
 }
 
 fn read_file(url: &Url) -> Option<Vec<u8>> {
@@ -318,14 +337,17 @@ fn read_file(url: &Url) -> Option<Vec<u8>> {
 }
 
 /// http and https with WinHTTP, never through a proxy (`NO_PROXY` session),
-/// following redirects as WinHTTP does; 200 only.
+/// following redirects as WinHTTP does; 200 only. The Windows identity is
+/// never offered (`WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH`): a server that
+/// asks for a sign-in gets none, and is `SignIn`.
 #[cfg(windows)]
-fn read_http(url: &Url) -> Option<Vec<u8>> {
+fn read_http(url: &Url) -> Result<Vec<u8>, ScriptRead> {
     use core::ffi::c_void;
     use windows_sys::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
-        WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetTimeouts, WINHTTP_ACCESS_TYPE_NO_PROXY,
-        WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, HTTP_STATUS_DENIED,
+        HTTP_STATUS_PROXY_AUTH_REQ, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, WINHTTP_FLAG_SECURE,
+        WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
     };
     struct Handle(*mut c_void);
     impl Drop for Handle {
@@ -338,8 +360,9 @@ fn read_http(url: &Url) -> Option<Vec<u8>> {
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
-    let host = url.host_str()?.trim_matches(['[', ']']).to_string();
-    let port = url.port_or_known_default()?;
+    let failed = Err(ScriptRead::Failed);
+    let Some(host) = url.host_str().map(|host| host.trim_matches(['[', ']']).to_string()) else { return failed };
+    let Some(port) = url.port_or_known_default() else { return failed };
     let mut target = url.path().to_string();
     if let Some(query) = url.query() {
         target.push('?');
@@ -357,14 +380,14 @@ fn read_http(url: &Url) -> Option<Vec<u8>> {
             0,
         ));
         if session.0.is_null() {
-            return None;
+            return failed;
         }
         if WinHttpSetTimeouts(session.0, 3000, 3000, 3000, 3000) == 0 {
-            return None;
+            return failed;
         }
         let connection = Handle(WinHttpConnect(session.0, host.as_ptr(), port, 0));
         if connection.0.is_null() {
-            return None;
+            return failed;
         }
         let flags = if url.scheme() == "https" { WINHTTP_FLAG_SECURE } else { 0 };
         let request = Handle(WinHttpOpenRequest(
@@ -376,11 +399,13 @@ fn read_http(url: &Url) -> Option<Vec<u8>> {
             std::ptr::null(),
             flags,
         ));
+        let policy: u32 = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
         if request.0.is_null()
+            || WinHttpSetOption(request.0, WINHTTP_OPTION_AUTOLOGON_POLICY, (&policy as *const u32).cast(), 4) == 0
             || WinHttpSendRequest(request.0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0) == 0
             || WinHttpReceiveResponse(request.0, std::ptr::null_mut()) == 0
         {
-            return None;
+            return failed;
         }
         let mut status: u32 = 0;
         let mut size = std::mem::size_of::<u32>() as u32;
@@ -392,30 +417,33 @@ fn read_http(url: &Url) -> Option<Vec<u8>> {
             &mut size,
             std::ptr::null_mut(),
         );
+        if queried != 0 && (status == HTTP_STATUS_DENIED || status == HTTP_STATUS_PROXY_AUTH_REQ) {
+            return Err(ScriptRead::SignIn);
+        }
         if queried == 0 || status != 200 {
-            return None;
+            return failed;
         }
         let mut body = Vec::new();
         let mut chunk = vec![0u8; 16 * 1024];
         loop {
             let mut read: u32 = 0;
             if WinHttpReadData(request.0, chunk.as_mut_ptr().cast(), chunk.len() as u32, &mut read) == 0 {
-                return None;
+                return failed;
             }
             if read == 0 {
-                return Some(body);
+                return Ok(body);
             }
             body.extend_from_slice(&chunk[..read as usize]);
             if body.len() > MAX_SCRIPT_BYTES || started.elapsed() > READ_LIMIT {
-                return None;
+                return failed;
             }
         }
     }
 }
 
 #[cfg(not(windows))]
-fn read_http(_url: &Url) -> Option<Vec<u8>> {
-    None
+fn read_http(_url: &Url) -> Result<Vec<u8>, ScriptRead> {
+    Err(ScriptRead::Failed)
 }
 
 /// A script read, with the answers worked out from it: they live and die
@@ -428,12 +456,20 @@ struct Cached {
     answers: HashMap<String, String>,
 }
 
+/// What a batch has for one PAC address.
+#[derive(Clone)]
+enum Found {
+    Script(Arc<Rewritten>),
+    SignIn,
+    Failed,
+}
+
 /// Scripts by PAC address, and the reads in flight.
 #[derive(Default)]
 pub struct PacCache {
     scripts: Mutex<HashMap<String, Cached>>,
     // Callers that ask while a read is in flight wait for that same read.
-    reading: Mutex<HashMap<String, Arc<OnceLock<Option<Arc<Rewritten>>>>>>,
+    reading: Mutex<HashMap<String, Arc<OnceLock<Found>>>>,
 }
 
 pub static PAC_CACHE: LazyLock<PacCache> = LazyLock::new(PacCache::default);
@@ -456,10 +492,10 @@ impl PacCache {
 
     /// The script in use for `pac`, read when there is none: at most once a
     /// minute, and once for every caller that asks while it is being read. A
-    /// script that cannot be read is not kept.
-    fn script(&self, pac: &str, now: Instant, read: &dyn Fn(&str) -> Option<String>) -> Option<Arc<Rewritten>> {
+    /// script that cannot be read, or asks for a sign-in, is not kept.
+    fn script(&self, pac: &str, now: Instant, read: &dyn Fn(&str) -> ScriptRead) -> Found {
         if let Some(cached) = self.lock_scripts().get(pac).filter(|cached| fresh(cached.read_at, now)) {
-            return Some(cached.script.clone());
+            return Found::Script(cached.script.clone());
         }
         let cell = self
             .reading
@@ -468,8 +504,14 @@ impl PacCache {
             .entry(pac.to_string())
             .or_default()
             .clone();
-        let found = cell.get_or_init(|| read(pac).map(|text| Arc::new(rewrite(&text)))).clone();
-        if let Some(script) = &found {
+        let found = cell
+            .get_or_init(|| match read(pac) {
+                ScriptRead::Script(text) => Found::Script(Arc::new(rewrite(&text))),
+                ScriptRead::SignIn => Found::SignIn,
+                ScriptRead::Failed => Found::Failed,
+            })
+            .clone();
+        if let Found::Script(script) = &found {
             let mut scripts = self.lock_scripts();
             if !scripts.get(pac).is_some_and(|cached| Arc::ptr_eq(&cached.script, script)) {
                 // A changing address (`?t=…`) must not leave old scripts behind.
@@ -501,16 +543,21 @@ fn target_key(target: &Url) -> String {
 /// Claude probe or a launch check reaches. The script is read at most once
 /// per batch, a failure included (the next batch tries again), and WinHTTP
 /// evaluates every host against one copy served for the batch, so it keeps
-/// the compiled script between hosts (a gfwlist-sized script would not fit
-/// the batch's time otherwise). The copy closes with the batch; the next
-/// batch serves a new one at a new address.
+/// the compiled script between hosts (868 / 916 ms for a 300 KB script over
+/// 20 hosts in CI with a copy per host, 210 / 259 ms with one per batch).
+/// The copy closes with the batch; the next batch serves a new one at a new
+/// address. A script whose server asks for a sign-in is evaluated by WinHTTP
+/// at its own address, as before the rewrite: WinHTTP offers the Windows
+/// identity if asked, and the script's `SOCKS5` and `HTTPS` entries are
+/// skipped as Windows skips them (option B).
 pub struct PacBatch<'a> {
     cache: &'a PacCache,
     now: Instant,
-    read: &'a dyn Fn(&str) -> Option<String>,
-    // The answer for a target from the copy at a URL, with the script's marks.
+    read: &'a dyn Fn(&str) -> ScriptRead,
+    // WinHTTP's answer for a target from the script at a URL (the batch's
+    // copy, or the PAC address itself), with the script's marks.
     evaluate: &'a dyn Fn(&str, &str, &PacMarks) -> Option<String>,
-    scripts: RefCell<HashMap<String, Option<Arc<Rewritten>>>>,
+    scripts: RefCell<HashMap<String, Found>>,
     copies: RefCell<HashMap<String, Option<Served>>>,
 }
 
@@ -518,7 +565,7 @@ impl<'a> PacBatch<'a> {
     pub fn new(
         cache: &'a PacCache,
         now: Instant,
-        read: &'a dyn Fn(&str) -> Option<String>,
+        read: &'a dyn Fn(&str) -> ScriptRead,
         evaluate: &'a dyn Fn(&str, &str, &PacMarks) -> Option<String>,
     ) -> Self {
         PacBatch { cache, now, read, evaluate, scripts: RefCell::default(), copies: RefCell::default() }
@@ -531,14 +578,18 @@ impl<'a> PacBatch<'a> {
         if let Some(answer) = self.cache.answer(pac, &key, self.now) {
             return Some(answer);
         }
-        let script = self.script(pac)?;
+        let script = match self.script(pac) {
+            Found::Script(script) => script,
+            Found::SignIn => return (self.evaluate)(pac, target.as_str(), &PacMarks::default()),
+            Found::Failed => return None,
+        };
         let copy = self.copy(pac, &script)?;
         let answer = (self.evaluate)(&copy, target.as_str(), &script.marks)?;
         self.cache.remember(pac, &script, key, answer.clone());
         Some(answer)
     }
 
-    fn script(&self, pac: &str) -> Option<Arc<Rewritten>> {
+    fn script(&self, pac: &str) -> Found {
         if let Some(known) = self.scripts.borrow().get(pac) {
             return known.clone();
         }
@@ -788,12 +839,12 @@ mod tests {
             Url::from_file_path(&path).unwrap().to_string()
         };
         let small = file("small.pac", "function FindProxyForURL(u, h) { return \"SOCKS5 a:1; DIRECT\"; }");
-        assert!(read_script(&small).unwrap().contains("SOCKS5 a:1"));
+        assert!(matches!(read_script(&small), ScriptRead::Script(text) if text.contains("SOCKS5 a:1")));
         let big = format!("function FindProxyForURL(u, h) {{ return \"DIRECT\"; }}\n//{}\n", "x".repeat(MAX_SCRIPT_BYTES));
-        assert_eq!(read_script(&file("big.pac", &big)), None);
-        assert_eq!(read_script(&file("empty.pac", " \n")), None);
-        assert_eq!(read_script(&Url::from_file_path(dir.path().join("missing.pac")).unwrap().to_string()), None);
-        assert_eq!(read_script("ftp://127.0.0.1/proxy.pac"), None);
+        assert_eq!(read_script(&file("big.pac", &big)), ScriptRead::Failed);
+        assert_eq!(read_script(&file("empty.pac", " \n")), ScriptRead::Failed);
+        assert_eq!(read_script(&Url::from_file_path(dir.path().join("missing.pac")).unwrap().to_string()), ScriptRead::Failed);
+        assert_eq!(read_script("ftp://127.0.0.1/proxy.pac"), ScriptRead::Failed);
     }
 
     fn get(port: u16, path: &str) -> std::io::Result<String> {
@@ -840,7 +891,7 @@ mod tests {
         let (reads, evaluations) = (AtomicUsize::new(0), AtomicUsize::new(0));
         let read = |_: &str| {
             reads.fetch_add(1, SeqCst);
-            Some(format!("function FindProxyForURL(u, h) {{ return \"{}\"; }}", rule.lock().unwrap()))
+            ScriptRead::Script(format!("function FindProxyForURL(u, h) {{ return \"{}\"; }}", rule.lock().unwrap()))
         };
         // Reads the batch's copy, as WinHTTP would.
         let evaluate = |copy: &str, _: &str, _: &PacMarks| {
@@ -871,7 +922,7 @@ mod tests {
         let reads = AtomicUsize::new(0);
         let read = |_: &str| {
             reads.fetch_add(1, SeqCst);
-            None
+            ScriptRead::Failed
         };
         let evaluate = |_: &str, _: &str, _: &PacMarks| -> Option<String> { panic!("no script to evaluate") };
         let batch = PacBatch::new(&cache, Instant::now(), &read, &evaluate);
@@ -892,11 +943,11 @@ mod tests {
         let read = |_: &str| {
             reads.fetch_add(1, SeqCst);
             std::thread::sleep(Duration::from_millis(200));
-            Some("function FindProxyForURL(u, h) { return \"DIRECT\"; }".to_string())
+            ScriptRead::Script("function FindProxyForURL(u, h) { return \"DIRECT\"; }".to_string())
         };
         let now = Instant::now();
         let start = std::sync::Barrier::new(8);
-        let found: Vec<Option<Arc<Rewritten>>> = std::thread::scope(|scope| {
+        let found: Vec<Found> = std::thread::scope(|scope| {
             let callers: Vec<_> = (0..8)
                 .map(|_| {
                     scope.spawn(|| {
@@ -908,8 +959,8 @@ mod tests {
             callers.into_iter().map(|caller| caller.join().unwrap()).collect()
         });
         assert_eq!(reads.load(SeqCst), 1);
-        let first = found[0].clone().unwrap();
-        assert!(found.iter().all(|script| script.as_ref().is_some_and(|script| Arc::ptr_eq(script, &first))));
+        let Found::Script(first) = found[0].clone() else { panic!("no script") };
+        assert!(found.iter().all(|script| matches!(script, Found::Script(script) if Arc::ptr_eq(script, &first))));
     }
 
     /// One copy serves the whole batch and closes with it, whatever the
@@ -919,7 +970,7 @@ mod tests {
     #[test]
     fn one_copy_per_batch_closed_with_it() {
         let cache = PacCache::default();
-        let read = |_: &str| Some("function FindProxyForURL(u, h) { return \"SOCKS5 a:1\"; }".to_string());
+        let read = |_: &str| ScriptRead::Script("function FindProxyForURL(u, h) { return \"SOCKS5 a:1\"; }".to_string());
         let copies = Mutex::new(Vec::new());
         let evaluate = |copy: &str, _: &str, _: &PacMarks| -> Option<String> {
             copies.lock().unwrap().push(copy.to_string());
@@ -938,5 +989,40 @@ mod tests {
         assert!(get(copy.port().unwrap(), copy.path()).is_err(), "closed with the batch");
         assert_eq!(PacBatch::new(&cache, Instant::now(), &read, &evaluate).answer(PAC, &target("a")), None);
         assert_ne!(copies.lock().unwrap().last(), Some(&first[0]));
+    }
+
+    /// A server that asks for a sign-in (option B): the batch asks WinHTTP
+    /// about the PAC address itself, with no marks and no copy (WinHTTP
+    /// offers the Windows identity, the app does not), once per host; the
+    /// read is not repeated within the batch, and the next batch reads again.
+    #[test]
+    fn a_sign_in_falls_back_to_winhttp_at_the_pac_address() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let cache = PacCache::default();
+        let reads = AtomicUsize::new(0);
+        let read = |_: &str| {
+            reads.fetch_add(1, SeqCst);
+            ScriptRead::SignIn
+        };
+        let asked = Mutex::new(Vec::new());
+        let evaluate = |url: &str, target: &str, marks: &PacMarks| {
+            asked.lock().unwrap().push((url.to_string(), target.to_string(), marks.clone()));
+            Some("127.0.0.1:7890".to_string())
+        };
+        let batch = PacBatch::new(&cache, Instant::now(), &read, &evaluate);
+        assert_eq!(batch.answer(PAC, &target("a")).as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(batch.answer(PAC, &target("b")).as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(reads.load(SeqCst), 1);
+        assert_eq!(
+            *asked.lock().unwrap(),
+            vec![
+                (PAC.to_string(), "https://a.example/".to_string(), PacMarks::default()),
+                (PAC.to_string(), "https://b.example/".to_string(), PacMarks::default()),
+            ]
+        );
+        assert!(batch.copies.borrow().is_empty(), "no rewritten copy");
+        drop(batch);
+        PacBatch::new(&cache, Instant::now(), &read, &evaluate).answer(PAC, &target("a"));
+        assert_eq!(reads.load(SeqCst), 2);
     }
 }

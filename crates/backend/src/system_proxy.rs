@@ -1363,6 +1363,7 @@ mod tests {
         mut stream: std::net::TcpStream,
         release: &std::sync::atomic::AtomicBool,
         hang_entered: &std::sync::atomic::AtomicBool,
+        hits: &std::sync::Mutex<Vec<String>>,
     ) {
         use std::io::{Read, Write};
         let _ = stream.set_nonblocking(false);
@@ -1377,6 +1378,12 @@ mod tests {
         }
         let head = String::from_utf8_lossy(&head).to_string();
         let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
+        hits.lock().unwrap().push(path.clone());
+        if path == "/signin.pac" {
+            // A server that wants a Windows sign-in and never completes one.
+            let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: NTLM\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return;
+        }
         if path == "/hang.pac" {
             hang_entered.store(true, std::sync::atomic::Ordering::SeqCst);
             let until = Instant::now() + Duration::from_secs(30);
@@ -1419,15 +1426,17 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let (stop, release) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let hang_entered = Arc::new(AtomicBool::new(false));
+        let hits = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let hits_of = |path: &str| hits.lock().unwrap().iter().filter(|hit| *hit == path).count();
         let server = {
-            let (stop, release, hang_entered) = (stop.clone(), release.clone(), hang_entered.clone());
+            let (stop, release, hang_entered, hits) = (stop.clone(), release.clone(), hang_entered.clone(), hits.clone());
             std::thread::spawn(move || {
                 let mut workers = Vec::new();
                 while !stop.load(Ordering::SeqCst) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let (release, hang_entered) = (release.clone(), hang_entered.clone());
-                            workers.push(std::thread::spawn(move || serve_pac(stream, &release, &hang_entered)));
+                            let (release, hang_entered, hits) = (release.clone(), hang_entered.clone(), hits.clone());
+                            workers.push(std::thread::spawn(move || serve_pac(stream, &release, &hang_entered, &hits)));
                         }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
                             std::thread::sleep(Duration::from_millis(10));
@@ -1469,6 +1478,17 @@ mod tests {
         // The server really held the request (not a failure before it).
         assert!(hang_entered.load(Ordering::SeqCst));
         assert!(took < Duration::from_secs(12), "{took:?}");
+        // Option B: a server that asks for a sign-in has WinHTTP read the
+        // script at its own address (more requests than the app's one), with
+        // no rewritten copy; it never signs in here, so the answer stays
+        // unresolved, not direct. A 404 or a server that never answers is the
+        // app's one request only.
+        crate::pac_script::LAST_SERVED_PORT.with(|last| last.set(0));
+        assert_eq!(evaluate_pac(&pac("signin.pac"), anthropic), None);
+        assert!(hits_of("/signin.pac") >= 2, "{:?}", hits.lock().unwrap());
+        assert_eq!(crate::pac_script::LAST_SERVED_PORT.with(|last| last.get()), 0, "no copy served");
+        assert_eq!(hits_of("/missing.pac"), 1);
+        assert_eq!(hits_of("/hang.pac"), 1);
         release.store(true, Ordering::SeqCst);
         std::thread::sleep(Duration::from_secs(2));
         stop.store(true, Ordering::SeqCst);
