@@ -37,9 +37,10 @@
  * directly), so when the proxy for a request is `socks5://`, the launcher
  * goes through it itself (`socksGet()`): a SOCKS5 CONNECT with the host's
  * name (resolved by the proxy, never here), TLS on top for https. A proxy it
- * cannot follow, an unreachable proxy or a failed handshake is a network
- * failure, never a direct connection (vibe-usage-windows#207; the frozen-app
- * exception approved by the maintainer on 2026-12-16).
+ * cannot follow (SOCKS4, or any SOCKS under Bun), an unreachable proxy or a
+ * failed handshake is a network failure, never a direct connection
+ * (vibe-usage-windows#207; the frozen-app exception approved by the
+ * maintainer on 2026-12-16).
  */
 import { createHash } from 'node:crypto';
 import http from 'node:http';
@@ -277,6 +278,12 @@ function socksProxyFor(url) {
   }
   if (!/^socks5h?:$/i.test(proxy.protocol) || !proxy.hostname) {
     throw new Error(`cannot follow the ${proxy.protocol.replace(/:$/, '')} proxy (only SOCKS5); not sent, to avoid a direct connection`);
+  }
+  // The macOS app runs this same file under Bun when it finds no Node.js;
+  // Bun's http client cannot be handed a tunnel (the CLI does not follow
+  // SOCKS under Bun either).
+  if (process.versions.bun) {
+    throw new Error('cannot follow a SOCKS proxy under Bun; not sent, to avoid a direct connection');
   }
   return {
     host: proxy.hostname.replace(/^\[|\]$/g, ''),

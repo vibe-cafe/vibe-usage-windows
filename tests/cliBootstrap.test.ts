@@ -966,6 +966,15 @@ for (const target of [dns, dns.promises]) {
     expect(run.guard.filter((line) => line.startsWith("connect "))).toEqual([]);
   }, 30_000);
 
+  it("sends nothing under Bun (the macOS app's last runtime), which cannot be handed a tunnel", () => {
+    cache({ "1.0.0": {} });
+    appendFileSync(new URL(stubUrl), `Object.defineProperty(process.versions, "bun", { value: "1.2.0" });\n`);
+    const run = launch({ latest: { type: "network" } }, { ALL_PROXY: "socks5://127.0.0.1:1" });
+    expect(run.urls).toEqual([]);
+    expect(run.stdout).toBe("ran 1.0.0 sync\n");
+    expect(run.notices[0]).toMatch(/stage=network; .*cannot follow a SOCKS proxy under Bun/);
+  });
+
   it("fetches as before with an HTTP proxy, or for a host on the bypass list", () => {
     const plan = { latest: { type: "network" } as Answer };
     cache({ "1.0.0": {} });
