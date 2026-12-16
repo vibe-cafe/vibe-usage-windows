@@ -1656,6 +1656,11 @@ mod tests {
         );
         assert_eq!(count(|route| *route == Route::Socks("127.0.0.1:1080".into())), 10);
         assert_eq!(count(|route| *route == Route::Direct), 10);
+        // Host by host: the listed ones through SOCKS, the others direct.
+        for (i, (host, route)) in routes.iter().enumerate() {
+            let expected = if i % 2 == 0 { Route::Socks("127.0.0.1:1080".into()) } else { Route::Direct };
+            assert_eq!(*route, expected, "{host}");
+        }
         assert!(took < Duration::from_secs(4), "{took:?}");
     }
 

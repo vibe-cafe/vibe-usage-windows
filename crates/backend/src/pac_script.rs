@@ -494,8 +494,14 @@ impl PacCache {
     /// minute, and once for every caller that asks while it is being read. A
     /// script that cannot be read, or asks for a sign-in, is not kept.
     fn script(&self, pac: &str, now: Instant, read: &dyn Fn(&str) -> ScriptRead) -> Found {
-        if let Some(cached) = self.lock_scripts().get(pac).filter(|cached| fresh(cached.read_at, now)) {
-            return Found::Script(cached.script.clone());
+        let cached = || {
+            self.lock_scripts()
+                .get(pac)
+                .filter(|cached| fresh(cached.read_at, now))
+                .map(|cached| Found::Script(cached.script.clone()))
+        };
+        if let Some(found) = cached() {
+            return found;
         }
         let cell = self
             .reading
@@ -504,21 +510,28 @@ impl PacCache {
             .entry(pac.to_string())
             .or_default()
             .clone();
+        // Only the caller that reads runs this, and only it keeps what it
+        // read: a waiter that wakes late never puts an older script back.
         let found = cell
-            .get_or_init(|| match read(pac) {
-                ScriptRead::Script(text) => Found::Script(Arc::new(rewrite(&text))),
-                ScriptRead::SignIn => Found::SignIn,
-                ScriptRead::Failed => Found::Failed,
+            .get_or_init(|| {
+                // A read that finished between the first look and now.
+                if let Some(found) = cached() {
+                    return found;
+                }
+                match read(pac) {
+                    ScriptRead::Script(text) => {
+                        let script = Arc::new(rewrite(&text));
+                        let mut scripts = self.lock_scripts();
+                        // A changing address (`?t=…`) must not leave old scripts behind.
+                        scripts.retain(|_, cached| fresh(cached.read_at, now));
+                        scripts.insert(pac.to_string(), Cached { read_at: now, script: script.clone(), answers: HashMap::new() });
+                        Found::Script(script)
+                    }
+                    ScriptRead::SignIn => Found::SignIn,
+                    ScriptRead::Failed => Found::Failed,
+                }
             })
             .clone();
-        if let Found::Script(script) = &found {
-            let mut scripts = self.lock_scripts();
-            if !scripts.get(pac).is_some_and(|cached| Arc::ptr_eq(&cached.script, script)) {
-                // A changing address (`?t=…`) must not leave old scripts behind.
-                scripts.retain(|_, cached| fresh(cached.read_at, now));
-                scripts.insert(pac.to_string(), Cached { read_at: now, script: script.clone(), answers: HashMap::new() });
-            }
-        }
         let mut reading = self.reading.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
         if reading.get(pac).is_some_and(|current| Arc::ptr_eq(current, &cell)) {
             reading.remove(pac);
@@ -1024,5 +1037,65 @@ mod tests {
         drop(batch);
         PacBatch::new(&cache, Instant::now(), &read, &evaluate).answer(PAC, &target("a"));
         assert_eq!(reads.load(SeqCst), 2);
+    }
+
+    /// A read in flight that fails is shared too (one read for every caller
+    /// waiting on it), and the next batch reads again and recovers.
+    #[test]
+    fn a_failed_read_in_flight_is_shared_and_the_next_batch_recovers() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let cache = PacCache::default();
+        let reads = AtomicUsize::new(0);
+        let failing = |_: &str| {
+            reads.fetch_add(1, SeqCst);
+            std::thread::sleep(Duration::from_millis(200));
+            ScriptRead::Failed
+        };
+        let now = Instant::now();
+        let start = std::sync::Barrier::new(8);
+        let found: Vec<Found> = std::thread::scope(|scope| {
+            let callers: Vec<_> = (0..8)
+                .map(|_| {
+                    scope.spawn(|| {
+                        start.wait();
+                        cache.script(PAC, now, &failing)
+                    })
+                })
+                .collect();
+            callers.into_iter().map(|caller| caller.join().unwrap()).collect()
+        });
+        assert_eq!(reads.load(SeqCst), 1);
+        assert!(found.iter().all(|found| matches!(found, Found::Failed)));
+        let working = |_: &str| ScriptRead::Script("function FindProxyForURL(u, h) { return \"DIRECT\"; }".to_string());
+        assert!(matches!(cache.script(PAC, now, &working), Found::Script(_)));
+    }
+
+    /// Two batches alive at once serve their own copies at their own
+    /// addresses; dropping one closes only its own.
+    #[test]
+    fn two_live_batches_have_their_own_copies() {
+        let cache = PacCache::default();
+        let read = |_: &str| ScriptRead::Script("function FindProxyForURL(u, h) { return \"SOCKS5 a:1\"; }".to_string());
+        let copies = Mutex::new(Vec::new());
+        let evaluate = |copy: &str, _: &str, _: &PacMarks| -> Option<String> {
+            copies.lock().unwrap().push(Url::parse(copy).unwrap());
+            None
+        };
+        let first = PacBatch::new(&cache, Instant::now(), &read, &evaluate);
+        let second = PacBatch::new(&cache, Instant::now(), &read, &evaluate);
+        first.answer(PAC, &target("a"));
+        second.answer(PAC, &target("a"));
+        let (one, two) = {
+            let copies = copies.lock().unwrap();
+            (copies[0].clone(), copies[1].clone())
+        };
+        assert_ne!(one, two);
+        let served = |copy: &Url| get(copy.port().unwrap(), copy.path()).is_ok_and(|reply| reply.starts_with("HTTP/1.1 200"));
+        assert!(served(&one) && served(&two));
+        drop(first);
+        assert!(!served(&one), "the first batch's copy closed with it");
+        assert!(served(&two), "the second batch's copy is still served");
+        drop(second);
+        assert!(!served(&two));
     }
 }
