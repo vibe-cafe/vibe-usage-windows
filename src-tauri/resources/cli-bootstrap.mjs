@@ -413,8 +413,16 @@ function socksRequest(target, proxy, ms) {
       const port = Number(target.port) || (secure ? 443 : 80);
       let socket = await socksConnect(proxy, host, port, track);
       if (secure) socket = await startTls(socket, host, track);
-      // No agent: the request runs on this socket alone, and closes it.
-      const request = (secure ? https : http).request(target, { createConnection: () => socket, defaultPort: secure ? 443 : 80 });
+      // No agent: the request runs on this socket alone, and closes it. The
+      // headers `fetch` sends that matter here; no compression asked for.
+      const request = (secure ? https : http).request(target, {
+        createConnection: () => socket,
+        defaultPort: secure ? 443 : 80,
+        headers: { 'User-Agent': 'node', Accept: '*/*' },
+      });
+      // The tunnel was paused after the handshake; TLS takes it over for
+      // https, plain http has to be let read again.
+      request.on('socket', taken => taken.resume());
       request.on('response', response => {
         const chunks = [];
         response.on('data', chunk => chunks.push(chunk));
@@ -450,10 +458,26 @@ async function socksGet(url, proxy, timeoutMs) {
   }
 }
 
-/** `fetch`, or through the SOCKS5 proxy when that is the proxy for `url`. */
+/**
+ * `fetch`, or through the SOCKS5 proxy when that is the proxy for `url`. A
+ * failure on the SOCKS path reads like `fetch`'s own (`fetch failed: …`, the
+ * cause kept; a timeout stays a `TimeoutError`), so the apps file it under
+ * network problems as they do a blocked registry.
+ */
 async function get(url, timeoutMs) {
-  const proxy = socksProxyFor(new URL(url));
-  if (proxy) return socksGet(url, proxy, timeoutMs);
+  let target;
+  try {
+    target = new URL(url);
+  } catch {
+    return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+  }
+  try {
+    const proxy = socksProxyFor(target);
+    if (proxy) return await socksGet(url, proxy, timeoutMs);
+  } catch (err) {
+    if (err?.name === 'TimeoutError') throw err;
+    throw new TypeError(`fetch failed: ${err?.message || err}`, { cause: err });
+  }
   return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
 }
 
