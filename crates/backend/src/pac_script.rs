@@ -338,16 +338,20 @@ fn read_file(url: &Url) -> Option<Vec<u8>> {
 
 /// http and https with WinHTTP, never through a proxy (`NO_PROXY` session),
 /// following redirects as WinHTTP does; 200 only. The Windows identity is
-/// never offered (`WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH`): a server that
-/// asks for a sign-in gets none, and is `SignIn`.
+/// never offered: automatic logon is off (`WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH`)
+/// and so is authentication altogether (`WINHTTP_DISABLE_AUTHENTICATION`; the
+/// logon policy alone does not cover localhost or IP addresses, where most
+/// PAC addresses point). A server that asks for a sign-in gets none, and is
+/// `SignIn`.
 #[cfg(windows)]
 fn read_http(url: &Url) -> Result<Vec<u8>, ScriptRead> {
     use core::ffi::c_void;
     use windows_sys::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest, WinHttpQueryHeaders, WinHttpReadData,
         WinHttpReceiveResponse, WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, HTTP_STATUS_DENIED,
-        HTTP_STATUS_PROXY_AUTH_REQ, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, WINHTTP_FLAG_SECURE,
-        WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
+        HTTP_STATUS_PROXY_AUTH_REQ, WINHTTP_ACCESS_TYPE_NO_PROXY, WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH,
+        WINHTTP_DISABLE_AUTHENTICATION, WINHTTP_FLAG_SECURE, WINHTTP_OPTION_AUTOLOGON_POLICY, WINHTTP_OPTION_DISABLE_FEATURE,
+        WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_STATUS_CODE,
     };
     struct Handle(*mut c_void);
     impl Drop for Handle {
@@ -399,9 +403,10 @@ fn read_http(url: &Url) -> Result<Vec<u8>, ScriptRead> {
             std::ptr::null(),
             flags,
         ));
-        let policy: u32 = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
+        let (policy, disabled): (u32, u32) = (WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH, WINHTTP_DISABLE_AUTHENTICATION);
         if request.0.is_null()
             || WinHttpSetOption(request.0, WINHTTP_OPTION_AUTOLOGON_POLICY, (&policy as *const u32).cast(), 4) == 0
+            || WinHttpSetOption(request.0, WINHTTP_OPTION_DISABLE_FEATURE, (&disabled as *const u32).cast(), 4) == 0
             || WinHttpSendRequest(request.0, std::ptr::null(), 0, std::ptr::null(), 0, 0, 0) == 0
             || WinHttpReceiveResponse(request.0, std::ptr::null_mut()) == 0
         {
@@ -947,6 +952,15 @@ mod tests {
         assert_eq!(reads.load(SeqCst), 2);
     }
 
+    /// Holds a read until all eight callers hold the same read in flight (the
+    /// table's own reference plus theirs), at most 5 s: no timing guess.
+    fn all_eight_waiting(cache: &PacCache) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline && cache.reading.lock().unwrap().get(PAC).map_or(0, Arc::strong_count) < 9 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// Callers that ask while the script is being read wait for that read.
     #[test]
     fn reads_in_flight_are_shared() {
@@ -955,7 +969,7 @@ mod tests {
         let reads = AtomicUsize::new(0);
         let read = |_: &str| {
             reads.fetch_add(1, SeqCst);
-            std::thread::sleep(Duration::from_millis(200));
+            all_eight_waiting(&cache);
             ScriptRead::Script("function FindProxyForURL(u, h) { return \"DIRECT\"; }".to_string())
         };
         let now = Instant::now();
@@ -1048,7 +1062,7 @@ mod tests {
         let reads = AtomicUsize::new(0);
         let failing = |_: &str| {
             reads.fetch_add(1, SeqCst);
-            std::thread::sleep(Duration::from_millis(200));
+            all_eight_waiting(&cache);
             ScriptRead::Failed
         };
         let now = Instant::now();

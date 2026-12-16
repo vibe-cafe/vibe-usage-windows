@@ -1363,14 +1363,14 @@ mod tests {
         mut stream: std::net::TcpStream,
         release: &std::sync::atomic::AtomicBool,
         hang_entered: &std::sync::atomic::AtomicBool,
-        hits: &std::sync::Mutex<Vec<String>>,
+        hits: &std::sync::Mutex<Vec<(String, bool)>>,
     ) {
         use std::io::{Read, Write};
         let _ = stream.set_nonblocking(false);
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let mut head = Vec::new();
         let mut chunk = [0u8; 1024];
-        while !head.windows(2).any(|pair| pair == b"\r\n") && head.len() < 16 * 1024 {
+        while !head.windows(4).any(|end| end == b"\r\n\r\n") && head.len() < 16 * 1024 {
             match stream.read(&mut chunk) {
                 Ok(0) | Err(_) => break,
                 Ok(read) => head.extend_from_slice(&chunk[..read]),
@@ -1378,10 +1378,16 @@ mod tests {
         }
         let head = String::from_utf8_lossy(&head).to_string();
         let path = head.split_whitespace().nth(1).unwrap_or_default().to_string();
-        hits.lock().unwrap().push(path.clone());
+        // Only whether a request carried credentials, never what they were.
+        let authorized = head.lines().any(|line| line.to_ascii_lowercase().starts_with("authorization:"));
+        hits.lock().unwrap().push((path.clone(), authorized));
         if path == "/signin.pac" {
             // A server that wants a Windows sign-in and never completes one.
             let _ = stream.write_all(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: NTLM\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            return;
+        }
+        if path == "/proxyauth.pac" {
+            let _ = stream.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: NTLM\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             return;
         }
         if path == "/hang.pac" {
@@ -1426,8 +1432,10 @@ mod tests {
         let port = listener.local_addr().unwrap().port();
         let (stop, release) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let hang_entered = Arc::new(AtomicBool::new(false));
-        let hits = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-        let hits_of = |path: &str| hits.lock().unwrap().iter().filter(|hit| *hit == path).count();
+        let hits = Arc::new(std::sync::Mutex::new(Vec::<(String, bool)>::new()));
+        let hits_of = |path: &str| hits.lock().unwrap().iter().filter(|(hit, _)| hit == path).count();
+        // Whether the `nth` request for `path` carried credentials.
+        let authorized = |path: &str, nth: usize| hits.lock().unwrap().iter().filter(|(hit, _)| hit == path).nth(nth).map(|(_, with)| *with);
         let server = {
             let (stop, release, hang_entered, hits) = (stop.clone(), release.clone(), hang_entered.clone(), hits.clone());
             std::thread::spawn(move || {
@@ -1483,9 +1491,19 @@ mod tests {
         // no rewritten copy; it never signs in here, so the answer stays
         // unresolved, not direct. A 404 or a server that never answers is the
         // app's one request only.
+        // The app's own read of a server asking for a sign-in (401) or a
+        // proxy sign-in (407): one request, without credentials, and `SignIn`.
+        for path in ["signin.pac", "proxyauth.pac"] {
+            let before = hits_of(&format!("/{path}"));
+            assert_eq!(crate::pac_script::read_script(&pac(path)), crate::pac_script::ScriptRead::SignIn, "{path}");
+            assert_eq!(hits_of(&format!("/{path}")), before + 1, "{path}: no retry with an identity");
+            assert_eq!(authorized(&format!("/{path}"), before), Some(false), "{path}: no credentials");
+        }
         crate::pac_script::LAST_SERVED_PORT.with(|last| last.set(0));
+        let before = hits_of("/signin.pac");
         assert_eq!(evaluate_pac(&pac("signin.pac"), anthropic), None);
-        assert!(hits_of("/signin.pac") >= 2, "{:?}", hits.lock().unwrap());
+        assert!(hits_of("/signin.pac") >= before + 2, "{:?}", hits.lock().unwrap());
+        assert_eq!(authorized("/signin.pac", before), Some(false), "the app's own read: no credentials");
         assert_eq!(crate::pac_script::LAST_SERVED_PORT.with(|last| last.get()), 0, "no copy served");
         assert_eq!(hits_of("/missing.pac"), 1);
         assert_eq!(hits_of("/hang.pac"), 1);
