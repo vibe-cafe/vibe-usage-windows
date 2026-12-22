@@ -37,8 +37,7 @@ internal sealed partial class PanelWindow
             bool active = pick.Period == (editingClassicDates ? Period.Custom : range.Period);
             var b = ClassicButton(name, "classic-period-" + name, () => {
                 editingClassicDates = pick.Period == Period.Custom;
-                if (editingClassicDates || pick == model.Panel.Range) Render();
-                else model.SelectPeriod(pick);
+                if (!model.ClickClassicPeriod(pick)) Render();
             },
                 active ? Classic.Text : Classic.PeriodLabel, active ? Classic.SelectedPeriod : Classic.PeriodStrip, 12, 12);
             b.IsEnabled = !model.ClassicLoading;

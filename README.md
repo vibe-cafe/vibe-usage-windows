@@ -22,8 +22,8 @@ Windows 应用，自动追踪 AI 编程工具的 Token 用量和费用。App 常
 
 - 系统托盘常驻，点击托盘图标打开用量面板，右键菜单可以打开面板、立即同步、进设置和退出
 - 后台每 30 分钟自动同步数据，也可手动「更新数据」（同步用量，并刷新全部已开启的订阅配额）
-- **近期消耗**：费用、Token、缓存、活跃四个数字，点哪个，下面的曲线就画哪个，再点切换单位；展开「详情」看 AI 工时、模型分布、Token 构成、终端分布和工具分布
-- **订阅配额监控**：自动检测 Codex、Claude Code、Kimi Code、ZCode、Grok、Cursor、OpenCode Go 与 Antigravity / AGY，在「设置 → 订阅配额」里逐个开关、拖动排序。面板上每家一行，按设置里的顺序排；5 家起露出前 3 家，其余收进「其余 N 个」。指着一行可看套餐、每个额度的用量和重置时间；点一行，近期消耗只算这一家，再点取消。额度可以显示已用或剩余。Antigravity / AGY 通过你已登录的官方 agy 或 Antigravity 桌面端读取 5 小时与每周额度。Cursor 由 CLI 读取当前账期额度（悬停可看 Cursor 模型与第三方模型各占多少）：新版 Cursor 加密了本机登录时，在设置里「登录」一次 Cursor 即可，没加密的照旧复用 Cursor 自己的登录
+- **近期消耗**：费用、Token、缓存、活跃四个数字，点哪个，下面的曲线就画哪个，费用和 Token 再点可切换单位；展开「详情」看 AI 工时、模型分布、Token 构成、终端分布和工具分布
+- **订阅配额监控**：自动检测 Codex、Claude Code、Kimi Code、ZCode、Grok、Cursor、OpenCode Go 与 Antigravity / AGY，在「设置 → 订阅配额」里逐个开关、拖动排序。面板上每家一行，按设置里的顺序排；5 家起露出前 3 家，其余收进「其余 N 个」。指着一行可看套餐、每个额度的用量和重置时间；点一行，近期消耗只算这一家，再点取消（只开启一家时点了不筛）。额度可以显示已用或剩余。Antigravity / AGY 通过你已登录的官方 agy 或 Antigravity 桌面端读取 5 小时与每周额度。Cursor 由 CLI 读取当前账期额度（悬停可看 Cursor 模型与第三方模型各占多少）：新版 Cursor 加密了本机登录时，在设置里「登录」一次 Cursor 即可，没加密的照旧复用 Cursor 自己的登录
 - 两种面板样式：在「设置 → 外观」切换新版和经典。全新安装默认新版，从 Tauri 版升级默认经典。外观可选浅色、深色或跟随系统
 - 未读到数据时不猜：只有数据源明确报告配额用尽才显示「已用完」，其余情况按来源写明原因，例如「没有生效的额度窗口」「未检测到安装」「没读到额度，原因未知」
 - Codex / Claude 使用只读原生适配；Kimi Code 使用官方 CLI 登录；Grok 由 CLI 运行官方 `grok` 命令行、用它自己的登录查一次当前账期（只查账单，不开对话、不耗额度；没检测到代理时先做出口检测），查不到时读官方 CLI 的结构化配额日志；ZCode 使用用户明确提供的 BigModel（国内）或 Z.ai（海外）Coding Plan Key
@@ -69,7 +69,7 @@ node native/installer/build.mjs --app out/app --out out/setup.exe --kind release
 
 外测包不检查更新，「设置 → 关于」的版本号后面标「外测」，后端也拒绝检查和安装更新命令。要测正式版的升级，用发布流水线手动运行时选的「候选包」（native-candidate），见 [Windows 一键更新](docs/WINDOWS_UPDATE.md)。外测身份不等于账户数据全部隔离：外测版和正式版共用 `~\.vibe-usage` 里的账号配置和同步状态，以及凭据管理器里的 Cursor 登录和 ZCode Key，测试前请保留现有状态。完整任务单见 [Windows 原生验收](docs/WINDOWS_ACCEPTANCE.md)。
 
-开发调试时给主程序加 `--fake-backend`，用内存假数据画面板，不联网、不读写凭据和用户数据。构建布局、启动参数和安装包的细节见 [native/README.md](native/README.md)。
+开发调试时给主程序加 `--fake-backend`，用内存假数据画面板，不联网、不读写凭据和用户数据。启动前先完全退出正在运行的同一版本（正式版或外测版），否则单实例只会叫出已开着的那个面板，看到的是真账号的数据。构建布局、启动参数和安装包的细节见 [native/README.md](native/README.md)。
 
 冻结的 Tauri 版只处理影响用户数据或安全的严重问题，并留作回退包。它的构建入口：
 

@@ -24,7 +24,7 @@ DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_HOME="$(pwd)/.display-c
 | 调用入口 | 输出和约定 |
 |---|---|
 | `QuotaPanelDisplay` | 传入设置中的启用顺序、选中订阅、探测与刷新状态。每家一行，严格按设置顺序，5 家起露出前 3 家、其余收进「其余 N 个」（收起组的角标有告急先显示告急）。每行给出要画的条（5h 在前、另一个周期在后，都没有时取最紧的额度）、角标、条位置上的原因和出路（去登录、重试、去设置）、浮层的提醒和每个额度的用量与重置时间、来源说明，以及讲述人文字。「刷新额度」一律读全部已启用的订阅。额度百分数和期望剩余量均为 0–100，时间长度单位为秒。 |
-| `UsagePanelState` | 每次真正打开时调用 `PanelDidOpen()`。周期初始为今天。手选周期、手选筛选、单位和分布指标在本次运行期间保留。点一行（`ToggleSubscription`，只有一家时不筛）临时覆盖工具，所有用量卡共用 `EffectiveFilters`。托盘传同一周期和空筛选。 |
+| `UsagePanelState` | 每次真正打开时调用 `PanelDidOpen()`。周期初始为 24H。手选周期、手选筛选、单位和分布指标在本次运行期间保留。点一行（`ToggleSubscription`，只有一家时不筛）临时覆盖工具，所有用量卡共用 `EffectiveFilters`。托盘传同一周期和空筛选。 |
 | `UsageDisplaySnapshot` | 传入当前周期读到的用量、有效筛选、时区和服务端的命名表。一次聚合得到总数、曲线和四张分布卡的数据。模型按显示名匹配，活跃时长的时间轴保留模型筛选前的覆盖范围。 |
 | `RecentUsageFigures`、`RecentUsageChart` | 用服务端去重的活跃时长和 AI 工时、快照、主指标及单位生成数字、坐标轴、峰值和每格悬停内容。曲线的横坐标为 0–1。 |
 | `UsageReadKey`、`ActivityReadKey`、`UsageFiguresKeeper` | 调用方在换账号、换服务器、重置配置时递增账号代次。用量键包含代次、周期和时区，今天及 24H 还包含当地日期。活跃时长键再加生效的工具和终端。将当前周期最近一次成功的快照传给 keeper，并告知是否等待读取，即可区分当前数字、变淡的旧数字、加载和读取失败。 |
@@ -37,7 +37,7 @@ DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_HOME="$(pwd)/.display-c
 
 `src/VibeUsage.App` 是 WinUI 3 托盘程序（Windows App SDK、.NET 10），自包含、免安装、完整裁剪（#86 的结论，不用预编译成本机代码），只出 x64。主程序名 `vibe-usage-app.exe`。
 
-外壳默认加载随包的 Rust 后端 `vibe_ffi.dll`（`State/BackendHost.cs`）：传入当前构建的漫游配置目录和本地数据目录（见「安装包」的身份表）、安装目录、版本号和是否开机自启，启动顺序由后端自己做（#85）。发布产物的安装根目录里有后端 DLL、CLI 启动器 `cli-bootstrap.mjs` 和内置 Node `node\node.exe`，和 Tauri 版布局相同，后端按这个位置找。DLL 缺失或拒绝启动时外壳照常运行，但所有命令都失败，面板留空，不显示假数据。带 `--fake-backend`（或任一 `--test-demo=`）时改用内存假后端（`State/DemoBackend.cs`，数据是 Mac 面板离屏渲染的样例数，场景见 `State/DemoScenes*.cs`，一张卡片一个文件），不联网、不读写凭据和用户数据，供开发、截图和托盘冒烟用；假后端里「刷新额度」只是转两秒再回到同一组数，设置里拖动的顺序存在内存里；用量读取和活跃时长按场景回答（`State/DemoUsage.cs`，时钟从今天 15:42 起，默认不走，带 `--test-clock-rate=` 就按倍数走，可以让某个周期一直读不回来或读失败）。
+外壳默认加载随包的 Rust 后端 `vibe_ffi.dll`（`State/BackendHost.cs`）：传入当前构建的漫游配置目录和本地数据目录（见「安装包」的身份表）、安装目录、版本号和是否开机自启，启动顺序由后端自己做（#85）。发布产物的安装根目录里有后端 DLL、CLI 启动器 `cli-bootstrap.mjs` 和内置 Node `node\node.exe`，和 Tauri 版布局相同，后端按这个位置找。DLL 缺失或拒绝启动时外壳照常运行，但所有命令都失败，面板留空，不显示假数据。带 `--fake-backend`（或任一 `--test-demo=`）时改用内存假后端（`State/DemoBackend.cs`，数据是 Mac 面板离屏渲染的样例数，场景见 `State/DemoScenes*.cs`，一张卡片一个文件），不联网、不读写凭据和用户数据，供开发、截图和托盘冒烟用；同一身份的 App 已在运行时，单实例只会叫出那一个的面板（真后端），要先完全退出它；假后端里「刷新额度」只是转两秒再回到同一组数，设置里拖动的顺序存在内存里；用量读取和活跃时长按场景回答（`State/DemoUsage.cs`，时钟从今天 15:42 起，默认不走，带 `--test-clock-rate=` 就按倍数走，可以让某个周期一直读不回来或读失败）。
 
 本机要打出带后端的包：先在仓库根目录 `cargo build --release -p vibe-ffi`、`node scripts/fetch-node.mjs`，再发布；工程默认从 `target\release\vibe_ffi.dll` 取 DLL，也可用 `-p:VibeFfiDll=<路径>` 指定。
 

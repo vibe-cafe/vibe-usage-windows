@@ -587,11 +587,13 @@ internal sealed partial class AppModel
     /// A period from the title row or the time menu: read it (the backend reuses a fresh result).
     /// The account comes first (local, no network), as in the Mac's <c>selectUsagePeriod</c>: the CLI
     /// may have linked another one with the panel open, and the kept figures of the period would be
-    /// the previous account's (#134). The panel stays as it is until the check answers.
+    /// the previous account's (#134). The panel stays as it is until the check answers. The last
+    /// click wins: back on the period shown, the one still being checked is dropped.
     /// </summary>
     public async Task SelectPeriodAsync(UsageRange range)
     {
-        if (range == (pickedRange ?? Panel.Range)) return;
+        if (range == Panel.Range) pickedRange = null;
+        if (range == Panel.Range || range == pickedRange) return;
         pickedRange = range;
         long generation = accountGeneration;
         var status = await ReadAccountAsync();
@@ -619,10 +621,27 @@ internal sealed partial class AppModel
         NotifyChanged(usageOnly: true);
     }
 
+    /// <summary>
+    /// A click on the classic panel's periods. False when it reads nothing: the period shown, or
+    /// 「自定义」, which only opens its dates. A period still being checked is dropped then too.
+    /// </summary>
+    public bool ClickClassicPeriod(UsageRange range)
+    {
+        bool reads = range.Period != Period.Custom && range != Panel.Range;
+        if (reads) SelectPeriod(range);
+        else pickedRange = null;
+        return reads;
+    }
+
     public void ApplyClassicRange(UsageRange range)
     {
-        if (range != Panel.Range) SelectPeriod(range);
-        else if (!ClassicLoading) ReadUsage(SelectionRead());
+        if (range != Panel.Range)
+        {
+            SelectPeriod(range);
+            return;
+        }
+        pickedRange = null;
+        if (!ClassicLoading) ReadUsage(SelectionRead());
     }
 
     private Task recentUsageMetricSave = Task.CompletedTask;

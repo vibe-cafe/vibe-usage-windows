@@ -909,6 +909,49 @@ public class AppModelUsageTests
         Assert.Equal(1, script.Commands["select_period"]);
     }
 
+    /// <summary>
+    /// A period is clicked and, before its account check answers, the last click goes back to the
+    /// period shown: that one stays, and the dropped one is not read. The classic panel comes back
+    /// through its period strip (「自定义」 opens the dates applied before) or through 「应用」.
+    /// </summary>
+    [Theory]
+    [InlineData("new")]
+    [InlineData("classic")]
+    [InlineData("classic-custom")]
+    [InlineData("classic-apply")]
+    public void GoingBackToThePeriodShownDropsTheOneStillBeingChecked(string panel)
+    {
+        var now = Local(29, 15, 42);
+        var script = new Script();
+        var (model, backend) = OpenWithTwoPeriodsRead(script, now, classic: panel != "new");
+        using var _ = backend;
+        if (panel is "classic-custom" or "classic-apply")
+            model.ApplyClassicRange(new UsageRange(new DateOnly(2026, 11, 20), new DateOnly(2026, 11, 25)));
+        var shown = model.Panel.Range;
+        script.Commands.Clear();
+        var status = new TaskCompletionSource<System.Text.Json.JsonElement>();
+        script.Status = status.Task;
+
+        var other = new UsageRange(Period.NinetyDays);
+        if (panel == "new") model.SelectPeriod(other);
+        else Assert.True(model.ClickClassicPeriod(other));
+        if (panel == "new") model.SelectPeriod(shown);
+        else if (panel == "classic-apply") model.ApplyClassicRange(shown);
+        else Assert.False(model.ClickClassicPeriod(shown));
+        Assert.Equal(1, script.Commands["get_app_status"]);
+
+        status.SetResult(Status(script.Key));
+        Thread.Sleep(50);
+        Assert.Equal(shown, model.Panel.Range);
+        Assert.DoesNotContain(script.Reads.Keys, query => query.Contains("\"days\":90"));
+        // 「应用」 on the same dates reads them again, as before.
+        Assert.Equal(panel == "classic-apply" ? 1 : 0, script.Commands.GetValueOrDefault("select_period"));
+
+        // The dropped period can be picked again.
+        model.SelectPeriod(other);
+        WaitFor(() => model.Panel.Range == other);
+    }
+
     /// <summary>The change is first noticed by a click on a filter: the pick belongs to the previous account too.</summary>
     [Fact]
     public void AFilterPickedAfterTheAccountChangedIsDroppedAndNotSent()
