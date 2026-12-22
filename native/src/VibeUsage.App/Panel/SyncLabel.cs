@@ -19,7 +19,7 @@ public abstract record SyncLabel
     /// <summary>「同步出错」 + the first line of the reason; <paramref name="Detail"/> is the full message (tooltip).</summary>
     public sealed record Failed(string Reason, string Detail) : SyncLabel;
 
-    /// <summary>「读不到系统代理设置，已暂停同步」: a sync held back by the system proxy (#210). The sentence says it all, without 「同步出错」.</summary>
+    /// <summary>「系统代理没响应，已暂停同步」: a sync held back by the system proxy (#210). The sentence says it all, without 「同步出错」.</summary>
     public sealed record Paused(string Text) : SyncLabel;
 
     /// <summary>「上次同步 26 分钟前」.</summary>

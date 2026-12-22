@@ -477,7 +477,7 @@ mod tests {
                 .await
                 .unwrap_err()
         };
-        assert_eq!(read(Route::Unresolved).await.to_string(), "读不到系统代理设置");
+        assert_eq!(read(Route::Unresolved).await.to_string(), "系统代理没响应");
         let refused = read(Route::Http("http://127.0.0.1:1".into())).await;
         assert!(matches!(refused, ApiError::Network(_)), "{refused}");
     }

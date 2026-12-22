@@ -133,7 +133,7 @@ public class DemoSceneTests
     [Theory]
     [InlineData("win-zcode-needs-key", "请在设置中配置 BigModel API Key", "需 Key")]
     [InlineData("win-pause-hk", "网络出口在香港，已暂停读取", "已暂停读取")]
-    [InlineData("win-pause-proxy-unresolved", "读不到系统代理设置，已暂停读取", "已暂停读取")]
+    [InlineData("win-pause-proxy-unresolved", "系统代理没响应，已暂停读取", "已暂停读取")]
     [InlineData("win-not-installed", "未检测到安装", "未检测到安装")]
     [InlineData("win-unknown", "没读到额度，原因未知", "无数据")]
     [InlineData("win-never-read", "尚未读取", "尚未读取")]
@@ -161,7 +161,7 @@ public class DemoSceneTests
     [InlineData("classic-pause-proxy-unresolved-kept", true)]
     public async Task AnUnreadableSystemProxyIsNamedOnTheCardAndInTheFooter(string id, bool kept)
     {
-        const string reason = "读不到系统代理设置，已暂停读取";
+        const string reason = "系统代理没响应，已暂停读取";
         var (backend, display) = await Load(id);
         using var _ = backend;
         var row = display.Subscriptions.Single(s => s.Provider == D.Provider.Codex);
@@ -182,7 +182,7 @@ public class DemoSceneTests
         }
 
         var sync = await backend.GetSyncStateAsync();
-        Assert.Equal(("error", "读不到系统代理设置，已暂停同步", true), (sync.Status, sync.Message, sync.Paused));
+        Assert.Equal(("error", "系统代理没响应，已暂停同步", true), (sync.Status, sync.Message, sync.Paused));
         Assert.Equal(new SyncLabel.Paused(sync.Message!), SyncLabel.Make(sync.Status, sync.Message, null, DateTimeOffset.UnixEpoch, sync.Paused));
         Assert.Equal(sync.Message, ClassicClock.SyncText(true, sync.Status, sync.Message, null, DateTimeOffset.UnixEpoch));
     }

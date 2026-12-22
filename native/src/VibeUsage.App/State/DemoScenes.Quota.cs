@@ -53,7 +53,7 @@ public sealed partial record DemoScene
 public static partial class DemoScenes
 {
     /// <summary>The backend's words for a sync held back by the system proxy (<c>sync_engine.rs</c>).</summary>
-    private const string ProxyUnresolvedSync = "读不到系统代理设置，已暂停同步";
+    private const string ProxyUnresolvedSync = "系统代理没响应，已暂停同步";
 
     /// <summary>A Windows state: the provider among Claude, Codex and Grok (or in Cursor's place), its popover up.</summary>
     private static DemoScene State(string id, string title, string provider, Func<DemoReadings, JsonObject> read)
@@ -180,13 +180,13 @@ public static partial class DemoScenes
             State("win-pause-noproxy", "未检测到代理，已暂停读取", "codex", b => b.Empty("codex", failure: "proxyNotDetected")),
             State("win-pause-proxy-unsupported", "代理无法照着走，已暂停读取", "cursor", b => b.Empty("cursor", failure: "proxyUnsupported")),
             // The proxy app is off and its setup script cannot be read (#210): the card and the footer say so, on both panels.
-            State("win-pause-proxy-unresolved", "读不到系统代理设置，已暂停读取和同步", "codex", b => b.Empty("codex", failure: "proxyUnresolved"))
+            State("win-pause-proxy-unresolved", "系统代理没响应，已暂停读取和同步", "codex", b => b.Empty("codex", failure: "proxyUnresolved"))
                 with { SyncStatus = "error", SyncMessage = ProxyUnresolvedSync, SyncPaused = true },
-            State("win-pause-proxy-unresolved-kept", "读不到系统代理设置：旧数字留着", "codex", b => b.Saved("codex", "live", timedOut: false, paused: "proxyUnresolved"))
+            State("win-pause-proxy-unresolved-kept", "系统代理没响应：旧数字留着", "codex", b => b.Saved("codex", "live", timedOut: false, paused: "proxyUnresolved"))
                 with { SyncStatus = "error", SyncMessage = ProxyUnresolvedSync, SyncPaused = true },
-            State("classic-pause-proxy-unresolved", "经典：读不到系统代理设置，已暂停读取和同步", "codex", b => b.Empty("codex", failure: "proxyUnresolved"))
+            State("classic-pause-proxy-unresolved", "经典：系统代理没响应，已暂停读取和同步", "codex", b => b.Empty("codex", failure: "proxyUnresolved"))
                 with { Subscriptions = ["codex", "claudeCode"], HoveredBadge = null, SyncStatus = "error", SyncMessage = ProxyUnresolvedSync, SyncPaused = true },
-            State("classic-pause-proxy-unresolved-kept", "经典：读不到系统代理设置，旧数字留着", "codex", b => b.Saved("codex", "live", timedOut: false, paused: "proxyUnresolved"))
+            State("classic-pause-proxy-unresolved-kept", "经典：系统代理没响应，旧数字留着", "codex", b => b.Saved("codex", "live", timedOut: false, paused: "proxyUnresolved"))
                 with { Subscriptions = ["codex", "claudeCode"], HoveredBadge = null, SyncStatus = "error", SyncMessage = ProxyUnresolvedSync, SyncPaused = true },
         ];
     }

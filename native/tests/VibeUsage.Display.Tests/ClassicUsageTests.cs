@@ -125,9 +125,9 @@ public class ClassicUsageTests
     {
         string Status(QuotaSnapshot q) => ClassicQuota.Status(q, "Codex", false, true, ZCodeRegion.BigModel, null);
         var paused = new QuotaSnapshot(Provider.Codex, QuotaStatus.NoData) { LiveFailure = Failure.ProxyUnresolved };
-        Assert.Equal("读不到系统代理设置，已暂停读取", Status(paused));
+        Assert.Equal("系统代理没响应，已暂停读取", Status(paused));
         Assert.Null(ClassicQuota.Source(paused));
-        Assert.Equal("来源：上次实时读取 · 读不到系统代理设置，已暂停读取",
+        Assert.Equal("来源：上次实时读取 · 系统代理没响应，已暂停读取",
             ClassicQuota.Source(paused with { Status = QuotaStatus.Ok, SevenDay = new(21), Source = QuotaSource.Live }));
         Assert.Equal("连接失败", Status(paused with { Status = QuotaStatus.RetryableError, LiveFailure = Failure.EndpointUnreachable }));
     }

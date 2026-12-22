@@ -158,8 +158,8 @@ public class SettingsRulesTests
         Assert.Equal(new SyncLine(null, "同步中…", true), SettingsRules.Sync(new SyncState("syncing"), true, Now, Now));
         Assert.Equal(new SyncLine(StatusKind.Error, "API Key 无效"), SettingsRules.Sync(new SyncState("error", "API Key 无效"), true, Now, Now));
         Assert.Equal(new SyncLine(StatusKind.Error, "同步失败"), SettingsRules.Sync(new SyncState("error"), true, Now, Now));
-        Assert.Equal(new SyncLine(StatusKind.Warning, "读不到系统代理设置，已暂停同步"),
-            SettingsRules.Sync(new SyncState("error", "读不到系统代理设置，已暂停同步", Paused: true), true, Now, Now));
+        Assert.Equal(new SyncLine(StatusKind.Warning, "系统代理没响应，已暂停同步"),
+            SettingsRules.Sync(new SyncState("error", "系统代理没响应，已暂停同步", Paused: true), true, Now, Now));
         Assert.False(SettingsRules.SidebarDot(new SyncState("error", "x", Paused: true), true));
         Assert.Equal(new SyncLine(StatusKind.Ok, "正常 · 26 分钟前"), SettingsRules.Sync(new SyncState("success"), true, Now.AddMinutes(-26), Now));
         Assert.Equal(new SyncLine(StatusKind.Ok, "正常"), SettingsRules.Sync(new SyncState("idle"), true, null, Now));

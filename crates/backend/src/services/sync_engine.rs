@@ -1100,6 +1100,6 @@ mod tests {
 
         let run = CliRun::paused(SyncOutcome::Failed, Some(SyncReason::CliExit { exit_code: 1 }));
         assert!(run.paused);
-        assert_eq!(run.message.unwrap_err(), "读不到系统代理设置，已暂停同步");
+        assert_eq!(run.message.unwrap_err(), "系统代理没响应，已暂停同步");
     }
 }

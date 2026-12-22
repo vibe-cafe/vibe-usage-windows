@@ -60,7 +60,7 @@ pub const FAIL_CLOSED_PROXY: &str = "http://127.0.0.1:1";
 
 /// Why such a request failed, as the user reads it; a caller adds what stopped
 /// (「，已暂停同步」).
-pub const UNRESOLVED_TEXT: &str = "读不到系统代理设置";
+pub const UNRESOLVED_TEXT: &str = "系统代理没响应";
 
 impl Route {
     /// The proxy's `host:port`, for a reachability check; `None` when there is

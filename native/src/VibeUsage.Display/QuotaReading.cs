@@ -170,7 +170,7 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
         Failure.EgressUnconfirmed => "无法确认网络出口，已暂停读取",
         Failure.ProxyNotDetected => "未检测到代理，已暂停读取",
         Failure.ProxyUnsupported => "代理无法照着走，已暂停读取",
-        Failure.ProxyUnresolved => "读不到系统代理设置，已暂停读取",
+        Failure.ProxyUnresolved => "系统代理没响应，已暂停读取",
         _ => "暂时读不到额度"
     };
 }

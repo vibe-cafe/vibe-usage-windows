@@ -61,7 +61,7 @@ public class SyncLabelTests
     [Fact]
     public void APauseIsItsOwnSentence()
     {
-        const string message = "读不到系统代理设置，已暂停同步";
+        const string message = "系统代理没响应，已暂停同步";
         Assert.Equal(new SyncLabel.Paused(message), SyncLabel.Make("error", message, Now.AddMinutes(-5), Now, paused: true));
         Assert.IsType<SyncLabel.Failed>(SyncLabel.Make("error", message, null, Now));
         Assert.IsType<SyncLabel.Failed>(SyncLabel.Make("error", null, null, Now, paused: true));
