@@ -19,6 +19,9 @@ test("published CLI returns the quota contract without inherited account credent
       TEMP: root,
       TMP: root,
       TMPDIR: root,
+      // As the app starts it. Taken for a terminal run, the CLI reads the system proxy itself,
+      // which it cannot with this PATH, and pauses Kimi before it looks for a login (CLI 0.15.19+).
+      VIBE_USAGE_SURFACE: "windows-app",
       VIBE_USAGE_CONFIG_DIR: join(root, "config"),
       VIBE_USAGE_STATE_DIR: join(root, "state"),
       VIBE_USAGE_QUOTA_CACHE_DIR: join(root, "quota-cache"),
