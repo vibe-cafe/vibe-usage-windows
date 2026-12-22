@@ -473,7 +473,8 @@ try {
         $openingChecks = $script:Results.Count - $beforeOpeningChecks
         Add-Result "F 动画=$withMotion 六次打开的采样结果已记入汇总（$openingChecks / 18）" ($openingChecks -eq 18)
         if ($withMotion) { Add-Result 'F 正常速度的六次打开中采到淡入' $sampledFade }
-        $l = New-LogLines
+        # The window is hidden by now, but its last 「hide」 line may still be on its way to the file.
+        $l = @(Read-LogUntil { param($l) (Count $l 'show source=TrayMouse') -ge 6 -and (Count $l 'hide reason=') -ge 6 })
         $shows = Count $l 'show source=TrayMouse'; $hides = Count $l 'hide reason='
         Add-Result "F 连续切换：开 $shows 次 / 关 $hides 次（应各 6 次），最终隐藏=$lastCloseReady" ($shows -eq 6 -and $hides -eq 6 -and $lastCloseReady) ($l | Where-Object { $_ -match 'tray select|show source=|hide reason=' })
         Add-Result 'F 合成器提交与 DWM 等待成功' (-not (Any $l 'panel composition commit failed|panel DwmFlush failed'))
