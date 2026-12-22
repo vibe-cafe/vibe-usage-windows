@@ -243,6 +243,15 @@ Do not mark full acceptance passed: report each remaining gap and prerequisite.
 4. 键盘：Win+B 选到图标按回车打开（面板拿到键盘），按 Esc 收起；右键菜单照常弹出，「打开面板」能打开。
 5. 以上都以面板最后开着还是关着为准。`%LOCALAPPDATA%\ai.vibecafe.vibe-usage.windows\logs\shell.log` 只用来诊断：双击一般记作 `tray double-click … -> Open` 或 `-> KeepOpen`，第二次点击若产生 NIN_SELECT，记作 `tray select … -> KeepOpen`；单击记作 `-> Open`、`-> Close` 或 `-> Swallow`（按下时面板已被任务栏收起）。不符合预期时把这几行连同前后的 `hide reason=`、`staying open` 一起附上。
 
+## 开机自启后马上点托盘图标（#225）
+
+前提：原生版，已打开开机自启动，注销再登录（或带 `--autostart` 启动）。图标在任务栏上和在「^」里各走一遍。
+
+1. 图标一出现就点一次，不碰别的：几秒内面板弹出一次并停留。连点几下，结果一样。
+2. 图标一出现就点，马上再点别的程序窗口：面板不弹出来。
+3. 图标一出现就右键：菜单只有「打开面板」和「退出」，两项都能用；面板准备好以后再右键，是完整的菜单。
+4. 不符合预期时，附上 `shell.log` 里 `early open` 开头的几行和随后的 `show source=`、`hide reason=`。
+
 ## 经典面板没登录时的高度（vibe-usage-app#304 对齐）
 
 前提：原生版，经典样式，没登录（设置 → 数据同步 → 重置…，或新装不登录）。100% 和 150% 缩放各一次，深浅各看一眼；任务栏在下面走全部几条，任务栏在上面（Windows 10，或用工具移动任务栏的 Windows 11）至少走第 1、4 条。

@@ -893,6 +893,61 @@ if ($ic) {
     Add-Result 'DC 经典面板双击图标（拿不到托盘图标位置）' $false (New-LogLines)
 }
 
+# SU: the icon is up before the panel can open (#225): the start waits for the backend, held back here
+# (--test-start-delay; the real one takes a second or two at sign-in). What the icon is asked meanwhile is
+# noted, and the panel opens for it once when it is ready: SU1 at sign-in, SU2 when the start opens the panel
+# itself anyway. SU3: not over a window the user went to since. SU4: 「退出」 in the right-click menu works already.
+# Start-HeldBack starts the app so, the test window in front, and returns the icon's place, or $null.
+function Start-HeldBack([string[]]$Extra) {
+    Stop-App
+    if (Test-Path $iconFile) { Remove-Item $iconFile }
+    Focus-Form
+    New-LogLines | Out-Null
+    $script:proc = Start-App ($base + @('--test-start-delay=8000') + $Extra)
+    if (-not (Wait-IconCenter 7000)) { return $null }
+    Pump 700 # Explorer may still be making room for it: the rectangle once more
+    return Wait-IconCenter 2000
+}
+foreach ($case in @(
+        @{ Step = 'SU1 开机自启、后端还没准备好时点两下托盘图标：准备好后面板弹出一次并停留'; Extra = @('--autostart'); Source = 'TrayMouse' },
+        @{ Step = 'SU2 手动启动、后端还没准备好时点两下托盘图标：面板只弹出一次并停留'; Extra = @(); Source = 'Startup' })) {
+    $ic = Start-HeldBack $case.Extra
+    if (-not $ic) { Add-Result "$($case.Step)（拿不到托盘图标位置）" $false (New-LogLines); continue }
+    Click $ic[0] $ic[1]
+    Pump 1000 # two clicks, not a double-click
+    Click $ic[0] $ic[1]
+    $l = @(Read-LogUntil { param($l) (Any $l 'show source=') -or (Any $l 'early open dropped') } 20000)
+    Pump 1500
+    $l += @(New-LogLines)
+    $up = Panel-Up
+    $notes = Count $l 'early open noted during the start: source=TrayMouse'; $shows = Count $l 'show source='; $hides = Count $l 'hide reason='
+    Add-Result "$($case.Step)（记下 $notes 次，开 $shows 次 / 关 $hides 次，最后开着=$up）" (
+        $notes -ge 2 -and $shows -eq 1 -and (Any $l "show source=$($case.Source)") -and $hides -eq 0 -and $up) $l
+    Save-Screen (Join-Path $OutDir "$Tag-early-click-$($case.Source).png")
+}
+$ic = Start-HeldBack @('--autostart')
+if ($ic) {
+    Click $ic[0] $ic[1]
+    Pump 500
+    Click $fx $fy
+    $l = @(Read-LogUntil { param($l) (Any $l 'show source=') -or (Any $l 'early open dropped') } 20000)
+    Pump 1000
+    $l += @(New-LogLines)
+    $up = Panel-Up
+    Add-Result "SU3 后端还没准备好时点托盘图标、再点别的窗口：准备好后面板不弹出（最后开着=$up）" (
+        (Any $l 'early open noted during the start: source=TrayMouse') -and (Any $l 'early open dropped, clicked-away') -and
+        -not (Any $l 'show source=') -and -not $up) $l
+} else { Add-Result 'SU3 点托盘图标、再点别的窗口（拿不到托盘图标位置）' $false (New-LogLines) }
+$ic = Start-HeldBack @('--autostart')
+if ($ic) {
+    Click $ic[0] $ic[1] -Right
+    $picked = Select-MenuCommand $proc.Id 4
+    $exited = $proc.WaitForExit(10000)
+    $l = @(Read-LogUntil { param($l) Any $l 'quit: backend closed in' } 2000)
+    Add-Result 'SU4 后端还没准备好时右键菜单「退出」：进程结束，不等面板' (
+        $picked -and $exited -and (Any $l 'quit: backend closed in') -and -not (Any $l 'warm-up done')) $l
+} else { Add-Result 'SU4 右键菜单「退出」（拿不到托盘图标位置）' $false (New-LogLines) }
+
 # ES: shutdown or sign-out: the app closes the backend and leaves in time.
 Stop-App
 $proc = Start-App ($base + @('--autostart'))

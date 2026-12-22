@@ -72,6 +72,9 @@ public static class TrayMenu
         items.Add((Quit, "退出"));
         return items;
     }
+
+    /// <summary>Before the panel exists (#225): what works without the data the start is still reading.</summary>
+    public static readonly IReadOnlyList<(uint Id, string? Text)> Starting = [(Open, "打开面板"), (0, null), (Quit, "退出")];
 }
 
 /// <summary>What told the open panel that the user went elsewhere.</summary>

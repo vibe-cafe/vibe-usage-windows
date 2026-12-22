@@ -105,6 +105,14 @@ public sealed class LaunchOptions
     /// </summary>
     public int ClockRate { get; private set; }
 
+    private int startDelayMs;
+
+    /// <summary>
+    /// The backend answers this many ms late at the start, so the tray icon is up that long before the
+    /// panel exists (CI: what is clicked meanwhile, #225). On the fake backend only.
+    /// </summary>
+    public int StartDelayMs => FakeBackend ? startDelayMs : 0;
+
     public static LaunchOptions Parse(IEnumerable<string> args)
     {
         var o = new LaunchOptions();
@@ -141,6 +149,9 @@ public sealed class LaunchOptions
             else if (Value(a, "--test-clock-rate=") is string rate
                      && int.TryParse(rate, NumberStyles.None, CultureInfo.InvariantCulture, out var times))
                 o.ClockRate = times;
+            else if (Value(a, "--test-start-delay=") is string start
+                     && int.TryParse(start, NumberStyles.None, CultureInfo.InvariantCulture, out var startMs))
+                o.startDelayMs = startMs;
             else if (Value(a, "--test-screen-top=") is string top
                      && int.TryParse(top, NumberStyles.None, CultureInfo.InvariantCulture, out var cut))
                 o.ScreenTopDip = cut;
