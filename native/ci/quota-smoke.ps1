@@ -396,7 +396,7 @@ $synced = Wait-Ui $proc.Id { param($ui)
     $refresh = FindButton $ui '^刷新额度$'
     [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '上次同步 刚刚' }) -and $row -and $row.Name -match '5h 已用 93%' -and
     $refresh -and $refresh.Enabled -and -not $refresh.Status -and [bool]($ui | Where-Object { $_.Focused -and $_.Name -eq '更新数据' }) }
-$updateLines = @(New-LogLines)
+$updateLines = @(Read-LogUntil { param($l) (Any $l 'sync: success') -and (Any $l 'quotas: refreshing=False') })
 $focusSynced = $synced | Where-Object { $_.Focused } | Select-Object -First 1
 $codexSynced = FindButton $synced '^Codex，'
 $n93 = Percents $synced '93%'
@@ -409,7 +409,7 @@ $after = Wait-Ui $proc.Id { param($ui)
     $refresh = FindButton $ui '^刷新额度$'
     $row -and $row.Name -match '5h 已用 98%' -and $refresh -and $refresh.Enabled -and -not $refresh.Status -and (Percents $ui '98%') -ge $n88 -and
     [bool]($ui | Where-Object { $_.Focused -and $_.Name -eq '刷新额度' }) }
-$refreshLines = @(New-LogLines)
+$refreshLines = @(Read-LogUntil { param($l) Any $l 'quotas: refreshing=False' })
 $l = @($updateLines) + @($refreshLines)
 $watch = @('^Claude，', '^Codex，', '^Kimi Code，', '^ZCode，', '^其余 5 个订阅', '^刷新额度$', '^更新数据$', '^详情$', '^今天$', '^7D$', '^设置$')
 $kept = @($watch | Where-Object {
@@ -457,7 +457,7 @@ $syncBefore = $before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^
 $after = Wait-Ui $proc.Id { param($ui)
     $refresh = FindButton $ui '^更新数据$'
     $syncBefore -and ($ui | Where-Object { $_.Id -eq $syncBefore.Id -and $_.Name -eq '上次同步: 刚刚' }) -and $refresh -and $refresh.Enabled }
-$l = New-LogLines
+$l = @(Read-LogUntil { param($l) Any $l 'sync: success' })
 $watch = @('^更新数据$', '^设置$', '^关闭$')
 $kept = @($watch | Where-Object {
     $b = FindButton $before $_
@@ -767,7 +767,7 @@ if ($onRefresh) {
     Pump 400
     $busy = FocusedOn $proc.Id
     $after = Wait-Ui $proc.Id { param($ui) Waited $ui }
-    $l = New-LogLines
+    $l = @(Read-LogUntil { param($l) Any $l 'quotas: refreshing=False' })
     $back = $after | Where-Object { $_.Focused } | Select-Object -First 1
     Add-Result 'Q12j 键盘在刷新额度上按回车：读取中键盘暂交给下一个控件，Claude 那一行不亮、不挂浮层，读完键盘回到刷新额度' (
         (Any $l 'quota refresh requested scope=all') -and (Any $l 'quotas: refreshing=False') -and $back -and $back.Id -eq $onRefresh.Id -and
@@ -785,7 +785,7 @@ ClickOn $refresh
 Pump 400
 $busy = FocusedOn $proc.Id
 $after = Wait-Ui $proc.Id { param($ui) Waited $ui }
-$l = New-LogLines
+$l = @(Read-LogUntil { param($l) Any $l 'quotas: refreshing=False' })
 $back = $after | Where-Object { $_.Focused } | Select-Object -First 1
 Add-Result 'Q12k 鼠标点刷新额度：读完键盘回到刷新额度，Claude 那一行不挂浮层' (
     (Any $l 'click refresh') -and (Any $l 'quotas: refreshing=False') -and $back -and $refresh -and $back.Id -eq $refresh.Id -and
@@ -822,7 +822,7 @@ function Check-UpdateKeyboard([string]$Step, [string]$Scene) {
     $done = Wait-Ui $proc.Id { param($ui)
         $u = FindButton $ui '^更新数据$'
         $u -and -not $u.Status -and [bool]($ui | Where-Object { $_.Focused -and $_.Name -eq '更新数据' }) }
-    $l = New-LogLines
+    $l = @(Read-LogUntil { param($l) Any $l 'sync: success' })
     $focusDone = $done | Where-Object { $_.Focused } | Select-Object -First 1
     Add-Result $Step (
         -not $proc.HasExited -and -not (Any $l 'click quit') -and @($l | Where-Object { $_ -match 'sync requested' }).Count -eq 1 -and

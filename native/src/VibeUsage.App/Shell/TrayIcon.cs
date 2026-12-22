@@ -20,8 +20,10 @@ namespace VibeUsage.App.Shell;
 /// on the UI thread.
 ///
 /// NOTIFYICON_VERSION_4: a left click arrives as NIN_SELECT, Enter or Space
-/// on the icon focused with Win+B as NIN_KEYSELECT, a right click or the menu
-/// key as WM_CONTEXTMENU; wParam carries the icon's anchor point. A
+/// on the icon focused with Win+B as NIN_KEYSELECT, or as NIN_SELECT too on
+/// Windows 11 (<see cref="OpenPolicy.TraySource"/>), a right click or the menu
+/// key as WM_CONTEXTMENU; wParam carries the anchor point: where the mouse
+/// clicked, or a point Explorer picks on the icon for the keyboard. A
 /// double-click's second press comes as WM_LBUTTONDBLCLK. A right
 /// click is preceded by the icon's WM_RBUTTONDOWN/UP, the keyboard's menu
 /// isn't: that tells the two apart.
@@ -49,7 +51,7 @@ internal sealed partial class TrayIcon : IDisposable
 
     public IntPtr Hwnd { get; }
 
-    public event Action<Win32.POINT, bool>? Selected;   // anchor, keyboard
+    public event Action<Win32.POINT, bool>? Selected;   // anchor, NIN_KEYSELECT
     public event Action<Win32.POINT, bool>? ContextMenuRequested; // anchor, keyboard
     public event Action? LeftButtonDown;
     /// <summary>The second press of a double-click on the icon (WM_LBUTTONDBLCLK); the second click still brings a NIN_SELECT (see <see cref="TrayToggleGate"/>).</summary>
