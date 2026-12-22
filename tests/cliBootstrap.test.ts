@@ -753,14 +753,16 @@ describe("cli-bootstrap: through a proxy fetch does not follow", () => {
 
   const HOSTS = ["registry.npmjs.org", "registry.npmmirror.com"];
   const tls = selfSigned([...HOSTS, "localhost"]);
-  // Refuses (not just logs) any connection but the one to the test's proxy,
-  // and any lookup of a registry name: a launcher without the fix fails here
-  // instead of reaching the real npm.
+  /** For the same hosts, but the launcher is not told to trust it. */
+  const untrusted = selfSigned([...HOSTS, "localhost"]);
+  // Refuses (not just logs) any connection but the ones the test allows (its
+  // proxy, a host sent direct), and any lookup of a registry name: a launcher
+  // without the fix fails here instead of reaching the real npm.
   const GUARD = `
 import net from "node:net";
 import dns from "node:dns";
 if (process.env.GUARD_NODE) Object.defineProperty(process.versions, "node", { value: process.env.GUARD_NODE });
-const allowed = process.env.GUARD_ALLOWED;
+const allowed = process.env.GUARD_ALLOWED.split(",");
 const names = ${JSON.stringify(["registry.npmjs.org", "registry.npmmirror.com"])};
 const refusal = (what) => Object.assign(new Error("guard refused " + what), { code: "EGUARD" });
 const connect = net.Socket.prototype.connect;
@@ -769,7 +771,7 @@ net.Socket.prototype.connect = function (...args) {
   const options = typeof first === "object" && first !== null ? first : { port: first, host: args[1] };
   const where = options.path ?? (options.host ?? "localhost") + ":" + options.port;
   process.stderr.write("guard: connect " + where + "\\n");
-  if (where === allowed) return connect.apply(this, args);
+  if (allowed.includes(where)) return connect.apply(this, args);
   process.stderr.write("guard: refused " + where + "\\n");
   process.nextTick(() => this.destroy(refusal("a connection to " + where)));
   return this;
@@ -805,7 +807,7 @@ dns.promises.lookup = function (host, ...rest) {
    * `paths` answers by request path. `seen` is `<scheme> <host> <path>`,
    * `headers` the user agent, accept and accept-encoding of each request.
    */
-  function registry(paths: Record<string, (res: import("node:http").ServerResponse) => void>): Registry {
+  function registry(paths: Record<string, (res: import("node:http").ServerResponse) => void>, certificate = tls): Registry {
     const seen: string[] = [];
     const headers: string[] = [];
     const handler = (scheme: string) => (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => {
@@ -816,7 +818,7 @@ dns.promises.lookup = function (host, ...rest) {
       res.statusCode = 404;
       res.end();
     };
-    const secure = https.createServer({ cert: tls.cert, key: tls.key }, handler("https"));
+    const secure = https.createServer(certificate, handler("https"));
     const plain = http.createServer(handler("http"));
     servers.push(secure, plain);
     return { secure, plain, seen, headers };
@@ -858,12 +860,14 @@ dns.promises.lookup = function (host, ...rest) {
   }
 
   /**
-   * An HTTP proxy that logs each CONNECT and hands the tunnel to the registry
-   * by port, on TLS when `secure`. `answer` is what it says instead (then it
-   * hangs up); `auth` the `user:password` it wants.
+   * An HTTP proxy that logs each CONNECT and its Host, and hands the tunnel to
+   * the registry by port, on TLS with the certificate `secure`. `answer` is
+   * what it says instead (then it hangs up); `auth` the `user:password` it
+   * wants; `split` cuts its reply in two.
    */
-  async function httpProxy(target: Registry | null, { answer, auth, silent = false, secure = false }: { answer?: string; auth?: string; silent?: boolean; secure?: boolean } = {}) {
+  async function httpProxy(target: Registry | null, { answer, auth, silent = false, secure, split = false }: { answer?: string; auth?: string; silent?: boolean; secure?: typeof tls; split?: boolean } = {}) {
     const connects: string[] = [];
+    const hosts: string[] = [];
     const onClient = (client: import("node:net").Socket) => {
       client.on("error", () => {});
       if (silent) return;
@@ -874,18 +878,32 @@ dns.promises.lookup = function (host, ...rest) {
         client.off("data", onData);
         const [request, ...headers] = head.split("\r\n");
         connects.push(request);
+        hosts.push(headers.find((line) => line.startsWith("Host: "))?.slice("Host: ".length) ?? "");
         if (answer !== undefined) return client.end(answer);
         const given = headers.find((line) => line.startsWith("Proxy-Authorization: "))?.slice("Proxy-Authorization: ".length);
         if (given !== (auth && `Basic ${Buffer.from(auth).toString("base64")}`)) return client.end("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
-        client.write("HTTP/1.1 200 Connection established\r\n\r\n");
-        (request.includes(":443 ") ? target?.secure : target?.plain)!.emit("connection", client);
+        const open = () => (request.includes(":443 ") ? target?.secure : target?.plain)!.emit("connection", client);
+        if (!split) {
+          client.write("HTTP/1.1 200 Connection established\r\n\r\n");
+          return open();
+        }
+        client.write("HTTP/1.1 200 Connection established\r\n\r");
+        setTimeout(() => client.write("\n", open), 100);
       };
       client.on("data", onData);
     };
-    const server = secure ? createTlsServer({ cert: tls.cert, key: tls.key }, onClient) : net.createServer(onClient);
+    const server = secure ? createTlsServer(secure, onClient) : net.createServer(onClient);
     servers.push(server);
     await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
-    return { port: (server.address() as import("node:net").AddressInfo).port, connects };
+    return { port: (server.address() as import("node:net").AddressInfo).port, connects, hosts };
+  }
+
+  /** `localhost:<port>` where the https side of `target` answers without a proxy. */
+  async function reachableDirectly(target: () => Registry) {
+    const server = net.createServer((client) => target().secure.emit("connection", client));
+    servers.push(server);
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
+    return `localhost:${(server.address() as import("node:net").AddressInfo).port}`;
   }
 
   /** A port nothing listens on. */
@@ -947,7 +965,7 @@ dns.promises.lookup = function (host, ...rest) {
    * `latest` and its tarball (by default at `https://<host>/fake/-/moved.tgz`,
    * redirected to the file), as a registry serves them.
    */
-  function publishedOn(host: string, version: string, { tarball = `https://${host}/fake/-/moved.tgz`, movedTo = `/fake/-/fake-${version}.tgz` } = {}) {
+  function publishedOn(host: string, version: string, { tarball = `https://${host}/fake/-/moved.tgz`, movedTo = `/fake/-/fake-${version}.tgz`, certificate = tls } = {}) {
     const tgz = npmPack({
       "package.json": JSON.stringify({ name: "@vibe-cafe/vibe-usage", version, type: "module" }),
       "src/index.js": `export async function run(argv) { process.stdout.write("ran ${version} " + argv.join(" ") + "\\n"); }\n`,
@@ -964,7 +982,7 @@ dns.promises.lookup = function (host, ...rest) {
         res.end();
       },
       [`/fake/-/fake-${version}.tgz`]: (res) => res.end(tgz),
-    });
+    }, certificate);
   }
 
   it("asks for latest and downloads it through the proxy, by name, never directly", async () => {
@@ -1133,14 +1151,17 @@ dns.promises.lookup = function (host, ...rest) {
     expect(run.urls).toEqual(["https://registry.npmjs.org/@vibe-cafe/vibe-usage/latest"]);
   });
 
-  it("fetches as before under an older Node with no proxy, or for a host on the bypass list", () => {
+  it("leaves a request to fetch under an older Node with no proxy, or for a host on the bypass list", () => {
     cache({ "1.0.0": {} });
     pretend("node", "22.20.0");
-    for (const env of [{}, { HTTPS_PROXY: "http://127.0.0.1:1", NO_PROXY: "localhost,registry.npmjs.org" }]) {
-      const run = launch({ latest: { type: "network" } }, env as Record<string, string>);
-      expect(run.urls).toEqual(["https://registry.npmjs.org/@vibe-cafe/vibe-usage/latest"]);
-      expect(run.requests[0].options).toEqual(["signal"]);
-    }
+    const direct = launch({ latest: { type: "network" } });
+    expect(direct.urls).toEqual(["https://registry.npmjs.org/@vibe-cafe/vibe-usage/latest"]);
+    expect(direct.requests[0].options).toEqual(["signal"]);
+    // A redirect may lead to a host that is not on the list: not followed here.
+    const bypassed = launch({ latest: { type: "network" } }, { HTTPS_PROXY: "http://127.0.0.1:1", NO_PROXY: "localhost,registry.npmjs.org" });
+    expect(bypassed.urls).toEqual(direct.urls);
+    expect(bypassed.requests[0].options).toEqual(["redirect", "signal"]);
+    expect(bypassed.stderr).toEqual(direct.stderr);
   });
 
   it("goes through an HTTP proxy itself under an older Node, redirects included, never directly", async () => {
@@ -1188,7 +1209,7 @@ dns.promises.lookup = function (host, ...rest) {
 
   it("goes through an https:// proxy, which the app passes for a PAC's HTTPS entry", async () => {
     const published = publishedOn("registry.npmjs.org", "9.9.9");
-    const proxy = await httpProxy(published, { secure: true });
+    const proxy = await httpProxy(published, { secure: tls });
     const run = await launchOldNode(`https://localhost:${proxy.port}`);
     expect(run.stderr).toEqual([]);
     expect(run.stdout).toBe("ran 9.9.9 sync\n");
@@ -1237,6 +1258,7 @@ dns.promises.lookup = function (host, ...rest) {
   it.each([
     ["does not parse", "http://someone:s3cret@:8080", "the proxy address does not parse"],
     ["is of another kind", "ftp://someone:s3cret@127.0.0.1:8080", "cannot follow the ftp proxy"],
+    ["has a scheme named like an object's own member", "constructor://someone:s3cret@127.0.0.1:8080", "cannot follow the constructor proxy"],
   ])("sends nothing when the proxy address %s, and never prints it", async (_, address, reason) => {
     cache({ "1.0.0": {} });
     const run = await launchOldNode("http://127.0.0.1:1", { HTTPS_PROXY: address, HTTP_PROXY: address });
@@ -1244,5 +1266,97 @@ dns.promises.lookup = function (host, ...rest) {
     expect(run.stderr[0]).toMatch(new RegExp(`^${NOTICE} stage=network; .*${reason}`));
     expect(run.stderr.join("\n")).not.toMatch(/someone|s3cret/);
     expect(run.guard.filter((line) => line.startsWith("connect "))).toEqual([]);
+  }, 30_000);
+
+  // Every hop is routed by its own address, whichever kind of proxy the launcher goes through itself.
+  describe.each([
+    ["an HTTP proxy under an older Node", async (target: Registry) => {
+      const proxy = await httpProxy(target);
+      return { address: `http://127.0.0.1:${proxy.port}`, port: proxy.port, names: () => proxy.connects.map((line) => line.split(" ")[1]), extra: { ALL_PROXY: "", GUARD_NODE: "22.20.0" } };
+    }],
+    ["a SOCKS5 proxy", async (target: Registry) => {
+      const proxy = await socks(target);
+      return { address: `socks5://127.0.0.1:${proxy.port}`, port: proxy.port, names: () => proxy.connects.map(({ host, port }) => `${host}:${port}`), extra: {} };
+    }],
+  ])("with %s", (_, start) => {
+    it("goes directly to a host on the bypass list a proxied host redirects to", async () => {
+      let published: Registry;
+      const direct = await reachableDirectly(() => published);
+      published = publishedOn("registry.npmjs.org", "9.9.9", { movedTo: `https://${direct}/fake/-/fake-9.9.9.tgz` });
+      const proxy = await start(published);
+      const run = await launchThrough(proxy.address, { ...proxy.extra, GUARD_ALLOWED: `127.0.0.1:${proxy.port},${direct}` });
+      expect(run.stderr).toEqual([]);
+      expect(run.stdout).toBe("ran 9.9.9 sync\n");
+      expect(proxy.names()).toEqual(["registry.npmjs.org:443", "registry.npmjs.org:443"]);
+      expect(published.seen.at(-1)).toBe(`https ${direct} /fake/-/fake-9.9.9.tgz`);
+      expect(run.guard.filter((line) => line.startsWith("connect "))).toEqual([
+        `connect 127.0.0.1:${proxy.port}`, `connect 127.0.0.1:${proxy.port}`, `connect ${direct}`,
+      ]);
+    }, 30_000);
+
+    it("goes through the proxy to a host off the list a bypassed host redirects to, never directly", async () => {
+      let published: Registry;
+      const direct = await reachableDirectly(() => published);
+      writeFileSync(join(home, ".npmrc"), `registry=https://${direct}\n`);
+      published = publishedOn(direct, "9.9.9", { movedTo: "https://registry.npmmirror.com/fake/-/fake-9.9.9.tgz" });
+      const proxy = await start(published);
+      const run = await launchThrough(proxy.address, { ...proxy.extra, GUARD_ALLOWED: `127.0.0.1:${proxy.port},${direct}` });
+      expect(run.stderr).toEqual([]);
+      expect(run.stdout).toBe("ran 9.9.9 sync\n");
+      expect(proxy.names()).toEqual(["registry.npmmirror.com:443"]);
+      expect(published.seen).toEqual([
+        `https ${direct} /@vibe-cafe/vibe-usage/latest`,
+        `https ${direct} /fake/-/moved.tgz`,
+        "https registry.npmmirror.com /fake/-/fake-9.9.9.tgz",
+      ]);
+      expect(run.guard.filter((line) => line.startsWith("refused ") || HOSTS.some((host) => line.includes(host)))).toEqual([]);
+    }, 30_000);
+  });
+
+  it("goes through the http proxy when an https host redirects to http", async () => {
+    const published = publishedOn("registry.npmjs.org", "9.9.9", { movedTo: "http://registry.npmjs.org/fake/-/fake-9.9.9.tgz" });
+    const [forHttps, forHttp] = [await httpProxy(published), await httpProxy(published)];
+    const run = await launchOldNode(`http://127.0.0.1:${forHttps.port}`, {
+      HTTP_PROXY: `http://127.0.0.1:${forHttp.port}`,
+      GUARD_ALLOWED: `127.0.0.1:${forHttps.port},127.0.0.1:${forHttp.port}`,
+    });
+    expect(run.stderr).toEqual([]);
+    expect(run.stdout).toBe("ran 9.9.9 sync\n");
+    expect(forHttps.connects).toEqual(Array(2).fill("CONNECT registry.npmjs.org:443 HTTP/1.1"));
+    expect(forHttp.connects).toEqual(["CONNECT registry.npmjs.org:80 HTTP/1.1"]);
+    expect(run.guard.filter((line) => line.startsWith("refused "))).toEqual([]);
+  }, 30_000);
+
+  it.each([
+    ["the https:// proxy", untrusted, tls],
+    ["the registry behind the proxy", tls, untrusted],
+  ])("does not accept a certificate it does not trust from %s", async (_, ofProxy, ofRegistry) => {
+    cache({ "1.0.0": {} });
+    const published = publishedOn("registry.npmjs.org", "9.9.9", { certificate: ofRegistry });
+    const proxy = await httpProxy(published, { secure: ofProxy });
+    const run = await launchOldNode(`https://localhost:${proxy.port}`);
+    expect(run.stdout).toBe("ran 1.0.0 sync\n");
+    expect(run.stderr[0]).toMatch(new RegExp(`^${NOTICE} stage=network; .*certificate`));
+    expect(published.seen).toEqual([]);
+    onlyThroughProxy(run.guard, proxy.port, { reached: true, host: "localhost" });
+  }, 30_000);
+
+  it("reads a CONNECT reply that arrives in two parts", async () => {
+    const proxy = await httpProxy(publishedOn("registry.npmjs.org", "9.9.9"), { split: true });
+    const run = await launchOldNode(`http://127.0.0.1:${proxy.port}`);
+    expect(run.stderr).toEqual([]);
+    expect(run.stdout).toBe("ran 9.9.9 sync\n");
+    onlyThroughProxy(run.guard, proxy.port, { reached: true });
+  }, 30_000);
+
+  it("names an IPv6 registry to an HTTP proxy in brackets", async () => {
+    writeFileSync(join(home, ".npmrc"), "registry=https://[2001:db8::1]\n");
+    cache({ "1.0.0": {} });
+    const proxy = await httpProxy(null, { answer: "HTTP/1.1 502 Bad Gateway\r\n\r\n" });
+    const run = await launchOldNode(`http://127.0.0.1:${proxy.port}`);
+    expect(run.stdout).toBe("ran 1.0.0 sync\n");
+    expect(proxy.connects).toEqual(["CONNECT [2001:db8::1]:443 HTTP/1.1"]);
+    expect(proxy.hosts).toEqual(["[2001:db8::1]:443"]);
+    onlyThroughProxy(run.guard, proxy.port, { reached: true });
   }, 30_000);
 });

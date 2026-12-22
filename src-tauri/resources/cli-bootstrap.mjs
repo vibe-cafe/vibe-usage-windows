@@ -35,9 +35,11 @@
  * HTTP proxy comes with `NODE_USE_ENV_PROXY=1`, and `fetch` follows it where
  * the runtime knows that switch (`fetchFollowsHttpProxy()`). An older system
  * Node ignores the switch, and a SOCKS proxy cannot be followed by `fetch`:
- * both would connect directly. In those cases the launcher goes through the
- * proxy itself (`proxyGet()`): an HTTP or SOCKS5 CONNECT with the host's name
- * (resolved by the proxy, never here), TLS on top for https. A proxy it
+ * both would connect directly. In those cases the launcher routes each
+ * request itself (`routedGet()`), every redirect again by its own address:
+ * through its proxy with an HTTP or SOCKS5 CONNECT that names the host
+ * (resolved by the proxy, never here), TLS on top for https; directly only to
+ * a host on the bypass list or with no proxy set for its scheme. A proxy it
  * cannot follow (SOCKS4, an address that does not parse, any SOCKS under
  * Bun), an unreachable proxy, a refusal or a failed handshake is a network
  * failure, never a direct connection (SOCKS: vibe-usage-windows#207; HTTP on
@@ -271,24 +273,34 @@ function fetchFollowsHttpProxy() {
   return major > 24 || (major === 24 && minor >= 5) || (major === 22 && minor >= 21);
 }
 
+/**
+ * The proxy set for `protocol`, or ''. It is picked the way the CLI picks it:
+ * for https `https_proxy`, `HTTPS_PROXY`, `all_proxy`, `ALL_PROXY`, then
+ * `http_proxy`, `HTTP_PROXY`; for http the http ones and `ALL_PROXY`.
+ */
+function proxyValue(protocol) {
+  return firstSet(protocol === 'https:'
+    ? ['https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY', 'http_proxy', 'HTTP_PROXY']
+    : ['http_proxy', 'HTTP_PROXY', 'all_proxy', 'ALL_PROXY']);
+}
+
+/** Whether `fetch` would not follow the proxy `value`, so the launcher has to. */
+function leftToLauncher(value) {
+  return value !== '' && (/^socks/i.test(value) || !fetchFollowsHttpProxy());
+}
+
 const PROXY_PORTS = { http: 80, https: 443, socks5: 1080, socks5h: 1080 };
 
 /**
  * The proxy the launcher has to go through itself for `url`, or `null` to
- * fetch as before: no proxy, an HTTP proxy `fetch` follows, or a host on the
- * bypass list. The proxy is picked the way the CLI picks it: for https
- * `https_proxy`, `HTTPS_PROXY`, `all_proxy`, `ALL_PROXY`, then `http_proxy`,
- * `HTTP_PROXY`; for http the http ones and `ALL_PROXY`. A value without a
- * scheme is an HTTP proxy. Anything but HTTP and SOCKS5 throws: it is not
- * followed, and nothing goes direct either. The messages never quote the
- * address, which can hold a password.
+ * leave it to `fetch`: no proxy, an HTTP proxy `fetch` follows, or a host on
+ * the bypass list. A value without a scheme is an HTTP proxy. Anything but
+ * HTTP and SOCKS5 throws: it is not followed, and nothing goes direct either.
+ * The messages never quote the address, which can hold a password.
  */
 function proxyFor(url) {
-  const names = url.protocol === 'https:'
-    ? ['https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY', 'http_proxy', 'HTTP_PROXY']
-    : ['http_proxy', 'HTTP_PROXY', 'all_proxy', 'ALL_PROXY'];
-  const value = firstSet(names);
-  if (!value || bypassed(url) || (!/^socks/i.test(value) && fetchFollowsHttpProxy())) return null;
+  const value = proxyValue(url.protocol);
+  if (!leftToLauncher(value) || bypassed(url)) return null;
   let proxy;
   try {
     proxy = new URL(value.includes('://') ? value : `http://${value}`);
@@ -296,7 +308,7 @@ function proxyFor(url) {
     throw new Error('the proxy address does not parse; not sent, to avoid a direct connection');
   }
   const scheme = proxy.protocol.replace(/:$/, '');
-  if (!PROXY_PORTS[scheme] || !proxy.hostname) {
+  if (!Object.hasOwn(PROXY_PORTS, scheme) || !proxy.hostname) {
     throw new Error(`cannot follow the ${scheme} proxy (only HTTP and SOCKS5); not sent, to avoid a direct connection`);
   }
   // The macOS app runs this same file under Bun when it finds no Node.js;
@@ -354,9 +366,10 @@ function proxyConnect(proxy, host, port, track) {
       resolve(socket);
     };
     const sendHttpConnect = () => {
+      const authority = `${net.isIPv6(host) ? `[${host}]` : host}:${port}`;
       const credentials = Buffer.from(`${proxy.username}:${proxy.password}`).toString('base64');
       const authorization = proxy.username ? `Proxy-Authorization: Basic ${credentials}\r\n` : '';
-      socket.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n${authorization}\r\n`);
+      socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n${authorization}\r\n`);
     };
     const sendConnect = () => {
       // The host's name, resolved by the proxy (ATYP 3); an IPv4 address as one.
@@ -450,7 +463,7 @@ function proxyRequest(target, proxy, ms) {
     const timer = setTimeout(() => {
       current?.destroy();
       reject(Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' }));
-    }, Math.max(ms, 0));
+    }, ms);
     const settle = (fn, value) => {
       clearTimeout(timer);
       fn(value);
@@ -490,42 +503,48 @@ const REDIRECTS = new Set([301, 302, 303, 307, 308]);
 const MAX_REDIRECTS = 3;
 
 /**
- * GET `url` through `proxy`, following up to three redirects (each through the
- * proxy too), within `timeoutMs` in all; a `Response` like `fetch` gives.
+ * GET `url`, following up to three redirects, within `timeoutMs` in all. Each
+ * hop goes where its own address says: through its proxy, or by `fetch`, which
+ * is not let follow a redirect to a host it would then reach directly.
  */
-async function proxyGet(url, proxy, timeoutMs) {
+async function routedGet(url, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   let target = new URL(url);
   for (let hop = 0; ; hop++) {
-    const { status, headers, body } = await proxyRequest(target, proxy, deadline - Date.now());
-    if (!REDIRECTS.has(status) || !headers.location) return new Response([204, 205, 304].includes(status) ? null : body, { status });
+    const proxy = proxyFor(target);
+    const left = Math.max(deadline - Date.now(), 0);
+    let response, location;
+    if (proxy) {
+      const { status, headers, body } = await proxyRequest(target, proxy, left);
+      response = new Response([204, 205, 304].includes(status) ? null : body, { status });
+      location = headers.location;
+    } else {
+      response = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(left) });
+      location = response.headers.get('location');
+    }
+    if (!REDIRECTS.has(response.status) || !location) return response;
     if (hop === MAX_REDIRECTS) throw new Error(`too many redirects for ${url}`);
-    target = new URL(headers.location, target);
+    target = new URL(location, target);
     if (target.protocol !== 'https:' && target.protocol !== 'http:') throw new Error(`redirected to ${target.protocol} for ${url}`);
   }
 }
 
 /**
- * `fetch`, or through the proxy itself when `fetch` would not follow the one
- * for `url` (`proxyFor()`). A failure on that path reads like `fetch`'s own
- * (`fetch failed: …`, the cause kept; a timeout stays a `TimeoutError`), so
- * the apps file it under network problems as they do a blocked registry.
+ * `fetch`, or `routedGet()` when a proxy is set that `fetch` would not follow.
+ * A failure there reads like `fetch`'s own (`fetch failed: …`, the cause kept;
+ * a timeout stays a `TimeoutError`), so the apps file it under network
+ * problems as they do a blocked registry.
  */
 async function get(url, timeoutMs) {
-  let target;
-  try {
-    target = new URL(url);
-  } catch {
+  if (!['https:', 'http:'].some(protocol => leftToLauncher(proxyValue(protocol)))) {
     return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
   }
   try {
-    const proxy = proxyFor(target);
-    if (proxy) return await proxyGet(url, proxy, timeoutMs);
+    return await routedGet(url, timeoutMs);
   } catch (err) {
-    if (err?.name === 'TimeoutError') throw err;
+    if (err?.name === 'TimeoutError' || err?.message === 'fetch failed') throw err;
     throw new TypeError(`fetch failed: ${err?.message || err}`, { cause: err });
   }
-  return fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
 }
 
 /** Anything thrown here without a `stage` is a network failure. */
