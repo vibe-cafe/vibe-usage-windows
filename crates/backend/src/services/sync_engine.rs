@@ -71,7 +71,33 @@ pub fn node_for_statusline(app: &Backend) -> PathBuf {
     }
 }
 
-fn cli_command(app: &Backend, args: &[&str]) -> Result<tokio::process::Command, String> {
+/// The proxy variables one CLI run was started with, kept to explain its
+/// failure: which hosts it could only reach through the closed local port
+/// (`system_proxy::fails_closed`).
+pub(super) struct CliRoute {
+    variables: Vec<(&'static str, String)>,
+    /// The npm registry the launcher downloads the CLI from.
+    registry: String,
+    /// The server the CLI uploads to.
+    server: String,
+}
+
+impl CliRoute {
+    pub(super) fn closes(&self, host: &str) -> bool {
+        let value = |name: &str| self.variables.iter().find(|(key, _)| *key == name).map(|(_, value)| value.clone());
+        crate::system_proxy::fails_closed(&value, host)
+    }
+
+    pub(super) fn closes_registry(&self) -> bool {
+        self.closes(&self.registry)
+    }
+
+    fn closes_server(&self) -> bool {
+        self.closes(&self.server)
+    }
+}
+
+fn cli_command(app: &Backend, args: &[&str]) -> Result<(tokio::process::Command, CliRoute), String> {
     let cli = cli_entry(app).ok_or("未找到 CLI 启动脚本资源")?;
     let rt = detect_runtime(app).ok_or("未检测到可用的 Node.js 运行时，请安装 Node.js 22+")?;
     let cli_dir = cli.parent().ok_or("CLI 启动脚本路径无效")?;
@@ -115,14 +141,21 @@ fn cli_command(app: &Backend, args: &[&str]) -> Result<tokio::process::Command, 
     // The system proxy (manual list, per-protocol entries, PAC evaluated by
     // WinHTTP), read now for the hosts the CLI reaches (`system_proxy`).
     let lookup = |name: &str| std::env::var(name).ok();
-    let routes = if crate::system_proxy::has_own_proxy(&lookup) {
-        Vec::new()
+    let api_url = app.ctx().config.load_api_url();
+    let (routes, registry) = if crate::system_proxy::has_own_proxy(&lookup) {
+        (Vec::new(), None)
     } else {
         let npmrc = dirs::home_dir().and_then(|home| std::fs::read_to_string(home.join(".npmrc")).ok());
-        let api_url = app.ctx().config.load_api_url();
-        crate::system_proxy::live_routes(&crate::system_proxy::cli_urls(npmrc.as_deref(), Some(&api_url)))
+        let urls = crate::system_proxy::cli_urls(npmrc.as_deref(), Some(&api_url));
+        (crate::system_proxy::live_routes(&urls), crate::system_proxy::launcher_registry(npmrc.as_deref()))
     };
-    for (name, value) in crate::system_proxy::proxy_variables(&routes, &lookup, true, true) {
+    let host = |url: Option<url::Url>| url.and_then(|url| url.host_str().map(str::to_string));
+    let route = CliRoute {
+        variables: crate::system_proxy::proxy_variables(&routes, &lookup, true, true),
+        registry: host(registry).unwrap_or_else(|| crate::system_proxy::NPM_REGISTRY.into()),
+        server: host(url::Url::parse(&api_url).ok()).unwrap_or_default(),
+    };
+    for (name, value) in &route.variables {
         cmd.env(name, value);
     }
     // The egress-check settings, for the reads the CLI makes itself
@@ -132,11 +165,11 @@ fn cli_command(app: &Backend, args: &[&str]) -> Result<tokio::process::Command, 
         cmd.env(name, value);
     }
     process_utils::hide_tokio_command_window(&mut cmd);
-    Ok(cmd)
+    Ok((cmd, route))
 }
 
 /// Resolve the runtime and route before the quota bridge picks the products.
-pub(super) fn quota_command(app: &Backend) -> Result<tokio::process::Command, String> {
+pub(super) fn quota_command(app: &Backend) -> Result<(tokio::process::Command, CliRoute), String> {
     cli_command(app, &["quota", "fetch"])
 }
 
@@ -144,20 +177,20 @@ pub(super) fn quota_command(app: &Backend) -> Result<tokio::process::Command, St
 /// directories, surface and proxy as a sync. What they print is the sign-in
 /// itself, so callers never log it.
 pub(super) fn cursor_login_command(app: &Backend, args: &[&str]) -> Result<tokio::process::Command, String> {
-    cli_command(app, args)
+    cli_command(app, args).map(|(command, _)| command)
 }
 
 /// `doctor --json` for 「复制诊断信息」, with the same runtime, directories,
 /// surface and proxy as a sync (`services::cli_doctor`).
 pub(super) fn doctor_command(app: &Backend) -> Result<tokio::process::Command, String> {
-    cli_command(app, &["doctor", "--json"])
+    cli_command(app, &["doctor", "--json"]).map(|(command, _)| command)
 }
 
 /// Run a short config command against the same bundled CLI and config directory
 /// used by sync.
 pub async fn run_config_command(app: &Backend, args: &[&str]) -> Result<String, String> {
     app.ctx().wait_launch_network().await;
-    let output = tokio::time::timeout(Duration::from_secs(30), crate::process_lifecycle::output(&mut cli_command(app, args)?))
+    let output = tokio::time::timeout(Duration::from_secs(30), crate::process_lifecycle::output(&mut cli_command(app, args)?.0))
         .await
         .map_err(|_| "CLI 配置操作超时".to_string())?
         .map_err(|e| format!("CLI 配置操作失败: {e}"))?;
@@ -249,6 +282,7 @@ async fn run_sync_once(app: Backend) {
     set_state(&app, |s| {
         s.status = SyncStatus::Syncing;
         s.message = None;
+        s.paused = false;
     });
     // A login launch: no sync, manual ones included, before the user's proxy
     // is up (`AppCtx::wait_launch_network`). A reset or relink meanwhile
@@ -318,6 +352,7 @@ async fn run_sync_once(app: Backend) {
             set_state(&app, |s| {
                 s.status = SyncStatus::Error;
                 s.message = Some(message);
+                s.paused = run.paused;
             });
         }
     }
@@ -331,6 +366,9 @@ pub(crate) struct CliRun {
     pub(crate) reason: Option<SyncReason>,
     /// The launcher ran a cached CLI because `latest` was out of reach.
     pub(crate) cli_fallback: Option<LauncherStage>,
+    /// Failed only because the system proxy could not be worked out
+    /// (`held_by_proxy`); `message` says so.
+    pub(crate) paused: bool,
 }
 
 impl CliRun {
@@ -340,7 +378,15 @@ impl CliRun {
             outcome,
             reason,
             cli_fallback: None,
+            paused: false,
         }
+    }
+
+    /// The history keeps what the run itself reported; only the shown line
+    /// names the proxy.
+    fn paused(outcome: SyncOutcome, reason: Option<SyncReason>) -> Self {
+        let message = format!("{}，已暂停同步", crate::system_proxy::UNRESOLVED_TEXT);
+        Self { paused: true, ..Self::failed(message, outcome, reason) }
     }
 }
 
@@ -356,8 +402,8 @@ pub(crate) async fn run_cli_sync(app: &Backend) -> CliRun {
     // The app's own Cursor sign-in goes on stdin, renewed first when due --
     // before the command reads the proxy, as a renewal may take a minute.
     let cursor = crate::services::cursor_login::for_cli(app, || true).await;
-    let mut cmd = match cli_command(app, &["sync"]) {
-        Ok(cmd) => cmd,
+    let (mut cmd, route) = match cli_command(app, &["sync"]) {
+        Ok(started) => started,
         Err(e) => {
             return CliRun::failed(
                 format!("同步失败: {e}"),
@@ -400,6 +446,9 @@ pub(crate) async fn run_cli_sync(app: &Backend) -> CliRun {
         _ = tokio::time::sleep(SYNC_TIMEOUT) => {
             process_utils::kill_child_tree(&mut child);
             write_timeout_log(app);
+            if route.closes_server() {
+                return CliRun::paused(SyncOutcome::TimedOut, None);
+            }
             return CliRun::failed("同步超时".into(), SyncOutcome::TimedOut, None);
         }
     };
@@ -448,19 +497,45 @@ pub(crate) async fn run_cli_sync(app: &Backend) -> CliRun {
             outcome: SyncOutcome::Success,
             reason: None,
             cli_fallback,
+            paused: false,
         };
     }
     // The line the status bar shows is the run's final error; the history
     // classifies that line only, never a tool warning printed earlier.
     let line = extract_error_line(if stderr.is_empty() { &stdout } else { &stderr });
     let (outcome, reason) = sync_history::classify_exit(status.code(), &stderr, &line);
-    let all = format!("{stdout}\n{stderr}");
-    let message = failure_message(&reason, &line, &all);
-    CliRun {
-        cli_fallback,
-        ..CliRun::failed(message, outcome, Some(reason))
+    let run = if held_by_proxy(&route, &reason, &line) {
+        CliRun::paused(outcome, Some(reason))
+    } else {
+        let all = format!("{stdout}\n{stderr}");
+        CliRun::failed(failure_message(&reason, &line, &all), outcome, Some(reason))
+    };
+    CliRun { cli_fallback, ..run }
+}
+
+/// Whether a failed run failed because the app had no route to give it: the
+/// host it could not reach is one this run only had the closed local port for,
+/// and the failure is that of a request without an answer. Everything else (a
+/// crash, a rejected key, a server's error) keeps its own line.
+fn held_by_proxy(route: &CliRoute, reason: &SyncReason, final_line: &str) -> bool {
+    match reason {
+        SyncReason::Launcher { stage: LauncherStage::Network } => route.closes_registry(),
+        SyncReason::CliExit { .. } => {
+            route.closes_server()
+                && (final_line.contains(SETTINGS_UNREAD)
+                    || final_line.contains(REQUEST_TIMED_OUT)
+                    // Codex waits for the server's answer to the settings request.
+                    || final_line.contains(CODEX_HELD)
+                    || NETWORK_MARKERS.iter().any(|marker| final_line.contains(marker)))
+        }
+        _ => false,
     }
 }
+
+/// Fixed parts of the CLI's own failure lines (`src/sync.js`, `src/api.js`).
+const SETTINGS_UNREAD: &str = "暂时无法读取上传设置";
+const REQUEST_TIMED_OUT: &str = "Request timed out";
+const CODEX_HELD: &str = "Codex 本次未上传";
 
 /// Markers of a request that never reached the sync server (Node's error
 /// codes and messages), read from the run's final error line only: an earlier
@@ -503,7 +578,7 @@ fn failure_message(reason: &SyncReason, final_line: &str, output: &str) -> Strin
     let partial = final_line.contains("部分完成");
     let head = if partial { "同步部分完成" } else { "同步失败" };
     // The CLI held Codex back (its closing line, `CODEX_ULTRAFAST_HOLD_FAILURE`).
-    if final_line.contains("Codex 本次未上传") {
+    if final_line.contains(CODEX_HELD) {
         let head = if partial { head } else { "同步未完成" };
         return format!("{head}: Codex 本次未上传，下次同步自动补传");
     }
@@ -539,9 +614,9 @@ fn cli_exit_detail(exit_code: i32, final_line: &str, output: &str) -> String {
     if output.contains("RangeError: Invalid string length") || output.contains("node:internal/readline")
     {
         "CLI 读取本机历史记录时崩溃".into()
-    } else if final_line.contains("暂时无法读取上传设置") {
+    } else if final_line.contains(SETTINGS_UNREAD) {
         "暂时读不到上传设置，未上传数据，请稍后重试".into()
-    } else if final_line.contains("Request timed out") {
+    } else if final_line.contains(REQUEST_TIMED_OUT) {
         "连接同步服务器超时".into()
     } else if final_line.contains("Invalid JSON response") {
         "服务器返回了无法识别的数据".into()
@@ -697,8 +772,8 @@ fn append_sync_log(app: &Backend, entry: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{extract_error_line, failure_message, read_both, run_with_follow_up, timeout_entry};
-    use crate::services::sync_history::{classify_exit, LauncherStage, SyncReason};
+    use super::{extract_error_line, failure_message, held_by_proxy, read_both, run_with_follow_up, timeout_entry, CliRoute, CliRun};
+    use crate::services::sync_history::{classify_exit, LauncherStage, SyncOutcome, SyncReason};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Arc;
     use tokio::sync::{Mutex, Notify};
@@ -979,5 +1054,52 @@ mod tests {
             failure_message(&SyncReason::WaitFailed, "", ""),
             "同步失败: 同步工具异常退出"
         );
+    }
+
+    /// Whether a run that exited 1 with this stderr is shown as paused for the
+    /// proxy, given the hosts a PAC sends direct (`None`: no PAC trouble).
+    fn paused(direct: Option<&str>, stderr: &str) -> bool {
+        let variables = match direct {
+            Some(hosts) => vec![("HTTPS_PROXY", crate::system_proxy::FAIL_CLOSED_PROXY.to_string()), ("NO_PROXY", hosts.to_string())],
+            None => vec![("HTTPS_PROXY", "http://127.0.0.1:7890".to_string())],
+        };
+        let route = CliRoute { variables, registry: "registry.npmjs.org".into(), server: "vibefriends.com".into() };
+        let line = extract_error_line(stderr);
+        let (_, reason) = classify_exit(Some(1), stderr, &line);
+        held_by_proxy(&route, &reason, &line)
+    }
+
+    #[test]
+    fn a_sync_without_a_route_is_paused_and_other_failures_keep_their_line() {
+        let unsent = [
+            "✗ 暂时无法读取上传设置，本次同步已安全取消（未上传数据）。请稍后重试。",
+            "✗ 同步失败: connect ECONNREFUSED 127.0.0.1:1",
+            "✗ 同步失败: fetch failed",
+            "✗ 同步失败: Request timed out (60s)",
+            "✗ 同步未完成: Codex 本次未上传：服务端暂时没有答复这台设备的 Ultrafast 档位起点，其他工具已正常同步，下次同步自动补传。",
+        ];
+        for stderr in unsent {
+            assert!(paused(Some("localhost"), stderr), "{stderr}");
+            // The proxy was read (it may be off), or the server is sent direct.
+            assert!(!paused(None, stderr), "{stderr}");
+            assert!(!paused(Some("localhost,vibefriends.com"), stderr), "{stderr}");
+        }
+        for stderr in [
+            "✗ API Key 无效，请运行 `npx @vibe-cafe/vibe-usage init` 重新配置。",
+            "✗ 同步失败: HTTP 502: <html>Bad gateway</html>",
+            "file:///x/parser.js:10\nRangeError: Invalid string length\n    at JSON.stringify (<anonymous>)\nNode.js v22.23.1",
+            "✗ 同步失败: Cannot read properties of undefined (reading 'x')",
+        ] {
+            assert!(!paused(Some("localhost"), stderr), "{stderr}");
+        }
+        // No CLI on this computer yet, and no route to npm.
+        let launcher = "vibe-usage launcher: could not resolve @latest\nTypeError: fetch failed";
+        assert!(paused(Some("localhost"), launcher));
+        assert!(!paused(Some("localhost,registry.npmjs.org"), launcher));
+        assert!(!paused(None, launcher));
+
+        let run = CliRun::paused(SyncOutcome::Failed, Some(SyncReason::CliExit { exit_code: 1 }));
+        assert!(run.paused);
+        assert_eq!(run.message.unwrap_err(), "系统代理没响应，已暂停同步");
     }
 }

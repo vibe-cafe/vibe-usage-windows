@@ -153,7 +153,8 @@ impl SnapshotCache {
             if let Some(reason) = previous.and_then(|s| s.live_failure) {
                 return Some(ProviderRateLimit::failed(
                     RateLimitProvider::Codex,
-                    RateLimitStatus::RetryableError,
+                    // Nothing to retry on a pause (the numbers it kept expired).
+                    if reason.is_pause() { RateLimitStatus::NoData } else { RateLimitStatus::RetryableError },
                     Some(RateLimitSource::Live),
                     reason,
                 ));

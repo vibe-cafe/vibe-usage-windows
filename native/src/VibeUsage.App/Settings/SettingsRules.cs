@@ -182,7 +182,8 @@ public static class SettingsRules
     }
 
     private static bool IsNetworkPause(D.Failure f) =>
-        f is D.Failure.EgressRegionUnsupported or D.Failure.EgressUnconfirmed or D.Failure.ProxyNotDetected or D.Failure.ProxyUnsupported;
+        f is D.Failure.EgressRegionUnsupported or D.Failure.EgressUnconfirmed or D.Failure.ProxyNotDetected
+            or D.Failure.ProxyUnsupported or D.Failure.ProxyUnresolved;
 
     /// <summary>
     /// The 状态 column (Mac <c>SettingsQuotaStatus.status</c>): what is
@@ -249,7 +250,8 @@ public static class SettingsRules
         D.Failure.ProgramNotFound or D.Failure.ClaudeBinaryNotFound => "未安装",
         D.Failure.ProgramOutdated => "需升级",
         D.Failure.ClaudeBlockedByPolicy => "已禁止",
-        D.Failure.EgressRegionUnsupported or D.Failure.EgressUnconfirmed or D.Failure.ProxyNotDetected or D.Failure.ProxyUnsupported => "已暂停",
+        D.Failure.EgressRegionUnsupported or D.Failure.EgressUnconfirmed or D.Failure.ProxyNotDetected
+            or D.Failure.ProxyUnsupported or D.Failure.ProxyUnresolved => "已暂停",
         D.Failure.ClaudeTimedOut or D.Failure.CliTimedOut or D.Failure.EndpointTimedOut => "超时",
         D.Failure.EndpointUnreachable => "连不上",
         D.Failure.EndpointHttpStatus => "接口报错",
@@ -338,13 +340,15 @@ public static class SettingsRules
         return state.Status switch
         {
             "syncing" => new(null, "同步中…", Spinning: true),
+            // Amber, as 「已暂停」 in 订阅配额: it waits for the proxy, nothing broke.
+            "error" when state.Paused => new(StatusKind.Warning, state.Message is { Length: > 0 } p ? p : "已暂停"),
             "error" => new(StatusKind.Error, state.Message is { Length: > 0 } m ? m : "同步失败"),
             _ => lastSync is { } last ? new(StatusKind.Ok, "正常 · " + SyncLabel.Relative(last, now)) : new(StatusKind.Ok, "正常"),
         };
     }
 
-    /// <summary>Red after a failed sync while an account is linked; nothing otherwise (Mac <c>sidebarDot</c>).</summary>
-    public static bool SidebarDot(SyncState state, bool configured) => configured && state.Status == "error";
+    /// <summary>Red after a failed sync while an account is linked; nothing otherwise, a pause included (Mac <c>sidebarDot</c>).</summary>
+    public static bool SidebarDot(SyncState state, bool configured) => configured && state is { Status: "error", Paused: false };
 
     /// <summary>One bar per recorded sync, oldest on the left; true is a success. The backend keeps the newest ten, newest first.</summary>
     public static bool[] Bars(IReadOnlyList<SyncRecord> records) =>

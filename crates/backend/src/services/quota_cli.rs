@@ -1,6 +1,7 @@
 //! Typed, JSON-only bridge to the vendored CLI subscription quota contract.
 
 use crate::services::cursor_login::{self, AfterRejection, Handover};
+use crate::services::sync_history::{launcher_failure, LauncherStage};
 use crate::services::{rate_limits, sync_engine, test_diagnostics, zcode_credentials};
 use chrono::DateTime;
 use serde::Deserialize;
@@ -28,6 +29,8 @@ pub enum FetchError {
     UnsupportedSchema,
     UnknownProduct,
     ProductMismatch,
+    /// The whole call failed for want of a route (`route_failure`).
+    ProxyUnresolved,
 }
 
 impl FetchError {
@@ -42,6 +45,7 @@ impl FetchError {
             Self::UnsupportedSchema => "unsupported_schema",
             Self::UnknownProduct => "unknown_product",
             Self::ProductMismatch => "quota_product_mismatch",
+            Self::ProxyUnresolved => "proxy_unresolved",
         }
     }
 
@@ -56,6 +60,7 @@ impl FetchError {
             Self::InvalidJson | Self::UnknownProduct => RateLimitLiveFailure::CliUnrecognizedOutput,
             Self::UnsupportedSchema => RateLimitLiveFailure::CliSchemaMismatch,
             Self::ProductMismatch => RateLimitLiveFailure::CliNoResult,
+            Self::ProxyUnresolved => RateLimitLiveFailure::ProxyUnresolved,
         }
     }
 
@@ -63,7 +68,7 @@ impl FetchError {
     pub fn snapshot(self, provider: RateLimitProvider) -> ProviderRateLimit {
         ProviderRateLimit::failed(
             provider,
-            RateLimitStatus::RetryableError,
+            if self == Self::ProxyUnresolved { RateLimitStatus::NoData } else { RateLimitStatus::RetryableError },
             Some(RateLimitSource::Live),
             self.live_failure(),
         )
@@ -82,6 +87,7 @@ impl std::fmt::Display for FetchError {
             Self::UnsupportedSchema => "本地配额协议版本不兼容",
             Self::UnknownProduct => "本地配额返回了未知产品",
             Self::ProductMismatch => "本地配额返回的产品与请求不一致",
+            Self::ProxyUnresolved => crate::system_proxy::UNRESOLVED_TEXT,
         })
     }
 }
@@ -282,7 +288,7 @@ async fn run(
         CursorInput::Pick => cursor_login::for_cli(app, cursor_pending).await,
         CursorInput::Given(handover) => Some(handover.clone()),
     };
-    let mut command = sync_engine::quota_command(app).map_err(|_| FetchError::RuntimeUnavailable)?;
+    let (mut command, route) = sync_engine::quota_command(app).map_err(|_| FetchError::RuntimeUnavailable)?;
     // The renewal and PAC lookup can both take time. Check the sign-in and
     // selection after them, before handing any products or secrets to the CLI.
     let cursor = if providers.contains(&RateLimitProvider::Cursor) && cursor_pending() {
@@ -316,13 +322,63 @@ async fn run(
             tokio::time::timeout(TIMEOUT, crate::process_lifecycle::output_with_input(&mut command, &handover.input)).await
         }
         None => tokio::time::timeout(TIMEOUT, crate::process_lifecycle::output(&mut command)).await,
-    }
-    .map_err(|_| FetchError::Timeout)?
-    .map_err(|_| FetchError::Launch)?;
+    };
+    let closed = |provider| vendor_closed(provider, region, &|host| route.closes(host));
+    let output = match output {
+        Ok(output) => output.map_err(|_| FetchError::Launch)?,
+        // Cut off while every product waited on the closed port.
+        Err(_) if providers.iter().all(|provider| closed(*provider)) => return Err(FetchError::ProxyUnresolved),
+        Err(_) => return Err(FetchError::Timeout),
+    };
     if !output.status.success() {
-        return Err(FetchError::ProcessFailure);
+        // The launcher had no CLI yet and no route to the npm registry.
+        let unreached = launcher_failure(&String::from_utf8_lossy(&output.stderr)) == Some(LauncherStage::Network);
+        return Err(if unreached && route.closes_registry() { FetchError::ProxyUnresolved } else { FetchError::ProcessFailure });
     }
-    Ok((decode(&output.stdout, &providers)?, cursor))
+    let answers = decode(&output.stdout, &providers)?
+        .into_iter()
+        .map(|answer| if closed(answer.provider) { without_route(answer) } else { answer })
+        .collect();
+    Ok((answers, cursor))
+}
+
+/// Whether this CLI run had only the closed local port to reach the product's
+/// vendor (`closes`, `sync_engine::CliRoute`): every host its read uses, so a
+/// PAC that answers for one of them leaves the CLI's own reason alone.
+fn vendor_closed(provider: RateLimitProvider, region: ZCodeQuotaRegion, closes: &impl Fn(&str) -> bool) -> bool {
+    let hosts: &[&str] = match provider {
+        RateLimitProvider::KimiCode => &["api.kimi.com", "auth.kimi.com"],
+        RateLimitProvider::ZCode => match region {
+            ZCodeQuotaRegion::BigModel => &["open.bigmodel.cn"],
+            ZCodeQuotaRegion::ZAi => &["api.z.ai"],
+        },
+        RateLimitProvider::OpenCodeGo => &["opencode.ai"],
+        RateLimitProvider::Cursor => &["cursor.com", "api2.cursor.sh"],
+        RateLimitProvider::Grok => &["cli-chat-proxy.grok.com", "auth.x.ai", "api.x.ai"],
+        RateLimitProvider::Antigravity => &["daily-cloudcode-pa.googleapis.com", "generativelanguage.googleapis.com"],
+        RateLimitProvider::Codex | RateLimitProvider::ClaudeCode => return false,
+    };
+    hosts.iter().all(|host| closes(host))
+}
+
+/// The answer of a product whose vendor had no route: a request that got no
+/// answer failed because of the system proxy, so the card pauses and keeps the
+/// numbers the CLI still has. Any other reason (a sign-in, a program, a
+/// record) stays the CLI's.
+fn without_route(mut answer: ProviderRateLimit) -> ProviderRateLimit {
+    use RateLimitLiveFailure::{EndpointTimedOut, EndpointUnreachable, LoginRefreshFailed, ProgramNoAnswer, ProxyUnresolved};
+    if matches!(
+        answer.live_failure,
+        Some(EndpointTimedOut | EndpointUnreachable | LoginRefreshFailed | ProgramNoAnswer)
+    ) {
+        answer.live_failure = Some(ProxyUnresolved);
+        // As the CLI's own pauses: no word on what the local record lacks.
+        answer.empty_reason = None;
+        if answer.status == RateLimitStatus::RetryableError {
+            answer.status = RateLimitStatus::NoData;
+        }
+    }
+    answer
 }
 
 fn isolate_credential_failure(
@@ -982,5 +1038,70 @@ mod tests {
             assert_eq!(snapshot.source, Some(RateLimitSource::Live));
             assert_eq!(snapshot.live_failure, Some(failure));
         }
+    }
+
+    #[test]
+    fn a_product_has_no_route_only_when_all_its_hosts_are_closed() {
+        use RateLimitProvider::*;
+        let region = ZCodeQuotaRegion::BigModel;
+        for provider in [KimiCode, ZCode, OpenCodeGo, Cursor, Grok, Antigravity] {
+            assert!(vendor_closed(provider, region, &|_| true));
+            assert!(!vendor_closed(provider, region, &|_| false));
+        }
+        // Hosts the app resolves for the CLI, or their answer would never count.
+        for provider in [KimiCode, ZCode, OpenCodeGo, Cursor, Grok, Antigravity] {
+            for region in [ZCodeQuotaRegion::BigModel, ZCodeQuotaRegion::ZAi] {
+                assert!(vendor_closed(provider, region, &|host| crate::system_proxy::CLI_HOSTS.contains(&host)));
+            }
+        }
+        let abroad = |host: &str| host != "open.bigmodel.cn" && host != "cursor.com";
+        assert!(!vendor_closed(ZCode, ZCodeQuotaRegion::BigModel, &abroad));
+        assert!(vendor_closed(ZCode, ZCodeQuotaRegion::ZAi, &abroad));
+        assert!(!vendor_closed(Cursor, region, &abroad));
+    }
+
+    #[test]
+    fn without_a_route_an_unanswered_request_becomes_a_pause() {
+        let answer = |fields: &str| {
+            let json = format!(
+                r#"{{"schemaVersion":1,"products":[{{"id":"grok","fetchedAt":"2026-12-22T00:00:00Z",{fields}}}]}}"#
+            );
+            without_route(decode(json.as_bytes(), &[RateLimitProvider::Grok]).unwrap().remove(0))
+        };
+        let paused = Some(RateLimitLiveFailure::ProxyUnresolved);
+        for reason in ["unreachable", "timedOut", "programNoAnswer", "loginRefreshFailed"] {
+            // Nothing to show: an empty card without a retry.
+            let empty = answer(&format!(r#""status":"retryable_error","source":"live","failureReason":"{reason}""#));
+            assert_eq!((empty.status, empty.live_failure), (RateLimitStatus::NoData, paused));
+            let log = answer(&format!(r#""status":"no_data","source":"local","emptyReason":"noLocalRecord","failureReason":"{reason}""#));
+            assert_eq!((log.status, log.live_failure, log.empty_reason), (RateLimitStatus::NoData, paused, None));
+            // The CLI's cached or local numbers stay, with where they came from.
+            for (source, kept) in [("cache", RateLimitSource::Cache), ("local", RateLimitSource::LocalLog)] {
+                let row = answer(&format!(
+                    r#""status":"ok","source":"{source}","meters":[{{"id":"m","label":"7d","utilization":30}}],"failureReason":"{reason}""#
+                ));
+                assert_eq!((row.status, row.live_failure, row.source), (RateLimitStatus::Ok, paused, Some(kept)));
+                assert_eq!(row.meters[0].utilization, 30.0);
+            }
+        }
+        // Reasons a missing route does not explain.
+        for (fields, status, reason) in [
+            (r#""status":"missing_credentials""#, RateLimitStatus::Unauthorized, Some(RateLimitLiveFailure::CredentialsNotFound)),
+            (
+                r#""status":"no_data","source":"local","emptyReason":"noLocalRecord","failureReason":"programNotFound""#,
+                RateLimitStatus::NoData,
+                Some(RateLimitLiveFailure::ProgramNotFound),
+            ),
+            (
+                r#""status":"retryable_error","failureReason":"localRecordUnreadable""#,
+                RateLimitStatus::RetryableError,
+                Some(RateLimitLiveFailure::LocalRecordUnreadable),
+            ),
+        ] {
+            let row = answer(fields);
+            assert_eq!((row.status, row.live_failure), (status, reason));
+        }
+        let live = answer(r#""status":"ok","source":"live","meters":[{"id":"m","label":"7d","utilization":30}]"#);
+        assert_eq!((live.status, live.live_failure), (RateLimitStatus::Ok, None));
     }
 }

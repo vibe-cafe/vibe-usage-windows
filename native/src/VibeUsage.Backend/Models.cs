@@ -80,7 +80,8 @@ public sealed record DeviceCode(string UserCode);
 public sealed record DeviceLinkState(string Status, string? Message = null);
 public sealed record CursorLogin(string State, bool? Supported, string? Email = null, string? Error = null);
 public sealed record CredentialStatus(bool BigModelConfigured, bool ZAiConfigured);
-public sealed record SyncState(string Status, string? Message = null, ulong? LastSyncAt = null);
+/// <param name="Paused">An <c>error</c> held back by the system proxy: <paramref name="Message"/> is the whole sentence (#210).</param>
+public sealed record SyncState(string Status, string? Message = null, ulong? LastSyncAt = null, bool Paused = false);
 public sealed record SyncReason(string Code, string? Stage = null, int? Status = null, int? ExitCode = null);
 public sealed record SyncRecord(ulong StartedAt, string Trigger, string Outcome, ulong DurationMs,
     SyncReason? Reason = null, string? CliFallback = null);

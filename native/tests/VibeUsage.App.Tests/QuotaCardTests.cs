@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using VibeUsage.App.Panel;
 using VibeUsage.App.Shell;
 using VibeUsage.App.State;
 using VibeUsage.Backend;
@@ -72,6 +73,7 @@ public class DisplayMappingTests
     [InlineData("credentialStoreUnavailable", D.Failure.CredentialStoreUnavailable)]
     [InlineData("cliRuntimeMissing", D.Failure.CliRuntimeMissing)]
     [InlineData("proxyUnsupported", D.Failure.ProxyUnsupported)]
+    [InlineData("proxyUnresolved", D.Failure.ProxyUnresolved)]
     public void FailureCodesShareTheLibrarysNames(string code, D.Failure expected) =>
         Assert.Equal(expected, DisplayMapping.Failure(code));
 
@@ -131,6 +133,7 @@ public class DemoSceneTests
     [Theory]
     [InlineData("win-zcode-needs-key", "请在设置中配置 BigModel API Key", "需 Key")]
     [InlineData("win-pause-hk", "网络出口在香港，已暂停读取", "已暂停读取")]
+    [InlineData("win-pause-proxy-unresolved", "系统代理没响应，已暂停读取", "已暂停读取")]
     [InlineData("win-not-installed", "未检测到安装", "未检测到安装")]
     [InlineData("win-unknown", "没读到额度，原因未知", "无数据")]
     [InlineData("win-never-read", "尚未读取", "尚未读取")]
@@ -148,6 +151,40 @@ public class DemoSceneTests
         var row = display.Subscriptions.Single(s => s.Provider == (scene.HoveredBadge ?? D.Provider.Cursor));
         Assert.Equal(title, row.DetailTitle);
         Assert.Equal(comment, row.Comment);
+    }
+
+    /// <summary>#210, both panels: the card and the footer name the unreadable system proxy, and numbers read before stay.</summary>
+    [Theory]
+    [InlineData("win-pause-proxy-unresolved", false)]
+    [InlineData("win-pause-proxy-unresolved-kept", true)]
+    [InlineData("classic-pause-proxy-unresolved", false)]
+    [InlineData("classic-pause-proxy-unresolved-kept", true)]
+    public async Task AnUnreadableSystemProxyIsNamedOnTheCardAndInTheFooter(string id, bool kept)
+    {
+        const string reason = "系统代理没响应，已暂停读取";
+        var (backend, display) = await Load(id);
+        using var _ = backend;
+        var row = display.Subscriptions.Single(s => s.Provider == D.Provider.Codex);
+        Assert.Equal(kept ? QuotaAttention.Paused : (QuotaAttention?)null, row.TileAttention);
+        Assert.Equal((ReadState.Paused, (QuotaAction?)null, (string?)null), (row.ReadState, row.Action, row.RecoveryLabel));
+        Assert.Equal(kept, row.TightestRemaining != null);
+        var raw = DisplayMapping.Quota((await backend.GetCachedRateLimitsAsync()).Snapshots.Single(q => q.Provider == B.Provider.Codex));
+        if (kept)
+        {
+            Assert.Equal(new QuotaPopoverItem(reason, null), row.PopoverAlerts(TimeZoneInfo.Utc)[0]);
+            Assert.Equal("来源：上次实时读取", row.SourceNote);
+            Assert.Equal("来源：上次实时读取 · " + reason, ClassicQuota.Source(raw));
+        }
+        else
+        {
+            Assert.Equal(reason, row.EmptyRowMessage);
+            Assert.Equal(reason, ClassicQuota.Status(raw, "Codex", false, true, D.ZCodeRegion.BigModel, null));
+        }
+
+        var sync = await backend.GetSyncStateAsync();
+        Assert.Equal(("error", "系统代理没响应，已暂停同步", true), (sync.Status, sync.Message, sync.Paused));
+        Assert.Equal(new SyncLabel.Paused(sync.Message!), SyncLabel.Make(sync.Status, sync.Message, null, DateTimeOffset.UnixEpoch, sync.Paused));
+        Assert.Equal(sync.Message, ClassicClock.SyncText(true, sync.Status, sync.Message, null, DateTimeOffset.UnixEpoch));
     }
 
     /// <summary>No Claude Code and no cache, or an encrypted Cursor sign-in from an older CLI: nothing to retry.</summary>

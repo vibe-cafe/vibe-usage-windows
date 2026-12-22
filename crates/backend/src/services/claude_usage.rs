@@ -282,7 +282,8 @@ pub async fn fetch(
     // Claude Code would reach Anthropic direct with that environment: confirm
     // the egress before it starts with the user's login (`egress_check`).
     let child = crate::egress_check::claude_child(&|name| std::env::var(name).ok(), &proxy_env);
-    match crate::egress_check::check_claude(egress, child, &routes).await {
+    let effective = crate::egress_check::claude_effective(child).await;
+    match crate::egress_check::check_claude(egress, &effective, &routes).await {
         Ok(()) => {}
         // A SOCKS-only system proxy Claude Code cannot follow: it lasts until
         // the local relay lands, so Claude Code's own cache would only grow
@@ -329,7 +330,18 @@ pub async fn fetch(
         }
     }
     remember(record);
-    Err(last_error)
+    Err(if crate::egress_check::claude_fails_closed(&effective) { without_route(last_error) } else { last_error })
+}
+
+/// The reason of a read whose Claude Code had no route to Anthropic
+/// (`egress_check::claude_fails_closed`): it started but could not answer
+/// because of the system proxy. One that did not start keeps its own reason.
+fn without_route(failure: RateLimitLiveFailure) -> RateLimitLiveFailure {
+    use RateLimitLiveFailure::{ClaudeNoResponse, ClaudeNoWindows, ClaudeTimedOut, ProxyUnresolved};
+    match failure {
+        ClaudeNoResponse | ClaudeNoWindows | ClaudeTimedOut => ProxyUnresolved,
+        other => other,
+    }
 }
 
 /// Whether the organization's managed settings force Claude Code's
@@ -477,10 +489,7 @@ pub fn after_live_failure(
             && !cached.as_ref().is_some_and(|cached| is_newer(cached, shown))
     });
     if let Some(shown) = keep {
-        let mut kept = shown.clone();
-        kept.live_failure = Some(failure);
-        lose_lengths_past_reset(&mut kept, now);
-        return kept;
+        return keep_numbers(shown, failure, now);
     }
     if let Some(mut snapshot) = cached {
         snapshot.live_failure = Some(failure);
@@ -501,6 +510,14 @@ pub fn after_live_failure(
         Some(RateLimitSource::Live),
         failure,
     )
+}
+
+/// The numbers a card shows, kept with why the new read gave none.
+pub(super) fn keep_numbers(shown: &ProviderRateLimit, failure: RateLimitLiveFailure, now: f64) -> ProviderRateLimit {
+    let mut kept = shown.clone();
+    kept.live_failure = Some(failure);
+    lose_lengths_past_reset(&mut kept, now);
+    kept
 }
 
 /// A kept reading is not parsed again: a window whose reset passed since loses
@@ -1360,10 +1377,22 @@ mod tests {
             RateLimitLiveFailure::EgressRegionUnsupported { region: vibe_core::EgressRegion::CN },
             RateLimitLiveFailure::EgressUnconfirmed,
             RateLimitLiveFailure::ProxyNotDetected,
+            RateLimitLiveFailure::ProxyUnresolved,
         ] {
             let shown = after_live_failure(paused, LocalRecord::default(), None, 0.0);
             assert_eq!(shown.status, RateLimitStatus::NoData);
             assert_eq!(shown.live_failure, Some(paused));
+        }
+    }
+
+    #[test]
+    fn without_a_route_only_an_unanswered_read_names_the_proxy() {
+        use RateLimitLiveFailure::*;
+        for unanswered in [ClaudeTimedOut, ClaudeNoResponse, ClaudeNoWindows] {
+            assert_eq!(without_route(unanswered), ProxyUnresolved);
+        }
+        for own in [ClaudeLaunchFailed, ClaudeBinaryNotFound] {
+            assert_eq!(without_route(own), own);
         }
     }
 

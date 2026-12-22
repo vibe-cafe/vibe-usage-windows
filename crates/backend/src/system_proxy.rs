@@ -30,9 +30,14 @@
 //!    `http=` as the CLI injection always did, then `socks=`).
 //!
 //! `Unresolved` fails closed: requests and children are pointed at a closed
-//! local port (`FAIL_CLOSED_PROXY`), never sent direct; pausing with an
-//! explanation is separate work.
+//! local port (`FAIL_CLOSED_PROXY`), never sent direct. What failed because of
+//! it says so (`UNRESOLVED_TEXT`, vibe-usage-windows#210), judged by the route
+//! that very request had: `noting_route` for the app's own client,
+//! `fails_closed` for a child's proxy variables. The route is never read again
+//! to explain a failure.
 
+use std::cell::Cell;
+use std::future::Future;
 use std::time::{Duration, Instant};
 
 use url::Url;
@@ -52,6 +57,10 @@ pub enum Route {
 /// restarting): a closed local port, so the request fails instead of going
 /// direct. Never a real proxy.
 pub const FAIL_CLOSED_PROXY: &str = "http://127.0.0.1:1";
+
+/// Why such a request failed, as the user reads it; a caller adds what stopped
+/// (「，已暂停同步」).
+pub const UNRESOLVED_TEXT: &str = "系统代理没响应";
 
 impl Route {
     /// The proxy's `host:port`, for a reachability check; `None` when there is
@@ -343,6 +352,31 @@ pub fn live_route(url: &Url) -> Route {
     route_for(url, &settings, &|name| std::env::var(name).ok(), &|pac, _| batch.answer(pac, url))
 }
 
+tokio::task_local! {
+    /// Whether the connection the running request opened last had no route.
+    static UNROUTED: Cell<bool>;
+}
+
+/// The proxy of one connection of the app's own client (`state.rs`), noted for
+/// the request that opens it (`noting_route`).
+pub fn follow(route: Route) -> Option<String> {
+    let _ = UNROUTED.try_with(|unrouted| unrouted.set(route == Route::Unresolved));
+    route.reqwest_proxy()
+}
+
+/// Runs one request of the app's own client and tells whether its connection
+/// was pointed at the closed port. The client keeps no idle connections, so
+/// it asks for the proxy while this very request runs: the answer is the route
+/// the request had, not a second reading.
+pub async fn noting_route<F: Future>(request: F) -> (F::Output, bool) {
+    UNROUTED
+        .scope(Cell::new(false), async {
+            let answer = request.await;
+            (answer, UNROUTED.with(Cell::get))
+        })
+        .await
+}
+
 /// A proxy scheme in WinHTTP's PAC answer (`WINHTTP_INTERNET_SCHEME_*`).
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -625,11 +659,15 @@ mod winhttp_pac {
 // ---------------------------------------------------------------------------
 // Environment for the processes the app starts.
 
+/// The registry the launcher downloads the CLI from, unless `.npmrc` names one
+/// it may use (`launcher_registry`).
+pub const NPM_REGISTRY: &str = "registry.npmjs.org";
+
 /// Hosts the CLI reaches. A PAC can answer per host; one `HTTPS_PROXY`
 /// cannot, so hosts the PAC sends direct join `NO_PROXY`.
 pub const CLI_HOSTS: [&str; 16] = [
     "vibefriends.com",
-    "registry.npmjs.org",
+    NPM_REGISTRY,
     "api.kimi.com",
     "auth.kimi.com",
     "open.bigmodel.cn",
@@ -866,6 +904,16 @@ pub fn proxy_variables(
         .collect();
     push_no_proxy(&mut out, lookup, &direct);
     out
+}
+
+/// Whether a child with these proxy variables (`proxy_variables`) reaches
+/// `host` only through the closed local port, so nothing it asks that host can
+/// be answered. False for a host the PAC sends direct and for a proxy of the
+/// user's own.
+pub fn fails_closed(variables: &impl Fn(&str) -> Option<String>, host: &str) -> bool {
+    let set = |names: [&str; 2]| names.iter().filter_map(|name| variables(name)).find(|value| !value.trim().is_empty());
+    set(["https_proxy", "HTTPS_PROXY"]).is_some_and(|proxy| proxy.trim() == FAIL_CLOSED_PROXY)
+        && !set(["no_proxy", "NO_PROXY"]).is_some_and(|list| no_proxy_matches(host, &list))
 }
 
 /// The bypass list Node would use (lowercase `no_proxy` first; an empty value
@@ -1891,5 +1939,68 @@ mod tests {
                 ("NO_PROXY", "corp.invalid,localhost,127.0.0.1,::1,[::1]".into()),
             ]
         );
+    }
+
+    /// Judged from the very variables the child gets, so what the app says
+    /// about a failure cannot differ from the route it gave.
+    #[test]
+    fn a_child_fails_closed_only_for_hosts_without_a_route() {
+        let closes = |variables: &[(&'static str, String)], host: &str| {
+            fails_closed(&|name| variables.iter().find(|(key, _)| *key == name).map(|(_, value)| value.clone()), host)
+        };
+        let http = || Route::Http("http://127.0.0.1:7890".into());
+        // The PAC is down: nothing has a route, loopback aside.
+        let down = vars(&[("api.kimi.com", Route::Unresolved), ("cursor.com", Route::Unresolved)], &[], true, true);
+        assert!(closes(&down, "api.kimi.com") && closes(&down, "cursor.com") && closes(&down, "vibefriends.com"));
+        assert!(!closes(&down, "127.0.0.1") && !closes(&down, "localhost"));
+        // One answer is missing: the hosts sent direct keep their route, one
+        // sent to a proxy shares the closed port (one HTTPS_PROXY for all).
+        let split = vars(
+            &[("open.bigmodel.cn", Route::Direct), ("cursor.com", http()), ("opencode.ai", Route::Unresolved)],
+            &[],
+            true,
+            true,
+        );
+        assert!(!closes(&split, "open.bigmodel.cn"));
+        assert!(closes(&split, "cursor.com") && closes(&split, "opencode.ai"));
+        // Any route that was worked out, a proxy that is not running included.
+        for routes in [&[("cursor.com", http())][..], &[("cursor.com", Route::Socks("127.0.0.1:7891".into()))], &[("cursor.com", Route::Direct)]] {
+            assert!(!closes(&vars(routes, &[], true, true), "cursor.com"));
+        }
+        // The user's own proxy variables, or their own bypass list.
+        assert!(!closes(&vars(&[], &[("HTTPS_PROXY", "http://127.0.0.1:7890")], true, true), "cursor.com"));
+        let bypass = vars(&[("opencode.ai", Route::Unresolved)], &[("no_proxy", "cursor.com")], true, true);
+        assert!(!closes(&bypass, "cursor.com") && closes(&bypass, "opencode.ai"));
+    }
+
+    /// The app's client as `state.rs` builds it, with the routes given here.
+    fn client(mut routes: Vec<Route>) -> reqwest::Client {
+        routes.reverse();
+        let routes = std::sync::Mutex::new(routes);
+        reqwest::Client::builder()
+            .proxy(reqwest::Proxy::custom(move |_| follow(routes.lock().unwrap().pop().expect("one route per connection"))))
+            .pool_max_idle_per_host(0)
+            .connect_timeout(Duration::from_secs(10))
+            .build()
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_request_is_told_apart_by_the_route_it_had() {
+        let refused = Route::Http("http://127.0.0.1:1".into());
+        let http = client(vec![Route::Unresolved, refused.clone(), Route::Direct, Route::Unresolved]);
+        for unrouted in [true, false, false, true] {
+            // `.invalid` never resolves, so the direct one fails too.
+            let (answer, noted) = noting_route(http.get("https://vendor.invalid/").send()).await;
+            assert!(answer.is_err());
+            assert_eq!(noted, unrouted);
+        }
+        // Two at once keep their own answers.
+        let (down, up) = (client(vec![Route::Unresolved]), client(vec![refused]));
+        let (first, second) = tokio::join!(
+            noting_route(down.get("https://a.invalid/").send()),
+            noting_route(up.get("https://b.invalid/").send())
+        );
+        assert!(first.1 && !second.1);
     }
 }

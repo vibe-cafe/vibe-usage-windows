@@ -30,12 +30,15 @@ pub enum FetchError {
     /// Not sent: the route is direct and the egress check said no
     /// (`egress_check`). An empty card shows the reason, with no retry.
     Paused(crate::egress_check::Pause),
+    /// The last attempt had no route: the system proxy could not be worked
+    /// out (`system_proxy::noting_route`). A pause like the above.
+    ProxyUnresolved,
 }
 
 impl FetchError {
     fn status(self) -> RateLimitStatus {
         match self {
-            Self::NotLoggedIn | Self::Paused(_) => RateLimitStatus::NoData,
+            Self::NotLoggedIn | Self::Paused(_) | Self::ProxyUnresolved => RateLimitStatus::NoData,
             Self::Unauthorized => RateLimitStatus::Unauthorized,
             Self::TimedOut | Self::Unreachable | Self::HttpStatus(_) | Self::BadResponse => {
                 RateLimitStatus::RetryableError
@@ -53,6 +56,7 @@ impl FetchError {
             Self::HttpStatus(status) => RateLimitLiveFailure::EndpointHttpStatus { status: Some(status) },
             Self::BadResponse => RateLimitLiveFailure::EndpointUnrecognized,
             Self::Paused(pause) => pause.live_failure(),
+            Self::ProxyUnresolved => RateLimitLiveFailure::ProxyUnresolved,
         }
     }
 
@@ -115,7 +119,7 @@ async fn read_from<F: Future<Output = Result<Option<(StatusCode, Value)>, FetchE
             .unwrap_or_else(|_| {
                 ProviderRateLimit::empty(RateLimitProvider::Codex, RateLimitStatus::NoData)
             });
-            if error.status() == RateLimitStatus::RetryableError {
+            if error.status() == RateLimitStatus::RetryableError || error == FetchError::ProxyUnresolved {
                 if let Some(cached) = attempted_scope
                     .and_then(|scope| cache.current(&home, now_epoch(), Some(&scope)))
                 {
@@ -201,7 +205,8 @@ async fn send(
         if let Some(account) = auth.account_id.as_deref().filter(|s| !s.is_empty()) {
             request = request.header("ChatGPT-Account-Id", account);
         }
-        match request.send().await {
+        let (answer, unrouted) = crate::system_proxy::noting_route(request.send()).await;
+        match answer {
             Ok(response) => {
                 let status = response.status();
                 let retryable = status.is_server_error()
@@ -218,6 +223,7 @@ async fn send(
                 return Ok(Some((status, value)));
             }
             Err(_) if attempt + 1 < MAX_ATTEMPTS => continue,
+            Err(_) if unrouted => return Err(FetchError::ProxyUnresolved),
             Err(error) => return Err(FetchError::transport(&error)),
         }
     }
@@ -892,5 +898,63 @@ mod tests {
         let snapshot = parse_usage_response(&payload, 1000.0).unwrap();
         assert_eq!(snapshot.source, Some(RateLimitSource::Live));
         assert_eq!(snapshot.live_failure, None);
+    }
+
+    /// The reason comes from the last attempt's own route, and the attempts
+    /// stay three.
+    #[tokio::test]
+    async fn the_last_attempts_route_decides_between_the_proxy_and_a_network_failure() {
+        use crate::system_proxy::{follow, Route};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let read = |routes: [Route; MAX_ATTEMPTS]| async move {
+            let connections = std::sync::Arc::new(AtomicUsize::new(0));
+            let seen = connections.clone();
+            let http = Client::builder()
+                .proxy(reqwest::Proxy::custom(move |_| follow(routes[seen.fetch_add(1, Ordering::SeqCst)].clone())))
+                .pool_max_idle_per_host(0)
+                .build()
+                .unwrap();
+            let auth = AuthInfo { access_token: "test-token".into(), account_id: None };
+            // A relay: no egress check, so nothing but the closed port is reached.
+            let url = Url::parse("https://relay.invalid/api/codex/usage").unwrap();
+            let settings = crate::egress_check::EgressMode::Auto.settings();
+            let error = send(&http, &url, &auth, settings, &|| true).await.unwrap_err();
+            (error, connections.load(Ordering::SeqCst))
+        };
+        let refused = || Route::Http("http://127.0.0.1:1".into());
+        let (down, went_down, came_back) = tokio::join!(
+            read([Route::Unresolved, Route::Unresolved, Route::Unresolved]),
+            read([refused(), refused(), Route::Unresolved]),
+            read([Route::Unresolved, Route::Unresolved, refused()])
+        );
+        assert_eq!(down, (FetchError::ProxyUnresolved, MAX_ATTEMPTS));
+        assert_eq!(went_down, (FetchError::ProxyUnresolved, MAX_ATTEMPTS));
+        assert_eq!(came_back, (FetchError::Unreachable, MAX_ATTEMPTS));
+    }
+
+    #[tokio::test]
+    async fn an_unresolved_system_proxy_pauses_the_card_and_keeps_its_numbers() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path();
+        login(home, Some("test-account"));
+        let cache = SnapshotCache::new(home.join("cache.json"));
+        let paused = Some(RateLimitLiveFailure::ProxyUnresolved);
+        // Nothing read yet: an empty card, no retry.
+        let empty = read_reply(home, &cache, Err(FetchError::ProxyUnresolved)).await;
+        assert_eq!((empty.status, empty.live_failure), (RateLimitStatus::NoData, paused));
+        // Numbers read before stay, as after any failed request.
+        let live = read_reply(home, &cache, live_reply()).await;
+        let at = live.data_as_of.unwrap();
+        let kept = read_reply(home, &cache, Err(FetchError::ProxyUnresolved)).await;
+        assert_eq!((kept.status.clone(), kept.live_failure), (RateLimitStatus::Ok, paused));
+        assert_eq!((&kept.five_hour, &kept.seven_day), (&live.five_hour, &live.seven_day));
+        let shown = cache.for_display(home, at + 1.0, Some(kept.clone()), false).unwrap();
+        assert_eq!((shown.status, shown.live_failure), (RateLimitStatus::Ok, paused));
+        // Numbers past their use leave the pause, still without a retry.
+        let expired = cache.for_display(home, at + 7.0 * 86400.0 + 1.0, Some(kept), false).unwrap();
+        assert_eq!((expired.status, expired.live_failure), (RateLimitStatus::NoData, paused));
+        // The proxy is back: the next read clears it.
+        let back = read_reply(home, &cache, live_reply()).await;
+        assert_eq!((back.status, back.live_failure), (RateLimitStatus::Ok, None));
     }
 }

@@ -72,7 +72,8 @@ pub(super) fn pending(app: &Backend, provider: RateLimitProvider) -> bool {
 
 // A read the egress check paused is read again at the next refresh, whatever
 // its status (numbers kept from a local record included). `ProxyUnsupported`
-// is a pause too, but it keeps the normal interval: as before #190.
+// and `ProxyUnresolved` are pauses too, but keep the interval their read had
+// before it was named (#190, #210).
 fn recheck_egress(snapshot: &ProviderRateLimit) -> bool {
     matches!(
         snapshot.live_failure,
@@ -246,8 +247,25 @@ pub(crate) async fn read_group(
         Err(error) => {
             log::debug!("CLI quota unavailable: {error}");
             test_diagnostics::record_failure(app.options(), due.to_vec(), error.diagnostic_code());
-            due.iter().map(|p| error.snapshot(*p)).collect()
+            let cache = app.ctx().rate_limits.lock().unwrap();
+            let shown = |p| cache.snapshots.get(p).map(|(snapshot, _)| snapshot);
+            due.iter().map(|p| after_call_failure(error, *p, shown(p), vibe_core::rate_limit::now_epoch())).collect()
         }
+    }
+}
+
+/// A card after the whole CLI call failed. A pause keeps the numbers it shows,
+/// as the CLI does from its own cache when it still answers.
+fn after_call_failure(
+    error: quota_cli::FetchError,
+    provider: RateLimitProvider,
+    shown: Option<&ProviderRateLimit>,
+    now: f64,
+) -> ProviderRateLimit {
+    let failure = error.live_failure();
+    match shown.filter(|shown| failure.is_pause() && shown.status == RateLimitStatus::Ok) {
+        Some(shown) => claude_usage::keep_numbers(shown, failure, now),
+        None => error.snapshot(provider),
     }
 }
 
@@ -384,6 +402,37 @@ mod tests {
             RateLimitProvider::ZCode,
         ] {
             assert_eq!(max_age(provider), Duration::from_secs(60));
+        }
+    }
+
+    /// The whole CLI call failed: without a route the card pauses and keeps
+    /// its numbers; any other failure shows as before.
+    #[test]
+    fn a_call_without_a_route_keeps_the_numbers_other_failures_do_not() {
+        use quota_cli::FetchError;
+        use vibe_core::RateLimitMeter;
+        let mut shown = ProviderRateLimit::empty(RateLimitProvider::KimiCode, RateLimitStatus::Ok);
+        shown.meters = vec![RateLimitMeter {
+            id: "weekly".into(),
+            label: "7d".into(),
+            utilization: 40.0,
+            resets_at: None,
+            window_duration: None,
+            breakdown: Vec::new(),
+        }];
+        let after = |error, shown| after_call_failure(error, RateLimitProvider::KimiCode, shown, 200.0);
+        let paused = Some(RateLimitLiveFailure::ProxyUnresolved);
+        let kept = after(FetchError::ProxyUnresolved, Some(&shown));
+        assert_eq!((kept.status.clone(), kept.live_failure), (RateLimitStatus::Ok, paused));
+        assert_eq!(kept.meters, shown.meters);
+        // Read again at the normal interval, not sooner than before it was named.
+        assert!(!recheck_egress(&kept));
+        let empty = after(FetchError::ProxyUnresolved, None);
+        assert_eq!((empty.status, empty.live_failure), (RateLimitStatus::NoData, paused));
+        for error in [FetchError::Timeout, FetchError::ProcessFailure, FetchError::RuntimeUnavailable] {
+            let failed = after(error, Some(&shown));
+            assert_eq!((failed.status, failed.live_failure), (RateLimitStatus::RetryableError, Some(error.live_failure())));
+            assert!(failed.meters.is_empty());
         }
     }
 }

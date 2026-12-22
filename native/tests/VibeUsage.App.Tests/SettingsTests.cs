@@ -42,6 +42,8 @@ public class SettingsRulesTests
         Assert.Equal((StatusKind.Warning, "已失效"), S(Provider.Cursor, Q(Provider.Cursor, "noData", signIn: "expired")));
         Assert.Equal((StatusKind.Warning, "需登录"), S(Provider.Cursor, Q(Provider.Cursor, "noData", signIn: "required")));
         Assert.Equal((StatusKind.Warning, "已暂停"), S(Provider.Grok, Q(Provider.Grok, "ok", "egressRegionUnsupported")));
+        Assert.Equal((StatusKind.Warning, "已暂停"), S(Provider.Codex, Q(Provider.Codex, "ok", "proxyUnresolved")));
+        Assert.Equal((StatusKind.Warning, "已暂停"), S(Provider.Codex, Q(Provider.Codex, "noData", "proxyUnresolved")));
         Assert.Equal((StatusKind.Warning, "超时"), S(Provider.Antigravity, Q(Provider.Antigravity, "retryableError", "cliTimedOut")));
         Assert.Equal((StatusKind.Error, "出错"), S(Provider.KimiCode, Q(Provider.KimiCode, "error")));
         // Login and keys.
@@ -78,6 +80,7 @@ public class SettingsRulesTests
         // Numbers kept while the egress check pauses still warn.
         var paused = new QuotaCache([Q(Provider.Grok, "ok", "proxyNotDetected")], false, []);
         Assert.NotNull(SettingsRules.WarningSnapshot(Provider.Grok, selected, paused));
+        Assert.NotNull(SettingsRules.WarningSnapshot(Provider.Grok, selected, new QuotaCache([Q(Provider.Grok, "ok", "proxyUnresolved")], false, [])));
     }
 
     private static readonly Provider[] Catalog = [Provider.Codex, Provider.ClaudeCode, Provider.Cursor, Provider.KimiCode, Provider.Grok, Provider.OpenCodeGo, Provider.ZCode, Provider.Antigravity];
@@ -155,6 +158,9 @@ public class SettingsRulesTests
         Assert.Equal(new SyncLine(null, "同步中…", true), SettingsRules.Sync(new SyncState("syncing"), true, Now, Now));
         Assert.Equal(new SyncLine(StatusKind.Error, "API Key 无效"), SettingsRules.Sync(new SyncState("error", "API Key 无效"), true, Now, Now));
         Assert.Equal(new SyncLine(StatusKind.Error, "同步失败"), SettingsRules.Sync(new SyncState("error"), true, Now, Now));
+        Assert.Equal(new SyncLine(StatusKind.Warning, "系统代理没响应，已暂停同步"),
+            SettingsRules.Sync(new SyncState("error", "系统代理没响应，已暂停同步", Paused: true), true, Now, Now));
+        Assert.False(SettingsRules.SidebarDot(new SyncState("error", "x", Paused: true), true));
         Assert.Equal(new SyncLine(StatusKind.Ok, "正常 · 26 分钟前"), SettingsRules.Sync(new SyncState("success"), true, Now.AddMinutes(-26), Now));
         Assert.Equal(new SyncLine(StatusKind.Ok, "正常"), SettingsRules.Sync(new SyncState("idle"), true, null, Now));
         Assert.True(SettingsRules.SidebarDot(new SyncState("error"), true));

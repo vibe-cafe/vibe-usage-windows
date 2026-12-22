@@ -93,6 +93,8 @@ pub enum ApiError {
     Unauthorized,
     Http(u16),
     Network(String),
+    /// The request had no route: the system proxy could not be worked out.
+    ProxyUnresolved,
     Decode(String),
 }
 
@@ -102,9 +104,17 @@ impl std::fmt::Display for ApiError {
             ApiError::Unauthorized => write!(f, "API Key 无效"),
             ApiError::Http(code) => write!(f, "HTTP 错误 {code}"),
             ApiError::Network(m) => write!(f, "网络错误：{m}"),
+            ApiError::ProxyUnresolved => f.write_str(crate::system_proxy::UNRESOLVED_TEXT),
             ApiError::Decode(m) => write!(f, "服务器响应异常：{m}"),
         }
     }
+}
+
+/// Sends one request of the app's own client. A failure is named after the
+/// system proxy only when that request had no route.
+async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, ApiError> {
+    let (answer, unrouted) = crate::system_proxy::noting_route(request.send()).await;
+    answer.map_err(|e| if unrouted { ApiError::ProxyUnresolved } else { ApiError::Network(e.to_string()) })
 }
 
 /// The panel and its tray totals read usage for the currently linked account.
@@ -134,14 +144,12 @@ pub async fn fetch_usage(
     } else {
         "api/usage"
     };
-    let res = http
+    let request = http
         .get(format!("{}/{path}", base_url.trim_end_matches('/')))
         .query(&params)
         .bearer_auth(api_key)
-        .timeout(Duration::from_secs(30))
-        .send()
-        .await
-        .map_err(|e| ApiError::Network(e.to_string()))?;
+        .timeout(Duration::from_secs(30));
+    let res = send(request).await?;
 
     match res.status().as_u16() {
         200 if filters.is_some() => {
@@ -193,16 +201,14 @@ pub async fn request_device_code(
     if let Some(h) = hostname {
         body["hostname"] = Value::String(h.to_string());
     }
-    let res = http
+    let request = http
         .post(format!(
             "{}/api/usage/device/code",
             base_url.trim_end_matches('/')
         ))
         .json(&body)
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| ApiError::Network(e.to_string()))?;
+        .timeout(Duration::from_secs(15));
+    let res = send(request).await?;
     if res.status().as_u16() != 200 {
         return Err(ApiError::Http(res.status().as_u16()));
     }
@@ -218,16 +224,14 @@ pub async fn poll_device_code(
     base_url: &str,
     device_code: &str,
 ) -> Result<DevicePollResponse, ApiError> {
-    let res = http
+    let request = http
         .post(format!(
             "{}/api/usage/device/poll",
             base_url.trim_end_matches('/')
         ))
         .json(&serde_json::json!({ "deviceCode": device_code }))
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| ApiError::Network(e.to_string()))?;
+        .timeout(Duration::from_secs(15));
+    let res = send(request).await?;
     let status = res.status().as_u16();
     if status == 200 || status == 410 {
         return res
@@ -456,5 +460,25 @@ mod tests {
             tz: "America/New_York".into()
         }
         .hourly());
+    }
+
+    /// Only a request that had no route names the system proxy; a proxy that
+    /// is set but not running stays a network error.
+    #[tokio::test]
+    async fn a_usage_read_names_the_system_proxy_only_without_a_route() {
+        use crate::system_proxy::{follow, Route};
+        let read = |route: Route| async move {
+            let http = reqwest::Client::builder()
+                .proxy(reqwest::Proxy::custom(move |_| follow(route.clone())))
+                .pool_max_idle_per_host(0)
+                .build()
+                .unwrap();
+            fetch_usage(&http, "https://usage.invalid", "vbu_fixture", &UsageQuery::Days { days: 1 }, None)
+                .await
+                .unwrap_err()
+        };
+        assert_eq!(read(Route::Unresolved).await.to_string(), "系统代理没响应");
+        let refused = read(Route::Http("http://127.0.0.1:1".into())).await;
+        assert!(matches!(refused, ApiError::Network(_)), "{refused}");
     }
 }

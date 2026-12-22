@@ -51,7 +51,8 @@ internal sealed partial class PanelWindow
         var product = view.Catalog.First(item => item.Provider == p);
         var q = model.Quotas?.Snapshots.FirstOrDefault(s => s.Provider == p);
         var on = view.Enabled.Contains(p);
-        bool paused = q?.LiveFailure?.Code is "proxyNotDetected" or "proxyUnsupported" or "egressRegionUnsupported" or "egressUnconfirmed";
+        bool paused = q?.LiveFailure?.Code is "proxyNotDetected" or "proxyUnsupported" or "proxyUnresolved"
+            or "egressRegionUnsupported" or "egressUnconfirmed";
         bool warning = on && view.Reading?.Contains(p) != true && q != null && (q.Status.Kind != "ok" || paused);
         return (product.DisplayName + (!on ? " · 未启用" : warning ? (paused ? " · 读取已暂停" : " · 数据异常") : ""), on, warning);
     }

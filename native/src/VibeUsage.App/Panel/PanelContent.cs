@@ -425,14 +425,14 @@ internal sealed partial class PanelWindow
         Grid.SetColumn(right, 1);
         if (model.IsConfigured)
         {
-            var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, model.Now);
+            var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, model.Now, model.Sync.Paused);
             var status = SyncStatus(label);
             status.Margin = new Thickness(0, 0, 12, 0);
             g.Children.Add(status);
             bool syncing = label is SyncLabel.Syncing;
             string title = label is SyncLabel.Failed ? "重试更新" : "更新数据";
             // The whole error also on the button, which the keyboard reaches (the status line is not focusable).
-            string? help = label is SyncLabel.Failed { Detail.Length: > 0 } failed ? failed.Detail : null;
+            string? help = SyncHelp(label);
             var update = FooterAction(title, Icons.Refresh, "update-data", title, UpdateData, help, out var words, out var relight, () => SyncBusy);
             SetSyncWaiting(update, syncing, dim: true);
             right.Children.Add(update);
@@ -450,6 +450,14 @@ internal sealed partial class PanelWindow
         return g;
     }
 
+    /// <summary>What the sync line and 「更新数据」 say on hover: the whole error, or why syncing is paused.</summary>
+    private static string? SyncHelp(SyncLabel label) => label switch
+    {
+        SyncLabel.Failed { Detail.Length: > 0 } failed => failed.Detail,
+        SyncLabel.Paused paused => paused.Text,
+        _ => null,
+    };
+
     /// <summary>The sync line's words as drawn (<see cref="SyncStatus"/>), which the panel's clock moves on in place.</summary>
     private TextBlock? syncLead;
     private SyncLabel? syncShown;
@@ -464,7 +472,7 @@ internal sealed partial class PanelWindow
     private bool SyncClockTick(DateTimeOffset now)
     {
         if (syncLead is not { } lead || syncShown is not { } shown || !model.IsConfigured) return true;
-        var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, now);
+        var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, now, model.Sync.Paused);
         if (label == shown) return true;
         string? text = (label, shown) switch
         {
@@ -589,7 +597,7 @@ internal sealed partial class PanelWindow
             RenderFooter();
             return;
         }
-        var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, model.Now);
+        var label = SyncLabel.Make(model.Sync.Status, model.Sync.Message, model.LastSuccessfulSync, model.Now, model.Sync.Paused);
         if (label != syncShown)
         {
             var status = SyncStatus(label);
@@ -601,7 +609,7 @@ internal sealed partial class PanelWindow
         }
         bool syncing = label is SyncLabel.Syncing;
         string title = label is SyncLabel.Failed ? "重试更新" : "更新数据";
-        string? help = label is SyncLabel.Failed { Detail.Length: > 0 } failed ? failed.Detail : null;
+        string? help = SyncHelp(label);
         if (run.Text != title) run.Text = title;
         AutomationProperties.SetName(update, title);
         if (help == null) ToolTipService.SetToolTip(update, null);
@@ -632,7 +640,7 @@ internal sealed partial class PanelWindow
     /// The sync state at the footer's left (Mac <c>ModernSyncStatus</c>): a clock and
     /// 「上次同步 26 分钟前」, a spinner and 「同步中 · 上次同步 …」, or the pale
     /// yellow mark, 「同步出错」 and the reason's first line, cut to fit (the whole
-    /// message on hover). Narrator hears it change.
+    /// message on hover), or the mark and why syncing is paused. Narrator hears it change.
     /// </summary>
     private FrameworkElement SyncStatus(SyncLabel label)
     {
@@ -664,12 +672,12 @@ internal sealed partial class PanelWindow
                 lead = Theme.T("同步出错", 11, Face.Text, Wt.Regular, Theme.Strong);
                 if (failed.Reason.Length > 0) reason = Theme.T(failed.Reason, 11, Face.Text, Wt.Regular, Theme.Secondary);
                 spoken = failed.Reason.Length > 0 ? $"同步出错，{failed.Reason}" : "同步出错";
-                if (failed.Detail.Length > 0)
-                {
-                    var tip = new ToolTip { Content = failed.Detail };
-                    tip.Opened += (_, _) => Note("tooltip", "sync");
-                    ToolTipService.SetToolTip(g, tip);
-                }
+                break;
+            case SyncLabel.Paused paused:
+                icon = Icons.AlertFilled();
+                icon.VerticalAlignment = VerticalAlignment.Center;
+                lead = Theme.T(paused.Text, 11, Face.Text, Wt.Regular, Theme.Strong);
+                spoken = paused.Text;
                 break;
             case SyncLabel.Synced synced:
                 icon = Clock();
@@ -681,6 +689,12 @@ internal sealed partial class PanelWindow
                 lead = Theme.T(SyncLabel.Never.Text, 11, Face.Text, Wt.Regular, Theme.Secondary);
                 spoken = SyncLabel.Never.Text;
                 break;
+        }
+        if (SyncHelp(label) is { } help)
+        {
+            var tip = new ToolTip { Content = help };
+            tip.Opened += (_, _) => Note("tooltip", "sync");
+            ToolTipService.SetToolTip(g, tip);
         }
         g.Children.Add(icon);
         var leadBox = Theme.AtBaseline(lead, baseline);

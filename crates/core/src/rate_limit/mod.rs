@@ -215,6 +215,10 @@ pub enum RateLimitLiveFailure {
     /// (Settings → 隐私保护).
     ProxyNotDetected,
     ProxyUnsupported,
+    /// The system proxy is a PAC whose route could not be worked out (the
+    /// proxy client is closed, typically): the read had nowhere to go, never
+    /// direct. The next read works the route out again.
+    ProxyUnresolved,
 }
 
 impl RateLimitLiveFailure {
@@ -222,7 +226,11 @@ impl RateLimitLiveFailure {
     pub fn is_pause(self) -> bool {
         matches!(
             self,
-            Self::EgressRegionUnsupported { .. } | Self::EgressUnconfirmed | Self::ProxyNotDetected | Self::ProxyUnsupported
+            Self::EgressRegionUnsupported { .. }
+                | Self::EgressUnconfirmed
+                | Self::ProxyNotDetected
+                | Self::ProxyUnsupported
+                | Self::ProxyUnresolved
         )
     }
 }
@@ -400,6 +408,21 @@ mod tests {
             ),
         ] {
             assert_eq!(serde_json::to_value(reason).unwrap(), serde_json::json!(id));
+        }
+    }
+
+    #[test]
+    fn an_unresolved_system_proxy_is_a_pause_with_its_own_code() {
+        let reason = RateLimitLiveFailure::ProxyUnresolved;
+        assert!(reason.is_pause());
+        assert_eq!(serde_json::to_value(reason).unwrap(), serde_json::json!({"code": "proxyUnresolved"}));
+        for failed in [
+            RateLimitLiveFailure::EndpointUnreachable,
+            RateLimitLiveFailure::EndpointTimedOut,
+            RateLimitLiveFailure::ClaudeNoResponse,
+            RateLimitLiveFailure::CliTimedOut,
+        ] {
+            assert!(!failed.is_pause());
         }
     }
 }

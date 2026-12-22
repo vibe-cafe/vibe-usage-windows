@@ -13,6 +13,8 @@ public sealed partial record DemoScene
     /// <summary>The sync state the fake backend reports first (idle, syncing, error) and the error's message.</summary>
     public string? SyncStatus { get; init; }
     public string? SyncMessage { get; init; }
+    /// <summary>That error is a pause: the system proxy cannot be read (#210).</summary>
+    public bool SyncPaused { get; init; }
     /// <summary>Linked to an account (136j is the unlinked one).</summary>
     public bool? Linked { get; init; }
 }

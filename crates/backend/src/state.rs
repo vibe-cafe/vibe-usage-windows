@@ -140,6 +140,10 @@ pub struct SyncState {
     pub status: SyncStatus,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// With `Error`: nothing was sent because the system proxy could not be
+    /// worked out. `message` is the whole sentence.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub paused: bool,
     /// epoch millis of last successful sync
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_sync_at: Option<u64>,
@@ -151,6 +155,7 @@ impl Default for SyncState {
             status: SyncStatus::Idle,
             last_success: None,
             message: None,
+            paused: false,
             last_sync_at: None,
         }
     }
@@ -371,7 +376,7 @@ impl AppCtx {
                 // the app follows the user's current settings, PAC included,
                 // instead of the ones in place when it started.
                 .proxy(reqwest::Proxy::custom(|url| {
-                    crate::system_proxy::live_route(url).reqwest_proxy()
+                    crate::system_proxy::follow(crate::system_proxy::live_route(url))
                 }))
                 // No pooled connections: a connection opened before the user
                 // switched the proxy on must not carry the next request.

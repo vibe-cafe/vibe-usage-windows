@@ -38,6 +38,7 @@ struct Fake {
     finish_quotas: Notify,
     proxy: Notify,
     success: AtomicBool,
+    sync_paused: AtomicBool,
     hold_sync: AtomicBool,
     finish_sync: Notify,
     fail_query: Mutex<Option<UsageQuery>>,
@@ -140,6 +141,7 @@ impl Network for Fake {
             },
             reason: None,
             cli_fallback: None,
+            paused: self.sync_paused.load(Ordering::SeqCst),
         }
     }
     async fn update(
@@ -1075,6 +1077,34 @@ async fn success_rereads_usage_only_and_survives_restart_until_reset() {
     assert!(f.app.cached_usage().is_none());
     f.advance(1800).await;
     assert!(f.net.take().is_empty());
+}
+
+/// The pause is one run's: the scheduler tries again on its usual interval,
+/// and the next run that starts, then succeeds, clears it.
+#[tokio::test(start_paused = true)]
+async fn a_sync_paused_for_the_proxy_clears_itself_on_the_next_run() {
+    let f = Fixture::new(false, true, vec![]);
+    let state = || commands::get_sync_state(f.app.clone());
+    f.net.sync_paused.store(true, Ordering::SeqCst);
+    settle().await;
+    assert!(f.net.take().contains(&Call::Sync));
+    assert_eq!((state().status, state().paused), (crate::SyncStatus::Error, true));
+    assert_eq!(
+        serde_json::to_value(state()).unwrap(),
+        serde_json::json!({"status": "error", "message": "fixture", "paused": true})
+    );
+    f.advance(29 * 60).await;
+    assert!(!f.net.take().contains(&Call::Sync));
+    f.net.sync_paused.store(false, Ordering::SeqCst);
+    f.net.success.store(true, Ordering::SeqCst);
+    f.net.hold_sync.store(true, Ordering::SeqCst);
+    f.advance(75).await;
+    assert!(f.net.take().contains(&Call::Sync));
+    assert_eq!((state().status, state().paused), (crate::SyncStatus::Syncing, false));
+    f.net.finish_sync.notify_one();
+    settle().await;
+    assert!(state().last_sync_at.is_some());
+    assert!(!state().paused && serde_json::to_value(state()).unwrap().get("paused").is_none());
 }
 
 #[tokio::test(start_paused = true)]

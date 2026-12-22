@@ -14,7 +14,8 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
         var reason = FailureText(s);
         if (s.LiveFailure == Failure.ClaudeBlockedByPolicy)
             return new(ReadState.OrganizationPolicy, reason, "组织策略");
-        if (s.LiveFailure is Failure.ProxyUnsupported or Failure.ProxyNotDetected or Failure.EgressUnconfirmed or Failure.EgressRegionUnsupported)
+        if (s.LiveFailure is Failure.ProxyUnsupported or Failure.ProxyUnresolved or Failure.ProxyNotDetected
+            or Failure.EgressUnconfirmed or Failure.EgressRegionUnsupported)
             return new(ReadState.Paused, reason, "已暂停读取");
         if (s.Status != QuotaStatus.Ok && refreshing && s.EmptyReason != EmptyReason.LimitReached)
             return new(ReadState.Loading, "正在读取…");
@@ -108,8 +109,8 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
     {
         if (s.Status != QuotaStatus.Ok) return null;
         if (s.LiveFailure == null && s.Source is null or QuotaSource.Live or QuotaSource.DesktopRecord) return null;
-        bool paused = s.LiveFailure is Failure.ClaudeBlockedByPolicy or Failure.ProxyUnsupported or Failure.ProxyNotDetected
-            or Failure.EgressUnconfirmed or Failure.EgressRegionUnsupported;
+        bool paused = s.LiveFailure is Failure.ClaudeBlockedByPolicy or Failure.ProxyUnsupported or Failure.ProxyUnresolved
+            or Failure.ProxyNotDetected or Failure.EgressUnconfirmed or Failure.EgressRegionUnsupported;
         var reason = paused ? null : FailureText(s);
         var label = s.Source switch
         {
@@ -169,6 +170,7 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
         Failure.EgressUnconfirmed => "无法确认网络出口，已暂停读取",
         Failure.ProxyNotDetected => "未检测到代理，已暂停读取",
         Failure.ProxyUnsupported => "代理无法照着走，已暂停读取",
+        Failure.ProxyUnresolved => "系统代理没响应，已暂停读取",
         _ => "暂时读不到额度"
     };
 }

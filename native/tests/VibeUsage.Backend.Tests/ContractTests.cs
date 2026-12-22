@@ -133,4 +133,15 @@ public class ContractTests
         }
         Assert.Equal(typeof(BackendEvent).GetNestedTypes().Length, types.Count);
     }
+
+    /// <summary>The backend writes <c>paused</c> only when it is true (vibe-usage-windows#210).</summary>
+    [Theory]
+    [InlineData("""{"status":"error","message":"fixture","paused":true}""", true)]
+    [InlineData("""{"status":"error","message":"fixture"}""", false)]
+    public void A_sync_paused_for_the_proxy_is_told_from_a_failure(string payload, bool paused)
+    {
+        using var json = JsonDocument.Parse(payload);
+        var evt = Assert.IsType<BackendEvent.SyncChanged>(BackendEvent.Parse("sync-state", json.RootElement));
+        Assert.Equal(new SyncState("error", "fixture", Paused: paused), evt.Value);
+    }
 }

@@ -348,13 +348,27 @@ pub fn claude_child(inherited: &impl Fn(&str) -> Option<String>, proxy_env: &[(&
     child
 }
 
-/// Before Claude Code is started with the user's login. `child` holds the
-/// proxy variables it is started with (`claude_child`); `routes` the live
-/// routes of its hosts.
-pub async fn check_claude(settings: Settings, mut child: HashMap<String, String>, routes: &[(String, Route)]) -> Result<(), Pause> {
+/// The proxy variables Claude Code ends up with: those it is started with
+/// (`claude_child`), then the ones of its own `settings.json`.
+pub async fn claude_effective(mut child: HashMap<String, String>) -> HashMap<String, String> {
     let claude_env = tokio::task::spawn_blocking(claude_settings_proxy_env).await.unwrap_or_default();
     child.extend(claude_env);
-    claude_decision(claude_route(&child, routes), settings, shared()).await
+    child
+}
+
+/// Whether Claude Code with these variables has no route to any of its hosts:
+/// the system's could not be worked out and it has no proxy of its own.
+pub fn claude_fails_closed(effective: &HashMap<String, String>) -> bool {
+    crate::system_proxy::CLAUDE_HOSTS
+        .iter()
+        .all(|host| crate::system_proxy::fails_closed(&|name| effective.get(name).cloned(), host))
+}
+
+/// Before Claude Code is started with the user's login. `effective` holds the
+/// proxy variables it ends up with (`claude_effective`); `routes` the live
+/// routes of its hosts.
+pub async fn check_claude(settings: Settings, effective: &HashMap<String, String>, routes: &[(String, Route)]) -> Result<(), Pause> {
+    claude_decision(claude_route(effective, routes), settings, shared()).await
 }
 
 async fn claude_decision(route: ClaudeRoute, settings: Settings, checker: &Checker) -> Result<(), Pause> {
@@ -1011,5 +1025,26 @@ mod tests {
             base
         );
         assert_eq!(base.len(), 16);
+    }
+
+    #[test]
+    fn claude_has_no_route_only_when_the_system_gave_none_and_it_has_no_proxy() {
+        use crate::system_proxy::{proxy_variables, CLAUDE_HOSTS};
+        let effective = |route: fn(&str) -> Route, claude_settings: &[(&str, &str)]| {
+            let routes: Vec<_> = CLAUDE_HOSTS.iter().map(|host| (host.to_string(), route(host))).collect();
+            let mut child = claude_child(&|_| None, &proxy_variables(&routes, &|_| None, false, false));
+            child.extend(claude_settings.iter().map(|(name, value)| (name.to_string(), value.to_string())));
+            child
+        };
+        let down: fn(&str) -> Route = |_| Route::Unresolved;
+        assert!(claude_fails_closed(&effective(down, &[])));
+        // Claude Code's own proxy or bypass list gives it a route.
+        assert!(!claude_fails_closed(&effective(down, &[("HTTPS_PROXY", "http://127.0.0.1:7890")])));
+        assert!(!claude_fails_closed(&effective(down, &[("NO_PROXY", "api.anthropic.com")])));
+        // A PAC that answers for one of its hosts, a proxy, or none at all.
+        let split: fn(&str) -> Route = |host| if host == "api.anthropic.com" { Route::Direct } else { Route::Unresolved };
+        assert!(!claude_fails_closed(&effective(split, &[])));
+        assert!(!claude_fails_closed(&effective(|_| Route::Http("http://127.0.0.1:7890".into()), &[])));
+        assert!(!claude_fails_closed(&effective(|_| Route::Direct, &[])));
     }
 }
