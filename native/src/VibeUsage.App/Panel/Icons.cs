@@ -167,6 +167,18 @@ internal static class Icons
         return Box(width, h, Geo.Stroke(Geo.Geometry(fig), brush, 1.25));
     }
 
+    /// <summary>
+    /// lucide "chevron-down" (24 units, stroke 3) at <paramref name="size"/>, turned over when open: the
+    /// arrow of the classic filters and model families, as the frozen panel draws it (FilterTags.tsx).
+    /// </summary>
+    public static Canvas ClassicChevron(double size, bool open, Brush brush)
+    {
+        double u = size / 24;
+        var c = Box(size, size, Geo.Stroke(Geo.Geometry(Geo.Poly(false, 6 * u, 9 * u, 12 * u, 15 * u, 18 * u, 9 * u)), brush, 3 * u));
+        if (open) c.RenderTransform = new RotateTransform { Angle = 180, CenterX = size / 2, CenterY = size / 2 };
+        return c;
+    }
+
     /// <summary>SF "arrow.up.arrow.down" at 9 pt semibold, in its 12 × 12 frame.</summary>
     public static Canvas Sort(Brush brush) => Box(12, 12,
         Geo.Stroke(Geo.Geometry(
@@ -246,17 +258,11 @@ internal static class Icons
     {
         double lw = size * 2.4 / 24;
         double pad = size * 3.5 / 24;
-        double r = (size - 2 * pad - lw) / 2;
+        // The stroke rides on this circle, as in SwiftUI; both parts are paths, so layout rounds neither off the other.
+        double r = size / 2 - pad;
         var g = new Grid { Width = size, Height = size, IsHitTestVisible = false, VerticalAlignment = VerticalAlignment.Center };
-        g.Children.Add(new Ellipse
-        {
-            Width = size - 2 * pad - lw,
-            Height = size - 2 * pad - lw,
-            Stroke = new SolidColorBrush(Theme.Hex(text, 0.18)),
-            StrokeThickness = lw,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
+        g.Children.Add(Box(size, size, Geo.Stroke(
+            new EllipseGeometry { Center = new Point(size / 2, size / 2), RadiusX = r, RadiusY = r }, new SolidColorBrush(Theme.Hex(text, 0.18)), lw)));
         var arcCanvas = new Canvas { Width = size, Height = size };
         arcCanvas.Children.Add(Geo.Stroke(Geo.Arc(size / 2, size / 2, r, 0, 90), new SolidColorBrush(Theme.Hex(text)), lw));
         g.Children.Add(arcCanvas);

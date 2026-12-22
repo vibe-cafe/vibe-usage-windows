@@ -8,8 +8,9 @@ internal sealed partial class PanelWindow
 {
     private UIElement SignInBody()
     {
-        var body = new StackPanel { Height = Theme.CardBodyHeight, Padding = new Thickness(0, 3, 0, 0) };
-        var title = new StackPanel { Orientation = Orientation.Horizontal, Height = 18, Spacing = 6 };
+        var body = new StackPanel { Height = Theme.CardBodyHeight };
+        // Raised 4 in the same card height, as the Mac's: the words sit low in their line (like 「还没有要看的订阅」).
+        var title = new StackPanel { Orientation = Orientation.Horizontal, Height = 18, Spacing = 6, Margin = new Thickness(0, -4, 0, 0) };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Height = 26, Spacing = 14,
             Margin = new Thickness(0, 12, 0, 0) };
         var reason = model.LinkError;

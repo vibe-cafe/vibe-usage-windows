@@ -388,7 +388,7 @@ internal sealed partial class PanelWindow
         stack.Children.Add(titleRow);
         stack.Children.Add(body);
         if (underlay == null) return Theme.Card(stack);
-        stack.Margin = new Thickness(Theme.CardPadding - 1);
+        stack.Margin = new Thickness(Theme.CardPadding);
         var inside = new Grid();
         inside.Children.Add(underlay);
         inside.Children.Add(stack);

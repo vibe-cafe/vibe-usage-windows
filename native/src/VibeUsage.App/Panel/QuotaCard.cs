@@ -144,7 +144,7 @@ internal sealed partial class PanelWindow
         var label = Theme.T("去设置", 13, Face.Text, Wt.Regular, Theme.Text);
         // The text's line box, rounded to whole DIPs like the rest of the card.
         double line = Math.Round(Theme.LineHeight(13, Face.Text));
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7, Height = line };
+        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 + QuotaIcons.ChevronBearing, Height = line };
         content.Children.Add(Sized(Theme.AtBaseline(label, Theme.Ascent(13, Face.Text)), line));
         content.Children.Add(QuotaIcons.ChevronRight(Theme.Solid(Theme.TextC(0.7))));
         var go = Bare(content, "empty-settings", "去设置", () => SettingsRequested?.Invoke(new Settings.SettingsDestination.Quotas()));
@@ -265,7 +265,7 @@ internal sealed partial class PanelWindow
         double room = CardContentWidth - NameWidth;
         double width = (room - MeterGap * (meters.Count - 1)) / meters.Count;
         string? fix = row.RecoveryLabel;
-        double fixWidth = fix == null ? 0 : Theme.ApproximateWidth(fix, 13) + 6 + 4 + 12;
+        double fixWidth = fix == null ? 0 : Theme.ApproximateWidth(fix, 13) + 6 + QuotaIcons.ChevronBearing + 4 + 12;
         var bars = new List<(Path Pace, double Width)?>();
         for (int i = 0; i < meters.Count; i++)
         {
@@ -285,7 +285,7 @@ internal sealed partial class PanelWindow
         var provider = row.Provider;
         var label = Theme.T(fix, 13, Face.Text, Wt.Regular, Theme.Strong);
         var chevron = QuotaIcons.ChevronRight(Theme.Strong);
-        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, Height = RowNameLine };
+        var line = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 + QuotaIcons.ChevronBearing, Height = RowNameLine };
         line.Children.Add(Sized(Theme.AtBaseline(label, Theme.BaselineIn(RowNameLine, (13, Face.Text))), RowNameLine));
         line.Children.Add(chevron);
         var button = Bare(line, "fix-" + provider, $"{provider.DisplayName()}，{fix}", () => Fix(row),
@@ -1113,7 +1113,7 @@ internal sealed partial class PanelWindow
         var stack = new StackPanel();
         var header = new Grid();
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 14 });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var name = Theme.Block(Theme.R(row.Provider.DisplayName(), 11));
         if (row.PlanLabel is { } p)
@@ -1125,6 +1125,8 @@ internal sealed partial class PanelWindow
         header.Children.Add(PopoverLine(name, TextLine(11), Theme.Ascent(11, Face.Text)));
         if (row.ResetCreditsCount is int credits and > 0)
         {
+            // The Mac row's spacer (14 at least) between two 5 pt gaps.
+            header.ColumnDefinitions[1].MinWidth = 5 + 14 + 5;
             var c = PopoverText($"重置券 {credits} 张", 11, Wt.Regular, Theme.Secondary);
             Grid.SetColumn(c, 2);
             header.Children.Add(c);
@@ -1270,6 +1272,9 @@ internal static class QuotaIcons
         foreach (var ch in children) c.Children.Add(ch);
         return c;
     }
+
+    /// <summary>The blank the Mac symbol carries before its ink; <see cref="ChevronRight"/> has none, so a gap after words adds it.</summary>
+    public const double ChevronBearing = 2;
 
     /// <summary>SF "chevron.right" at 8 pt semibold.</summary>
     public static Canvas ChevronRight(Brush brush)

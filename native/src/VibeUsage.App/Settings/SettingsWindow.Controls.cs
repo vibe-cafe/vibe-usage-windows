@@ -72,7 +72,7 @@ internal sealed partial class SettingsWindow
 
     /// <summary>The panel's card (gradient, top highlight, tight shadow); 16 DIP sides, 6 top and bottom by default.</summary>
     private static Grid Card(UIElement content, double top = 6, double bottom = 6) =>
-        Theme.Card(content, new Thickness(15, top - 1, 15, bottom - 1));
+        Theme.Card(content, new Thickness(Theme.CardPadding, top, Theme.CardPadding, bottom));
 
     /// <summary>Rows inside a card: each 36 DIP (48 tall) under a 1 DIP slot the rule between rows is drawn in.</summary>
     private static StackPanel Rows() => new();
@@ -557,10 +557,13 @@ internal sealed partial class SettingsWindow
         return c;
     }
 
-    /// <summary>A provider's mark in its 22 DIP slot, 15 DIP, at the start of the slot.</summary>
+    /// <summary>A provider's 15 DIP mark in its 22 DIP slot, drawn from the slot's start (Mac <c>QuotaRowMark</c>, modern).</summary>
     private static FrameworkElement Mark(Backend.Provider provider, Brush brush)
     {
-        var mark = Icons.Mark(State.DisplayMapping.Provider(provider), 15, brush);
+        var p = State.DisplayMapping.Provider(provider);
+        var mark = QuotaIcons.Glyph(p, 15, brush);
+        // Only as wide as what is drawn: centred in 15 it would start a DIP or two in.
+        mark.Width = mark.Height = 15 * ProviderMarks.DrawnSize(p, 22) / 18;
         var slot = new Grid { Width = 22, Height = 22, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         mark.HorizontalAlignment = HorizontalAlignment.Left;
         mark.VerticalAlignment = VerticalAlignment.Center;
