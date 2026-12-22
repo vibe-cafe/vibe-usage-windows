@@ -5,6 +5,13 @@ namespace VibeUsage.Display;
 // Logical panel units. Callers supply measured bounds in a common coordinate space.
 public static class PanelLayout
 {
+    /// <summary>
+    /// The new panel's cards (Mac <c>ModernTheme</c>): <see cref="CardInset"/> in from its sides,
+    /// <see cref="CardPadding"/> around their text. A card's outline takes none of the padding: WinUI
+    /// rounds an outline to whole pixels by itself (1 + 15 DIP came to 24.5 pixels at 150 %, not 24, #145).
+    /// </summary>
+    public const double PanelWidth = 520, CardInset = 12, CardPadding = 16;
+
     public static double QuotaLabelWidth(IEnumerable<string> labels) =>
         Math.Max(28, Math.Ceiling(7 + labels.Select(s => s.EnumerateRunes().Sum(r => r.IsAscii ? 6.6 : 11)).DefaultIfEmpty().Max()));
 

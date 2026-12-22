@@ -5,6 +5,26 @@ namespace VibeUsage.Display.Tests;
 
 public class PanelLayoutTests
 {
+    /// <summary>
+    /// The text, the curve and the bars are drawn 464 DIP wide; with a pixel less in the card WinUI
+    /// clips them: at 150 % the curve's end dot lost its right half (#145).
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(1.25)]
+    [InlineData(1.5)]
+    [InlineData(1.75)]
+    [InlineData(2)]
+    [InlineData(2.25)]
+    [InlineData(2.5)]
+    [InlineData(3)]
+    public void aCardHasRoomForItsTextAtEveryScale(double scale)
+    {
+        double Pixels(double dip) => Math.Round(dip * scale, MidpointRounding.AwayFromZero);
+        double card = Pixels(PanelLayout.PanelWidth) - 2 * Pixels(PanelLayout.CardInset);
+        Assert.Equal(RecentUsageStrip.Width * scale, card - 2 * Pixels(PanelLayout.CardPadding));
+    }
+
     [Theory]
     [InlineData(Period.Today)]
     [InlineData(Period.RollingDay)]
