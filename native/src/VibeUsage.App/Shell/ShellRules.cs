@@ -39,7 +39,7 @@ public static class OpenPolicy
     /// pointer tell: at the icon's centre (<see cref="AnchorAtCentre"/>), with the pointer off the icon at the
     /// press and now and the taskbar or the 「^」 overflow still in front, it was the keyboard. A mouse
     /// click brings its own place, so a busy UI thread that gets to the press and the select only after the
-    /// pointer has left still finds the mouse, except for a click within 1 px of that centre. A touch leaves the
+    /// pointer has left still finds the mouse, except for a click as near that centre as counts. A touch leaves the
     /// pointer off the icon too, but Windows suppresses it then: that opens as a mouse click does, and so does
     /// the keyboard used after a touch until the mouse moves. Without the icon's place or the pointer's state, or
     /// with another window already in front (clicked before a busy UI thread got to the message), it stays a
@@ -58,13 +58,24 @@ public static class OpenPolicy
             ? OpenSource.TrayKeyboard : OpenSource.TrayMouse;
 
     /// <summary>
-    /// Whether a tray message's anchor is the centre of the icon's rectangle. Windows 11 puts it there for Enter
-    /// and Space (measured on build 26300; the documentation says the upper-left corner), and where the click
-    /// landed for the mouse. Both are physical pixels, but Explorer rounds the two apart: the keyboard's anchor
-    /// was 1 px right of the centre at 200 %, 1 px left at 150 % and on it in the 「^」 overflow. So 1 px counts.
+    /// Whether a tray message's anchor is the centre of the icon's rectangle, give or take
+    /// <see cref="CentreTolerancePx"/>. Windows 11 puts it there for Enter and Space (measured on build 26300; the
+    /// documentation says the upper-left corner), and where the click landed for the mouse. All in physical pixels.
     /// </summary>
-    public static bool AnchorAtCentre(int x, int y, Box icon) =>
-        Math.Abs(x - icon.Cx) <= 1 && Math.Abs(y - icon.Cy) <= 1;
+    /// <param name="scale">The scale of the icon's monitor, 1 for 100 %.</param>
+    public static bool AnchorAtCentre(int x, int y, Box icon, double scale)
+    {
+        int tolerance = CentreTolerancePx(scale);
+        return Math.Abs(x - icon.Cx) <= tolerance && Math.Abs(y - icon.Cy) <= tolerance;
+    }
+
+    /// <summary>
+    /// How far off the rectangle's centre still counts: 1 DIP, rounded up to whole pixels (1 at 100 %, 2 at 125 to
+    /// 200 %, 3 at 225 to 300 %). The keyboard's anchor is the exact centre of the icon's button as UI Automation
+    /// reads it, but the rectangle from Shell_NotifyIconGetRect is rounded otherwise: its centre was 0 or 1 px off
+    /// at 100 to 200 % and 2 px at 225 % (build 26300, on the taskbar and in the 「^」 overflow).
+    /// </summary>
+    public static int CentreTolerancePx(double scale) => (int)Math.Ceiling(scale);
 
     /// <summary>Only keyboard opens show the focus ring on the first control.</summary>
     public static bool ShowsFocusRing(OpenSource source) => source is OpenSource.TrayKeyboard or OpenSource.MenuKeyboard;

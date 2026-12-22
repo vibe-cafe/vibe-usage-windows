@@ -198,12 +198,21 @@ internal sealed partial class FlyoutController : IDisposable
         bool? cursorSuppressed = Win32.CursorSuppressed;
         Win32.RECT? icon = null;
         bool? cursorOnIcon = keySelect || pressedOnIcon || decision != TrayToggleGate.Decision.Open ? null : CursorOnIcon("select", at, out icon);
-        bool? anchorAtCentre = icon is Win32.RECT r ? OpenPolicy.AnchorAtCentre(at.X, at.Y, ToBox(r)) : null;
+        bool? anchorAtCentre = null;
+        int? tolerance = null;
+        if (icon is Win32.RECT r)
+        {
+            var box = ToBox(r);
+            var centre = new Win32.POINT((int)box.Cx, (int)box.Cy);
+            double scale = Win32.DpiOfMonitor(Win32.MonitorFromPoint(centre, Win32.MONITOR_DEFAULTTONEAREST)) / 96.0; // 1 when unknown
+            anchorAtCentre = OpenPolicy.AnchorAtCentre(at.X, at.Y, box, scale);
+            tolerance = OpenPolicy.CentreTolerancePx(scale);
+        }
         string front = Win32.ClassName(Win32.GetForegroundWindow());
         var source = OpenPolicy.TraySource(keySelect, pressedOnIcon, cursorOnIcon, anchorAtCentre, cursorSuppressed, front);
         ShellLog.Write($"tray select keyboard={source == OpenSource.TrayKeyboard} message={(keySelect ? "NIN_KEYSELECT" : "NIN_SELECT")} " +
                        $"pressedOnIcon={pressedOnIcon} cursorOnIcon={cursorOnIcon} anchorAtCentre={anchorAtCentre} " +
-                       $"cursorSuppressed={cursorSuppressed} fg={front} anchor={at} icon={icon} visible={visible} -> {decision}");
+                       $"cursorSuppressed={cursorSuppressed} fg={front} anchor={at} icon={icon} tolerance={tolerance} visible={visible} -> {decision}");
         switch (decision)
         {
             case TrayToggleGate.Decision.Open:

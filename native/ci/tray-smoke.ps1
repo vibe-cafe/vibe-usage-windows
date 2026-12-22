@@ -647,10 +647,10 @@ if ($front) {
 # varies, so the test plays Explorer's part: it passes the foreground right on and posts
 # NIN_KEYSELECT, the message documented for the keyboard. It says nothing about what this
 # Windows sends for a real Enter; Windows 11 sends K2's messages. Both carry the icon's centre, as measured
-# there for the keyboard; K2 is judged by it, so it is read again here in case the icon has moved since.
+# there for the keyboard, read again right before each: the icon may have moved, and K2 is judged by it.
+Focus-Form
 $ic = Wait-IconCenter 5000
 if ($ic) { $ix = $ic[0]; $iy = $ic[1] }
-Focus-Form
 $trayHost = Find-Window 'VibeUsage.Native.TrayHost'
 $appPid = (Get-Process -Name 'vibe-usage-app' | Select-Object -First 1).Id
 [VuNative]::AllowSetForegroundWindow([uint32]$appPid) | Out-Null
@@ -671,6 +671,9 @@ Check "K' 键盘打开后按 Esc：面板收起" (New-LogLines) 'hide reason=esc
 # release, NIN_SELECT. Only their place (the icon's centre), the pointer (still on the test window, not suppressed
 # by a touch) and the taskbar in front tell it from a click.
 Focus-Form
+$ic = Wait-IconCenter 5000
+if ($ic) { $ix = $ic[0]; $iy = $ic[1] }
+$wp = [IntPtr](($iy -shl 16) -bor ($ix -band 0xFFFF))
 $taskbar = Find-Window 'Shell_TrayWnd'
 [VuNative]::AllowSetForegroundWindow([uint32]$appPid) | Out-Null # now, with the test window in front, and again below
 [VuNative]::SetForegroundWindow($taskbar) | Out-Null
@@ -857,8 +860,10 @@ Add-Result 'B6 托盘点击晚到 150 毫秒、点托盘后只把鼠标移开：
 # B7: the UI thread is busy before the click comes, so the press as well as the select is handled after the pointer
 # has left (4 of 25 quick clicks in the VM, 2026-12-23). B6's delay sits in the select, after the press has seen the
 # pointer on the icon, so this needs its own (--test-tray-press-delay). The clicks land a few pixels off the icon's
-# centre: left, right, below. The log must show everything else as for the keyboard, so that only the click's place
-# keeps it a mouse one.
+# centre: left, right, below, by more than counts as the centre (OpenPolicy.CentreTolerancePx: 1 px at 100 %, 2 at
+# 150 %, the scales this runs at, and 3 up to 300 %), also when Explorer reports a click 1 px up or left of the
+# pointer, as in the VM. The log must show everything else as for the keyboard, so that only the click's place keeps
+# it a mouse one.
 Stop-App
 New-LogLines | Out-Null
 if (Test-Path $iconFile) { Remove-Item $iconFile }

@@ -52,27 +52,57 @@ public class OpenPolicyTests
     }
 
     [Theory]
-    // Enter and Space, with the rectangle Windows gave (build 26300): 200 % at two places, 150 %, the 「^」 overflow.
-    [InlineData(1463, 1392, 1430, 1344, 64, 96, true)]
-    [InlineData(1335, 1392, 1302, 1344, 64, 96, true)]
-    [InlineData(1576, 1404, 1553, 1368, 48, 72, true)]
-    [InlineData(1359, 1270, 1319, 1230, 80, 80, true)]
-    // 1 px off the centre (1462, 1392) either way counts, 2 px does not.
-    [InlineData(1461, 1391, 1430, 1344, 64, 96, true)]
-    [InlineData(1463, 1393, 1430, 1344, 64, 96, true)]
-    [InlineData(1460, 1392, 1430, 1344, 64, 96, false)]
-    [InlineData(1464, 1392, 1430, 1344, 64, 96, false)]
-    [InlineData(1462, 1390, 1430, 1344, 64, 96, false)]
-    [InlineData(1462, 1394, 1430, 1344, 64, 96, false)]
-    // Clicks: the icon's left edge (taken for the keyboard before this rule), and the screen's bottom row.
-    [InlineData(1432, 1392, 1430, 1344, 64, 96, false)]
-    [InlineData(1461, 1439, 1430, 1344, 64, 96, false)]
-    // No anchor (NOTIFYICON_VERSION_4 not taken: the message carries the icon's id), and the 「^」 button's rectangle.
-    [InlineData(1, 0, 1430, 1344, 64, 96, false)]
-    [InlineData(1359, 1270, 1366, 1344, 64, 96, false)]
-    public void TheAnchorIsAtTheIconsCentreWithinAPixel(int x, int y, int left, int top, int width, int height, bool atCentre)
+    // Enter and Space on Windows 11 build 26300, with the rectangle Windows gave: on the taskbar, then in the 「^」 overflow.
+    [InlineData(96, 1691, 1416, 1675, 1392, 32, 48)]
+    [InlineData(96, 1640, 1355, 1620, 1335, 40, 40)]
+    [InlineData(120, 1635, 1410, 1615, 1380, 40, 60)]
+    [InlineData(120, 1569, 1334, 1543, 1308, 50, 50)]
+    [InlineData(144, 1576, 1404, 1553, 1368, 48, 72)]
+    [InlineData(144, 1499, 1312, 1470, 1283, 60, 60)]
+    [InlineData(168, 1520, 1398, 1491, 1356, 56, 84)]
+    [InlineData(168, 1428, 1291, 1393, 1256, 70, 70)]
+    [InlineData(192, 1463, 1392, 1430, 1344, 64, 96)]
+    [InlineData(192, 1359, 1270, 1319, 1230, 80, 80)]
+    [InlineData(216, 1406, 1386, 1368, 1332, 72, 108)]
+    [InlineData(216, 1287, 1249, 1240, 1202, 90, 90)]
+    public void TheKeyboardsAnchorIsAtTheIconsCentre(int dpi, int x, int y, int left, int top, int width, int height)
     {
-        Assert.Equal(atCentre, OpenPolicy.AnchorAtCentre(x, y, new Box(left, top, width, height)));
+        Assert.True(OpenPolicy.AnchorAtCentre(x, y, new Box(left, top, width, height), dpi / 96.0));
+    }
+
+    [Theory]
+    [InlineData(96, 1)]
+    [InlineData(120, 2)]
+    [InlineData(144, 2)]
+    [InlineData(168, 2)]
+    [InlineData(192, 2)]
+    [InlineData(216, 3)]
+    [InlineData(240, 3)]
+    [InlineData(288, 3)]
+    public void OneDipOffTheCentreCountsAndAPixelMoreDoesNot(int dpi, int tolerance)
+    {
+        double scale = dpi / 96.0;
+        var icon = new Box(1000, 1000, 32 * scale, 48 * scale); // the centre falls on a whole pixel at each of these
+        int cx = (int)icon.Cx, cy = (int)icon.Cy;
+        Assert.Equal(tolerance, OpenPolicy.CentreTolerancePx(scale));
+        foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+        {
+            Assert.True(OpenPolicy.AnchorAtCentre(cx + dx * tolerance, cy + dy * tolerance, icon, scale));
+            Assert.False(OpenPolicy.AnchorAtCentre(cx + dx * (tolerance + 1), cy + dy * (tolerance + 1), icon, scale));
+        }
+    }
+
+    [Theory]
+    // Clicks at 200 %: the icon's left edge (taken for the keyboard before this rule), 10 px above its centre, the screen's bottom row.
+    [InlineData(1432, 1392, 1430, 1344, 64, 96)]
+    [InlineData(1461, 1382, 1430, 1344, 64, 96)]
+    [InlineData(1461, 1439, 1430, 1344, 64, 96)]
+    // No anchor (NOTIFYICON_VERSION_4 not taken: the message carries the icon's id), and the 「^」 button's rectangle.
+    [InlineData(1, 0, 1430, 1344, 64, 96)]
+    [InlineData(1359, 1270, 1366, 1344, 64, 96)]
+    public void AClicksOwnPlaceIsNotTheCentre(int x, int y, int left, int top, int width, int height)
+    {
+        Assert.False(OpenPolicy.AnchorAtCentre(x, y, new Box(left, top, width, height), 2));
     }
 
     [Fact]
