@@ -50,6 +50,7 @@ internal sealed partial class FlyoutController : IDisposable
     private readonly TrayIcon tray;
     private readonly LaunchOptions options;
     private readonly TrayToggleGate gate = new(() => Win32.GetDoubleClickTime());
+    private readonly TrayPressTracker press = new();
     private readonly Win32.WinEventProc foregroundProc; // must stay referenced: native code calls them
     private readonly Win32.WinEventProc shellProc;
     private readonly Win32.WinEventProc appProc;
@@ -188,16 +189,19 @@ internal sealed partial class FlyoutController : IDisposable
 
     private void OnTraySelected(Win32.POINT at, bool keySelect)
     {
-        // CI: the UI thread busy when the tray's click comes, so a click elsewhere lands before the open (tray-smoke B4).
+        // CI: the UI thread busy when the tray's click comes, so a click elsewhere lands before the open (tray-smoke B4),
+        // or the pointer has left the icon (B6).
         if (options.TraySelectDelayMs > 0) System.Threading.Thread.Sleep(options.TraySelectDelayMs);
         // The gate goes by the message alone. Who opens is looked up now, before anything slow: the pointer moves on.
         var decision = gate.OnSelect(Now, visible, keySelect);
+        bool pressedOnIcon = press.TakeOnIcon(Now);
         bool? cursorSuppressed = Win32.CursorSuppressed;
-        bool? cursorOnIcon = keySelect || decision != TrayToggleGate.Decision.Open ? null : CursorOnIcon("select", at);
+        bool? cursorOnIcon = keySelect || pressedOnIcon || decision != TrayToggleGate.Decision.Open ? null : CursorOnIcon("select", at);
         string front = Win32.ClassName(Win32.GetForegroundWindow());
-        var source = OpenPolicy.TraySource(keySelect, cursorOnIcon, cursorSuppressed, front);
+        var source = OpenPolicy.TraySource(keySelect, pressedOnIcon, cursorOnIcon, cursorSuppressed, front);
         ShellLog.Write($"tray select keyboard={source == OpenSource.TrayKeyboard} message={(keySelect ? "NIN_KEYSELECT" : "NIN_SELECT")} " +
-                       $"cursorOnIcon={cursorOnIcon} cursorSuppressed={cursorSuppressed} fg={front} anchor={at} visible={visible} -> {decision}");
+                       $"pressedOnIcon={pressedOnIcon} cursorOnIcon={cursorOnIcon} cursorSuppressed={cursorSuppressed} fg={front} " +
+                       $"anchor={at} visible={visible} -> {decision}");
         switch (decision)
         {
             case TrayToggleGate.Decision.Open:
@@ -211,8 +215,13 @@ internal sealed partial class FlyoutController : IDisposable
 
     private void OnTrayPressed()
     {
-        ShellLog.Write($"tray press visible={visible}");
-        gate.OnButtonDown(Now, visible, visible ? null : CursorOnIcon("press"));
+        // The pointer is looked up before the log line: a slow disk must not give it time to leave the icon.
+        long now = Now;
+        bool open = visible;
+        bool? cursorOnIcon = open ? null : CursorOnIcon("press");
+        press.OnPress(Now, cursorOnIcon);
+        ShellLog.Write($"tray press visible={open} cursorOnIcon={cursorOnIcon}");
+        gate.OnButtonDown(now, open, cursorOnIcon);
     }
 
     /// <summary>A double-click's second press: the panel ends open (<see cref="TrayToggleGate.OnDoubleClick"/>).</summary>

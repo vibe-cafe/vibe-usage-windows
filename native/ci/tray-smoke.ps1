@@ -645,7 +645,8 @@ if ($front) {
 
 # K: keyboard open. Win+B moves focus into the notification area, but which icon gets it
 # varies, so the test plays Explorer's part: it passes the foreground right on and posts
-# the icon's NIN_KEYSELECT, as Explorer does for Enter on a focused icon.
+# NIN_KEYSELECT, the message documented for the keyboard. It says nothing about what this
+# Windows sends for a real Enter; Windows 11 sends K2's messages.
 Focus-Form
 $trayHost = Find-Window 'VibeUsage.Native.TrayHost'
 $appPid = (Get-Process -Name 'vibe-usage-app' | Select-Object -First 1).Id
@@ -668,6 +669,7 @@ Check "K' 键盘打开后按 Esc：面板收起" (New-LogLines) 'hide reason=esc
 # front tell it from a click.
 Focus-Form
 $taskbar = Find-Window 'Shell_TrayWnd'
+[VuNative]::AllowSetForegroundWindow([uint32]$appPid) | Out-Null # now, with the test window in front, and again below
 [VuNative]::SetForegroundWindow($taskbar) | Out-Null
 Pump 300
 $trayFront = [VuNative]::GetForegroundWindow() -eq $taskbar
@@ -793,9 +795,10 @@ Close-Panel
 # B4: B3 with a set order. The UI thread is held 150 ms when the tray's click comes (--test-tray-select-delay,
 # a busy UI thread), so the press on the form 30 ms after the icon's surely lands before the open begins:
 # the form is in front from the start and stays, and only the window under the click as the open began
-# (the taskbar) tells it from the tray the user clicked. The pointer has left the icon by then, as for a
-# keyboard open (#191); the form in front keeps it a mouse one. Each try closes through the open's own check and
+# (the taskbar) tells it from the tray the user clicked. Each try closes through the open's own check and
 # never shows. B5: the control with the same delay, B0's icon alone with the form in front: opens and stays.
+# B6: only the pointer leaves the icon during the delay, no click elsewhere: the taskbar is still in front, as for
+# a keyboard open (#191), and the press on the icon keeps it a mouse one: opens and stays, without the keyboard.
 Stop-App
 New-LogLines | Out-Null
 if (Test-Path $iconFile) { Remove-Item $iconFile }
@@ -823,6 +826,30 @@ for ($try = 1; $try -le 3; $try++) {
 Add-Result 'B4 托盘点击晚到 150 毫秒（界面线程忙）、点托盘后 30 毫秒点别的窗口：三次都在显示前收起' (@($early | Where-Object { -not $_.Pass }).Count -eq 0) (
     @($early | ForEach-Object { "try $($_.Try): $(if ($_.Pass) { 'closed before it showed' } else { 'not closed before it showed' })" }) + @($early | ForEach-Object { $_.Lines }))
 Open-Kept 'B5 托盘点击晚到 150 毫秒、别的程序窗口在前台时只点托盘图标：三次都弹出并留住'
+# 80 ms: after Explorer has passed the press on, and well before the delayed select looks for the pointer.
+$movedOff = @()
+for ($try = 1; $try -le 3; $try++) {
+    Focus-Form
+    New-LogLines | Out-Null
+    Press-Now $ix $iy
+    $gapTimer = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($gapTimer.ElapsedMilliseconds -lt 80) { }
+    Move-Cursor $fx $fy
+    Pump 2000
+    $l = New-LogLines
+    $up = Panel-Up
+    $panelHwnd = (Read-Numbers $rectFile) | Select-Object -First 1
+    $panelInFront = [VuNative]::GetForegroundWindow().ToInt64() -eq $panelHwnd
+    $movedOff += [pscustomobject]@{ Try = $try; Up = $up; InFront = $panelInFront; Lines = $l
+        Pass = ((Any $l 'tray select keyboard=False message=NIN_SELECT pressedOnIcon=True .*-> Open') -and
+            (Any $l 'show source=TrayMouse .*activate=no isForeground=False') -and -not (Any $l 'hide reason=|focus \S+ ring=True') -and
+            $up -and -not $panelInFront) }
+    if ($up) { Click $ix $iy; Pump 1000 }
+}
+Focus-Form
+New-LogLines | Out-Null
+Add-Result 'B6 托盘点击晚到 150 毫秒、点托盘后只把鼠标移开：三次都按鼠标打开，面板弹出并留住，不拿键盘' (@($movedOff | Where-Object { -not $_.Pass }).Count -eq 0) (
+    @($movedOff | ForEach-Object { "try $($_.Try): pass=$($_.Pass) shown=$($_.Up) panel in front=$($_.InFront)" }) + @($movedOff | ForEach-Object { $_.Lines }))
 
 # P2: the footer's power button quits.
 $ic = Wait-IconCenter 5000

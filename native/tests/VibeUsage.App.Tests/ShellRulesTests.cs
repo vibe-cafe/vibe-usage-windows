@@ -22,24 +22,29 @@ public class OpenPolicyTests
 
     [Theory]
     // NIN_SELECT with the pointer on the icon: a mouse click, on the taskbar or in the 「^」 overflow.
-    [InlineData(false, true, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
-    [InlineData(false, true, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayMouse)]
+    [InlineData(false, false, true, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, true, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayMouse)]
+    // On the icon at the press, off it by now: a mouse click whose pointer moved on, not looked up again or found gone.
+    [InlineData(false, true, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, true, false, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
     // Off the icon with the tray in front: Enter or Space on Windows 11 (#191).
-    [InlineData(false, false, false, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
-    [InlineData(false, false, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayKeyboard)]
+    [InlineData(false, false, false, false, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
+    [InlineData(false, false, false, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayKeyboard)]
     // The same with the pointer suppressed: a touch or a pen. Not known to be shown: as the message says.
-    [InlineData(false, false, true, "Shell_TrayWnd", OpenSource.TrayMouse)]
-    [InlineData(false, false, null, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, true, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, null, "Shell_TrayWnd", OpenSource.TrayMouse)]
     // Off the icon with something else in front: the user clicked away before the message was handled (#183).
-    [InlineData(false, false, false, "Chrome_WidgetWin_1", OpenSource.TrayMouse)]
-    [InlineData(false, false, false, "", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, false, "Chrome_WidgetWin_1", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, false, "", OpenSource.TrayMouse)]
     // The icon's place unknown: as the message says.
-    [InlineData(false, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
-    [InlineData(true, null, true, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
-    [InlineData(true, null, false, "Chrome_WidgetWin_1", OpenSource.TrayKeyboard)]
-    public void ASelectOffTheIconIsTheKeyboards(bool keySelect, bool? cursorOnIcon, bool? cursorSuppressed, string foregroundClass, OpenSource source)
+    [InlineData(false, false, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(true, false, null, true, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
+    [InlineData(true, false, null, false, "Chrome_WidgetWin_1", OpenSource.TrayKeyboard)]
+    [InlineData(true, true, null, false, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
+    public void ASelectOffTheIconIsTheKeyboards(bool keySelect, bool pressedOnIcon, bool? cursorOnIcon, bool? cursorSuppressed,
+        string foregroundClass, OpenSource source)
     {
-        Assert.Equal(source, OpenPolicy.TraySource(keySelect, cursorOnIcon, cursorSuppressed, foregroundClass));
+        Assert.Equal(source, OpenPolicy.TraySource(keySelect, pressedOnIcon, cursorOnIcon, cursorSuppressed, foregroundClass));
     }
 
     [Fact]
@@ -228,6 +233,45 @@ public class MenuSourceTrackerTests
         var t = new MenuSourceTracker();
         t.OnRightButton(10_000);
         Assert.True(t.TakeIsKeyboard(10_000 + MenuSourceTracker.RightClickMenuMs + 1)); // stale press
+    }
+}
+
+public class TrayPressTrackerTests
+{
+    [Fact]
+    public void APressOnTheIconCountsForItsOwnSelectOnly()
+    {
+        var t = new TrayPressTracker();
+        t.OnPress(10_000, cursorOnIcon: true);
+        Assert.True(t.TakeOnIcon(10_150));  // handled late, wherever the pointer is by now
+        Assert.False(t.TakeOnIcon(10_400)); // Enter right after the click, without a press of its own
+    }
+
+    [Fact]
+    public void AClickHeldDownStillCountsAndAnOldPressDoesNot()
+    {
+        var t = new TrayPressTracker();
+        t.OnPress(10_000, cursorOnIcon: true);
+        Assert.True(t.TakeOnIcon(10_000 + TrayPressTracker.SelectAfterPressMs));
+        t.OnPress(20_000, cursorOnIcon: true); // no select followed: the icon was dragged
+        Assert.False(t.TakeOnIcon(20_000 + TrayPressTracker.SelectAfterPressMs + 1));
+    }
+
+    [Theory]
+    [InlineData(false)] // Enter on Windows 11: a press with the pointer elsewhere
+    [InlineData(null)]  // the panel open, or the icon's place unknown
+    public void ALaterPressReplacesTheRecord(bool? cursorOnIcon)
+    {
+        var t = new TrayPressTracker();
+        t.OnPress(10_000, cursorOnIcon: true);
+        t.OnPress(10_300, cursorOnIcon);
+        Assert.False(t.TakeOnIcon(10_301));
+    }
+
+    [Fact]
+    public void WithoutAPressThereIsNoRecord()
+    {
+        Assert.False(new TrayPressTracker().TakeOnIcon(10_000));
     }
 }
 

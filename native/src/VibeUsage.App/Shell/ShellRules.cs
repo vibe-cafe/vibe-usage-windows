@@ -35,18 +35,20 @@ public static class OpenPolicy
 
     /// <summary>
     /// Who selected the tray icon. Windows 11 sends NIN_SELECT for Enter and Space too, after the press and
-    /// release of a click (#191, measured 2026-12-23), so for that message the pointer tells: off the icon,
-    /// with the taskbar or the 「^」 overflow still in front, it was the keyboard. A touch leaves the pointer off
-    /// the icon too, but Windows suppresses it then: that opens as a mouse click does, and so does the keyboard
-    /// used after a touch until the mouse moves. Without the icon's place or the pointer's state, or with another
-    /// window already in front (clicked before a busy UI thread got to the message), it stays a mouse click.
+    /// release of a click (#191, measured 2026-12-23), so for that message the pointer tells: off the icon
+    /// at the press and now, with the taskbar or the 「^」 overflow still in front, it was the keyboard. A touch
+    /// leaves the pointer off the icon too, but Windows suppresses it then: that opens as a mouse click does, and
+    /// so does the keyboard used after a touch until the mouse moves. Without the icon's place or the pointer's
+    /// state, or with another window already in front (clicked before a busy UI thread got to the message), it
+    /// stays a mouse click.
     /// </summary>
     /// <param name="keySelect">The message was NIN_KEYSELECT, always the keyboard's.</param>
-    /// <param name="cursorOnIcon">Null when the icon's place is unknown.</param>
+    /// <param name="pressedOnIcon"><see cref="TrayPressTracker"/>: the pointer was on the icon at this click's press, wherever it is now.</param>
+    /// <param name="cursorOnIcon">Whether it is on the icon now; null when the icon's place is unknown.</param>
     /// <param name="cursorSuppressed"><see cref="Win32.CursorSuppressed"/>: the user is on touch or a pen; null when unknown.</param>
     /// <param name="foregroundClass">The class of the window in front as the message is handled.</param>
-    public static OpenSource TraySource(bool keySelect, bool? cursorOnIcon, bool? cursorSuppressed, string foregroundClass) =>
-        keySelect || cursorOnIcon == false && cursorSuppressed == false && DismissPolicy.IsTaskbarOrOverflow(foregroundClass)
+    public static OpenSource TraySource(bool keySelect, bool pressedOnIcon, bool? cursorOnIcon, bool? cursorSuppressed, string foregroundClass) =>
+        keySelect || !pressedOnIcon && cursorOnIcon == false && cursorSuppressed == false && DismissPolicy.IsTaskbarOrOverflow(foregroundClass)
             ? OpenSource.TrayKeyboard : OpenSource.TrayMouse;
 
     /// <summary>Only keyboard opens show the focus ring on the first control.</summary>
@@ -214,6 +216,31 @@ public sealed class MenuSourceTracker
 
     /// <summary>The menu closed: forget any right-button message that arrived while it was up.</summary>
     public void Clear() => lastRightButton = None;
+}
+
+/// <summary>
+/// The press before a NIN_SELECT found the pointer on the icon: a mouse click, even when the pointer has moved
+/// on by the time the select is handled (<see cref="OpenPolicy.TraySource"/>, #191). Every press replaces the
+/// record (Windows 11 sends one for Enter and Space too, with the pointer elsewhere), the next select takes it,
+/// and it expires, so an earlier click never makes a keyboard open look like a mouse one.
+/// </summary>
+public sealed class TrayPressTracker
+{
+    /// <summary>A click held down this long is still the same click, as for the gate.</summary>
+    public const long SelectAfterPressMs = TrayToggleGate.SwallowExpiryMs;
+    private const long None = long.MinValue / 2;
+    private long pressedOnIconAt = None;
+
+    /// <param name="cursorOnIcon">Null when not looked up (the panel is open) or the icon's place is unknown.</param>
+    public void OnPress(long now, bool? cursorOnIcon) => pressedOnIconAt = cursorOnIcon == true ? now : None;
+
+    /// <summary>Whether the select handled now had its press on the icon; consumes the record.</summary>
+    public bool TakeOnIcon(long now)
+    {
+        bool onIcon = now - pressedOnIconAt <= SelectAfterPressMs;
+        pressedOnIconAt = None;
+        return onIcon;
+    }
 }
 
 /// <summary>
