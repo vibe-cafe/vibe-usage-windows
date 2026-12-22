@@ -223,10 +223,10 @@ fn discover_candidates(environment: &DiscoveryEnvironment) -> Vec<ClaudeLaunch> 
 /// A user's own switch does not stop the read: the probe keeps it off and
 /// still reads the quota (`vibe_core::claude_nonessential`).
 ///
-/// When the system or a proxy variable sends an Anthropic host through SOCKS
-/// and Claude Code has no HTTP proxy to use, Claude Code is not started either
-/// (it would connect direct with the user's login): the card is paused, without
-/// older numbers, and the next refresh looks again
+/// When the system, or an `ALL_PROXY` set alone, sends an Anthropic host
+/// through SOCKS and Claude Code has no HTTP proxy to use, Claude Code is not
+/// started either (it would connect direct with the user's login): the card is
+/// paused, without older numbers, and the next refresh looks again
 /// (`egress_check::ClaudeRoute::SocksUnusable`).
 pub async fn fetch(
     egress: crate::egress_check::Settings,
