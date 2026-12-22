@@ -75,7 +75,7 @@ internal sealed partial class SettingsWindow
         var order = model.TabOrder;
         var enabled = order.Where(model.IsSelected).ToArray();
         var disabled = order.Where(p => !model.IsSelected(p)).ToArray();
-        var rediscover = Pill("重新检测", "rediscover", model.Rediscover, icon: QuotaIcons.Refresh(Theme.Text), tooltip: "重新检测本机产品");
+        var rediscover = HeaderAction("重新检测", "rediscover", model.Rediscover, QuotaIcons.Refresh(Theme.Secondary), "重新检测本机产品");
         page.Children.Add(PageHeader("订阅配额", $"{enabled.Length} / {products.Length} 已开启 · 拖动排序", rediscover));
 
         var table = new StackPanel();

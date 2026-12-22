@@ -111,7 +111,8 @@ public sealed class InterfaceStyleTests : IDisposable
         }
         Assert.Empty(calls);
         app.SelectPeriod(new(Period.SevenDays));
-        Assert.Equal(("select_period", classic), Assert.Single(calls));
+        // The account first, a local read; then the one request (#134).
+        Assert.Equal([("get_app_status", false), ("select_period", classic)], calls);
     }
 
     [Fact]

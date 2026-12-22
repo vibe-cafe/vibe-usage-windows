@@ -118,11 +118,11 @@ internal sealed partial class PanelWindow
         };
     }
 
-    private void SelectPeriod(UsageRange range)
+    private async void SelectPeriod(UsageRange range)
     {
         var watch = options.RectFile == null ? null : System.Diagnostics.Stopwatch.StartNew();
         CloseMenu(redraw: model.Panel.Range == range);
-        model.SelectPeriod(range);
+        await model.SelectPeriodAsync(range);
         if (watch == null) return;
         var state = model.Figures(model.Now).State;
         bool activity = model.Activity().Report != null;

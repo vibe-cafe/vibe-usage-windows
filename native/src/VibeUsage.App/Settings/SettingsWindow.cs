@@ -262,23 +262,26 @@ internal sealed partial class SettingsWindow : Window
     /// <summary>CI only: the window handle and its client area on screen (the screenshots crop the title bar off for the side-by-side).</summary>
     public void WriteRectFile()
     {
-        if (string.IsNullOrEmpty(options.SettingsRectFile)) return;
+        if (options.SettingsRectFile is not { Length: > 0 } file) return;
         DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
-            try
+            Win32.GetClientRect(Hwnd, out var c);
+            var origin = new Win32.POINT(0, 0);
+            Win32.ClientToScreen(Hwnd, ref origin);
+            var visible = Win32.VisibleRect(Hwnd);
+            int captionPixels = (int)Math.Round(clientCaptionHeight * Win32.GetDpiForWindow(Hwnd) / 96.0);
+            string text = $"{(long)Hwnd} {origin.X} {origin.Y + captionPixels} {c.Width} {c.Height - captionPixels} {visible.Left} {visible.Top} {visible.Width} {visible.Height}";
+            ShellLog.Files.Post("settings rect file", () =>
             {
-                Win32.GetClientRect(Hwnd, out var c);
-                var origin = new Win32.POINT(0, 0);
-                Win32.ClientToScreen(Hwnd, ref origin);
-                var visible = Win32.VisibleRect(Hwnd);
-                int captionPixels = (int)Math.Round(clientCaptionHeight * Win32.GetDpiForWindow(Hwnd) / 96.0);
-                File.WriteAllText(options.SettingsRectFile,
-                    $"{(long)Hwnd} {origin.X} {origin.Y + captionPixels} {c.Width} {c.Height - captionPixels} {visible.Left} {visible.Top} {visible.Width} {visible.Height}");
-            }
-            catch (IOException ex)
-            {
-                ShellLog.Write("settings rect file: " + ex.GetType().Name);
-            }
+                try
+                {
+                    File.WriteAllText(file, text);
+                }
+                catch (Exception ex)
+                {
+                    ShellLog.Write("settings rect file: " + ex.GetType().Name);
+                }
+            });
         });
     }
 
