@@ -230,11 +230,13 @@ internal sealed partial class AppModel
         return new(key.Sources.ToArray(), key.Hostnames.ToArray());
     }
 
-    private void UpdateActivityFilters()
+    private async void UpdateActivityFilters()
     {
         var key = ActivityKey(Panel.Range);
         if (Classic || !IsConfigured || requestedActivity == null || key == requestedActivity) return;
         var filters = RequestActivity(key);
+        // Another account's server is not asked about this one's terminals and tools.
+        if (!await SameAccountAsync() || requestedActivity != key) return;
         Run(() => backend.ChangeFiltersAsync(SelectionQuery, filters), "change_filters");
     }
 
@@ -283,8 +285,9 @@ internal sealed partial class AppModel
     /// The linked account and server as the backend reports them (a local
     /// read). A change — another key or server through the shared config, an
     /// unlink — drops every result of the previous account (shown, kept,
-    /// pending and on its way) and the terminals picked in the filter (that
-    /// account's machines).
+    /// pending and on its way) and everything that narrows the usage (Mac
+    /// vibe-usage-app#214): the filters picked from that account's terminals,
+    /// tools and models, and the picked subscription.
     /// </summary>
     private void ApplyStatus(AppStatus status)
     {
@@ -303,10 +306,11 @@ internal sealed partial class AppModel
             shownKey = null;
             pendingRead = null;
             finishedReads.Clear();
-            ClassicFilters.Clear();
             errors.Clear();
-            if (Panel.Filters.Hostnames.Count > 0) Panel.Filters = new(Panel.Filters.Sources, Panel.Filters.Models);
-            ShellLog.Write("usage: account or server changed, figures and terminal filter dropped");
+            ClassicFilters.Clear();
+            Panel.Filters = new();
+            Panel.SelectedSubscription = null;
+            ShellLog.Write("usage: account or server changed, figures and filters dropped");
         }
         account = next;
     }
@@ -317,6 +321,22 @@ internal sealed partial class AppModel
         if (await ReadAccountAsync() is not { } status) return false;
         ApplyStatus(status);
         return true;
+    }
+
+    /// <summary>
+    /// The account again (local, no network) while the panel can be up: the CLI may have linked
+    /// another one since it opened. The selected period of a new account is then read; the backend
+    /// joins a read already under way.
+    /// </summary>
+    /// <returns>Whether the account is still the same.</returns>
+    private async Task<bool> SameAccountAsync()
+    {
+        long generation = accountGeneration;
+        await RefreshAccountAsync();
+        if (accountGeneration == generation) return true;
+        if (IsConfigured) ReadUsage(SelectionRead());
+        NotifyChanged();
+        return false;
     }
 
     /// <summary>The account as the backend reports it (<c>get_app_status</c>, local), not applied; null when the read failed.</summary>
@@ -558,10 +578,26 @@ internal sealed partial class AppModel
 
     // -- actions --------------------------------------------------------------------------
 
-    /// <summary>A period from the title row or the time menu: read it (the backend reuses a fresh result).</summary>
-    public void SelectPeriod(UsageRange range)
+    /// <summary>The period clicked last, while its account check is on its way.</summary>
+    private UsageRange? pickedRange;
+
+    public async void SelectPeriod(UsageRange range) => await SelectPeriodAsync(range);
+
+    /// <summary>
+    /// A period from the title row or the time menu: read it (the backend reuses a fresh result).
+    /// The account comes first (local, no network), as in the Mac's <c>selectUsagePeriod</c>: the CLI
+    /// may have linked another one with the panel open, and the kept figures of the period would be
+    /// the previous account's (#134). The panel stays as it is until the check answers.
+    /// </summary>
+    public async Task SelectPeriodAsync(UsageRange range)
     {
-        if (range == Panel.Range) return;
+        if (range == (pickedRange ?? Panel.Range)) return;
+        pickedRange = range;
+        long generation = accountGeneration;
+        var status = await ReadAccountAsync();
+        if (disposed || pickedRange != range) return;
+        pickedRange = null;
+        if (status != null) ApplyStatus(status);
         Panel.Range = range;
         var read = SelectionRead();
         bool cached = results.ContainsKey(read.Key);
@@ -571,6 +607,8 @@ internal sealed partial class AppModel
         if (cached) shownKey = read.Key;
         else pendingRead = read;
         ReadUsage(read, selectionChanged: true);
+        // Another account reaches the header and the footer too, or brings the sign-in back.
+        if (accountGeneration != generation) NotifyChanged();
     }
 
     public void SetFilters(UsageFilters filters)

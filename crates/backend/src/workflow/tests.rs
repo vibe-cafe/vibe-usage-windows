@@ -550,6 +550,41 @@ async fn successful_sync_refreshes_other_activity_filters_only_when_reselected()
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_sync_after_the_cli_linked_another_account_drops_the_previous_filters() {
+    let f = Fixture::new(false, true, vec![]);
+    settle().await;
+    f.app.change_filters(
+        start(),
+        ActivityFilters {
+            sources: ["codex".into()].into(),
+            hostnames: ["old-pc".into()].into(),
+        },
+    );
+    settle().await;
+    f.net.take();
+
+    let config = &f.app.ctx().config;
+    let mut linked = config.load().unwrap();
+    linked.api_key = Some("new-fixture-key".into());
+    config.save(&linked).unwrap();
+    f.net.success.store(true, Ordering::SeqCst);
+    commands::trigger_sync(f.app.clone());
+    settle().await;
+    let expected = [
+        Call::Sync,
+        Call::Usage(start()),
+        Call::Activity(start(), Default::default()),
+    ];
+    assert_eq!(f.net.take(), expected);
+
+    // The panel then takes the account up, on the same period without filters: no further request.
+    let app = f.app.clone();
+    tokio::spawn(async move { app.select_period(start(), Default::default()).await });
+    settle().await;
+    assert!(f.net.take().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
 async fn custom_open_caps_extra_reads_and_reuses_other_shortcuts_for_five_minutes() {
     let f = Fixture::new(false, true, vec![]);
     settle().await;

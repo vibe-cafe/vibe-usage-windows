@@ -410,6 +410,7 @@ public class AppModelUsageTests
         };
         backend.Respond = (name, args) =>
         {
+            if (name == "get_app_status") return Task.FromResult(Status(script.Key));
             Assert.Equal("select_period", name);
             if (args.GetProperty("query").GetProperty("kind").GetString() != "days") return Usage(now, 1);
             selected = true;
@@ -437,7 +438,7 @@ public class AppModelUsageTests
         Assert.True(allDrawnBeforeCommand && sentKnownId);
 
         var held = new TaskCompletionSource<System.Text.Json.JsonElement>();
-        backend.Respond = (_, _) => held.Task;
+        backend.Respond = (name, _) => name == "get_app_status" ? Task.FromResult(Status(script.Key)) : held.Task;
         // The card has drawn today; a never-prefetched period keeps it faded while it waits.
         model.Figures(now);
         model.SelectPeriod(new UsageRange(Period.NinetyDays));
@@ -497,6 +498,8 @@ public class AppModelUsageTests
         /// <summary>Requests to the service, by query.</summary>
         public readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Reads = new();
         public readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Commands = new();
+        /// <summary>The filters each command sent, as JSON.</summary>
+        public readonly List<string> SentFilters = [];
         public readonly Dictionary<string, Task<System.Text.Json.JsonElement>> Pending = new();
         public (string Account, string Query, System.Text.Json.JsonElement Data, DateTimeOffset At)? Recent;
         public int TotalReads => Reads.Values.Sum();
@@ -536,6 +539,7 @@ public class AppModelUsageTests
         {
             script.Commands.AddOrUpdate(name, 1, (_, n) => n + 1);
             if (args.TryGetProperty("context", out var context)) script.Context = context.GetInt64();
+            if (args.TryGetProperty("filters", out var filters)) script.SentFilters.Add(filters.GetRawText());
             return name switch
             {
                 "get_app_status" => script.Status ?? Task.FromResult(Status(script.Key)),
@@ -635,11 +639,18 @@ public class AppModelUsageTests
         Assert.Equal(classic, request.TryGetProperty("classic", out var style) && style.GetBoolean());
         var filters = request.GetProperty("filters");
         var sources = filters.GetProperty("sources").EnumerateArray();
-        if (classic) Assert.Empty(sources);
-        else Assert.Equal("codex", Assert.Single(sources).GetString());
         var hosts = filters.GetProperty("hostnames").EnumerateArray();
-        if (relink && !classic) Assert.Equal("h", Assert.Single(hosts).GetString());
-        else Assert.Empty(hosts);
+        // The same account again keeps the filters; a new one starts without any.
+        if (relink && !classic)
+        {
+            Assert.Equal("codex", Assert.Single(sources).GetString());
+            Assert.Equal("h", Assert.Single(hosts).GetString());
+        }
+        else
+        {
+            Assert.Empty(sources);
+            Assert.Empty(hosts);
+        }
         Assert.Equal("syncing", model.Sync.Status);
         if (classic) Assert.Equal(7, model.ClassicFigures().Total.Cost);
         else
@@ -789,7 +800,7 @@ public class AppModelUsageTests
         using var _ = backend;
         model.PanelOpening();
         Assert.Equal(FiguresState.Current, model.Figures(now).State);
-        model.SetFilters(new UsageFilters(["codex"], null, ["h"]));
+        model.SetFilters(new UsageFilters(["codex"], ["gpt"], ["h"]));
 
         // The CLI links another account through the shared config; its first read fails.
         script.Key = "vu-****bbbb";
@@ -798,9 +809,157 @@ public class AppModelUsageTests
         var figures = model.Figures(now);
         Assert.Equal(FiguresState.Unavailable, figures.State);
         Assert.Null(figures.Snapshot);
-        // The previous account's machines leave the filter; the tool stays.
+        // Nothing picked on the previous account narrows this one's figures, or reaches its server.
+        AssertNoFilters(model);
+        Assert.Equal(NoFilters, script.SentFilters[^1]);
+    }
+
+    private const string NoFilters = """{"sources":[],"hostnames":[]}""";
+
+    private static void AssertNoFilters(AppModel model)
+    {
+        Assert.Empty(model.Panel.Filters.Sources);
+        Assert.Empty(model.Panel.Filters.Models);
         Assert.Empty(model.Panel.Filters.Hostnames);
-        Assert.Equal(["codex"], model.Panel.Filters.Sources);
+        Assert.Null(model.Panel.SelectedSubscription);
+        Assert.False(model.ClassicFilters.Active);
+    }
+
+    /// <summary>A panel left open on 24H with 7D read as well and filters picked, for an account the CLI is about to replace.</summary>
+    private static (AppModel Model, FakeBackend Backend) OpenWithTwoPeriodsRead(Script script, DateTimeOffset now, bool classic = false)
+    {
+        script.Usage = query => Usage(now.AddHours(-1), query.Contains("\"days\":7") ? 70 : 9);
+        var (model, backend) = Start(script, () => now, classic: classic);
+        model.PanelOpening();
+        model.SelectPeriod(new UsageRange(Period.SevenDays));
+        model.SelectPeriod(new UsageRange(Period.RollingDay));
+        if (classic) model.ClassicFilters[ClassicDimension.Terminal].Add("h");
+        else model.SetFilters(new UsageFilters(["codex"], ["gpt"], ["h"]));
+        script.SentFilters.Clear();
+        script.Commands.Clear();
+        return (model, backend);
+    }
+
+    /// <summary>
+    /// #134: the CLI links another account, or the same one on another server, while the panel stays
+    /// open. A period read before the change must not show the previous account's figures.
+    /// </summary>
+    [Theory]
+    [InlineData("account", false)]
+    [InlineData("server", false)]
+    [InlineData("account", true)]
+    public void APeriodPickedAfterTheAccountChangedNeverDrawsThePreviousAccounts(string change, bool classic)
+    {
+        var now = Local(29, 15, 42);
+        var script = new Script();
+        var (model, backend) = OpenWithTwoPeriodsRead(script, now, classic);
+        using var _ = backend;
+        var next = change == "account" ? Status("vu-****bbbb") : Status(script.Key, "https://other.invalid");
+        var status = new TaskCompletionSource<System.Text.Json.JsonElement>();
+        script.Status = status.Task;
+        script.Key = change == "account" ? "vu-****bbbb" : script.Key;
+        script.Recent = null;
+        var held = new TaskCompletionSource<System.Text.Json.JsonElement>();
+        script.Usage = _ => held.Task;
+        var frames = new System.Collections.Concurrent.ConcurrentQueue<(FiguresState State, double? Cost, double Classic)>();
+        model.Changed += () =>
+        {
+            var figures = model.Figures(now);
+            frames.Enqueue((figures.State, figures.Snapshot?.Total.Cost, model.ClassicFigures().Total.Cost));
+        };
+
+        var week = new UsageRange(Period.SevenDays);
+        model.SelectPeriod(week);
+        // Until the account is known the panel stays as it was: neither the kept figures nor loading blocks.
+        Assert.Empty(frames);
+        Assert.Equal(Period.RollingDay, model.Panel.Range.Period);
+        Assert.Empty(script.SentFilters);
+
+        status.SetResult(next);
+        WaitFor(() => !frames.IsEmpty && script.SentFilters.Count > 0);
+        Assert.Equal(week, model.Panel.Range);
+        Assert.All(frames, f => Assert.Equal((FiguresState.Loading, (double?)null, 0d), f));
+        AssertNoFilters(model);
+        Assert.Equal([NoFilters], script.SentFilters);
+
+        held.SetResult(UsageJson(now.AddHours(-1), 4));
+        WaitFor(() => model.Figures(now).State == FiguresState.Current);
+        Assert.Equal(4, model.Figures(now).Snapshot!.Total.Cost);
+        Assert.DoesNotContain(frames, f => f.Cost is 70 or 9 || f.Classic is 70 or 9);
+    }
+
+    [Fact]
+    public void TheLastPeriodClickedWinsWhateverOrderTheAccountChecksAnswer()
+    {
+        var now = Local(29, 15, 42);
+        var script = new Script();
+        var (model, backend) = OpenWithTwoPeriodsRead(script, now);
+        using var _ = backend;
+        var first = new TaskCompletionSource<System.Text.Json.JsonElement>();
+        var second = new TaskCompletionSource<System.Text.Json.JsonElement>();
+        script.Status = first.Task;
+        model.SelectPeriod(new UsageRange(Period.SevenDays));
+        script.Status = second.Task;
+        model.SelectPeriod(new UsageRange(Period.ThirtyDays));
+        second.SetResult(Status(script.Key));
+        WaitFor(() => model.Panel.Range.Period == Period.ThirtyDays);
+        first.SetResult(Status(script.Key));
+        Thread.Sleep(50);
+        Assert.Equal(Period.ThirtyDays, model.Panel.Range.Period);
+        Assert.Equal(1, script.Commands["select_period"]);
+    }
+
+    /// <summary>The change is first noticed by a click on a filter: the pick belongs to the previous account too.</summary>
+    [Fact]
+    public void AFilterPickedAfterTheAccountChangedIsDroppedAndNotSent()
+    {
+        var now = Local(29, 15, 42);
+        var script = new Script();
+        var (model, backend) = OpenWithTwoPeriodsRead(script, now);
+        using var _ = backend;
+        script.Key = "vu-****bbbb";
+        script.Usage = _ => Usage(now.AddHours(-1), 4);
+        model.SetFilters(new UsageFilters(["codex"], ["gpt"], ["h", "another"]));
+        AssertNoFilters(model);
+        Assert.False(script.Commands.ContainsKey("change_filters"));
+        Assert.Equal([NoFilters], script.SentFilters);
+        Assert.Equal(FiguresState.Current, model.Figures(now).State);
+        Assert.Equal(4, model.Figures(now).Snapshot!.Total.Cost);
+    }
+
+    /// <summary>
+    /// A finished sync brings the usage of the account the CLI synced. The panel takes that account
+    /// up then, filters back at their defaults; for the same account it asks for nothing.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AFinishedSyncTakesUpTheAccountTheCliLinked(bool changed)
+    {
+        var now = Local(29, 15, 42);
+        var script = new Script();
+        var (model, backend) = OpenWithTwoPeriodsRead(script, now);
+        using var _ = backend;
+        model.Panel.SelectedSubscription = VibeUsage.Display.Provider.Codex;
+        if (changed) script.Key = "vu-****bbbb";
+        script.Usage = _ => Usage(now.AddHours(-1), 4);
+        backend.Publish(new BackendEvent.SyncChanged(new SyncState("syncing")));
+        Assert.Empty(script.Commands);
+        backend.Publish(new BackendEvent.SyncChanged(new SyncState("success")));
+        Assert.Equal(1, script.Commands["get_app_status"]);
+        if (changed)
+        {
+            AssertNoFilters(model);
+            Assert.Equal([NoFilters], script.SentFilters);
+            Assert.Equal(4, model.Figures(now).Snapshot!.Total.Cost);
+        }
+        else
+        {
+            Assert.Empty(script.SentFilters);
+            Assert.Equal(["h"], model.Panel.Filters.Hostnames);
+            Assert.Equal(VibeUsage.Display.Provider.Codex, model.Panel.SelectedSubscription);
+            Assert.Equal(9, model.Figures(now).Snapshot!.Total.Cost);
+        }
     }
 
     [Fact]

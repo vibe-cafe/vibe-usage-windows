@@ -95,7 +95,7 @@ impl Dashboard {
     pub(super) fn clear_account(&mut self) {
         self.account = None;
         self.invalidate();
-        self.filters.hostnames.clear();
+        self.filters = ActivityFilters::default();
     }
 
     fn invalidate(&mut self) {
