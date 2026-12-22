@@ -277,7 +277,7 @@ internal sealed partial class SettingsWindow : Window
                 {
                     File.WriteAllText(file, text);
                 }
-                catch (IOException ex)
+                catch (Exception ex)
                 {
                     ShellLog.Write("settings rect file: " + ex.GetType().Name);
                 }

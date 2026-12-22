@@ -251,7 +251,7 @@ public partial class ShellApp : Application
                 {
                     File.WriteAllText(file, text);
                 }
-                catch (IOException)
+                catch (Exception)
                 {
                     // The test script may be reading it; next tick writes again.
                 }

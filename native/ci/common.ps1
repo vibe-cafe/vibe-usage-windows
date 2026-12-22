@@ -264,6 +264,26 @@ function New-LogLines {
     $script:Seen = $all.Count
     return $new
 }
+# New lines, read until $Enough finds in them what the step looks for, and once more 300 ms later so
+# that a line too many is seen as well. When the time is up it returns what came, and the step's own
+# check fails on that. For steps that wait on the screen, not on a fixed time: the app writes its log
+# on a background thread (#158), so the screen can be there before the line is in the file, by seconds
+# when the runner's disk hangs.
+function Read-LogUntil([scriptblock]$Enough, [int]$TimeoutMs = 10000) {
+    $lines = @()
+    $end = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
+    do {
+        $lines += @(New-LogLines)
+        if (& $Enough $lines) {
+            Pump 300
+            $lines += @(New-LogLines)
+            return $lines
+        }
+        Pump 100
+    } while ([DateTime]::UtcNow -lt $end)
+    Write-Host "log: the lines waited for did not all come within $TimeoutMs ms"
+    return $lines
+}
 function Wait-LogLine([string]$Pattern, [int]$TimeoutMs = 5000) {
     $end = [DateTime]::UtcNow.AddMilliseconds($TimeoutMs)
     while ([DateTime]::UtcNow -lt $end) {

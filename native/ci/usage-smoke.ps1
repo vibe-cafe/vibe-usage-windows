@@ -283,7 +283,7 @@ if (-not $before) {
     $costBefore = FindButton $before '^预估费用 '
     $focusBefore = $before | Where-Object { $_.Focused } | Select-Object -First 1
     $after = Wait-Ui $proc.Id { param($ui) $c = FindButton $ui '^预估费用 '; $c -and $c.Name -ne $costBefore.Name } 30
-    $l = New-LogLines
+    $l = @(Read-LogUntil { param($l) Any $l 'sync: success' })
     $kept = @($watch | Where-Object {
         $b = FindButton $before $_
         $a = FindButton $after $_
@@ -308,7 +308,7 @@ $moneyBefore = @($before | Where-Object { $_.Type -eq 'Text' -and $_.Name -match
 New-LogLines | Out-Null
 $after = Wait-Ui $proc.Id { param($ui)
     (@($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -match '^\$\d\S*$' } | ForEach-Object { $_.Name }) -join ' ') -ne $moneyBefore } 35
-$l = New-LogLines
+$l = @(Read-LogUntil { param($l) (Any $l 'sync: success') -and (Any $l 'classic usage: drawn again alone') })
 $watch = @('^设置$', '^更新数据$', '^关闭$')
 $kept = @($watch | Where-Object {
     $b = FindButton $before $_
