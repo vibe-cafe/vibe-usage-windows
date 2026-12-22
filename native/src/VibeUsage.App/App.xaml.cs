@@ -40,7 +40,11 @@ public partial class ShellApp : Application
         InitializeComponent();
         // Windows are only hidden, never closed, until Quit; nothing else ends the app.
         DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
-        UnhandledException += (_, e) => ShellLog.Write("unhandled: " + e.Exception);
+        UnhandledException += (_, e) =>
+        {
+            ShellLog.Write("unhandled: " + e.Exception);
+            ShellLog.Flush();
+        };
     }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
@@ -52,6 +56,7 @@ public partial class ShellApp : Application
         catch (Exception ex)
         {
             ShellLog.Write("launch failed: " + ex);
+            ShellLog.Flush();
             throw;
         }
     }
@@ -239,14 +244,18 @@ public partial class ShellApp : Application
         iconFileTimer.Tick += (_, _) =>
         {
             var r = tray?.TryGetIconRect("ci-icon-file");
-            try
+            string text = r is Win32.RECT x ? $"{x.Left} {x.Top} {x.Width} {x.Height}" : "none";
+            ShellLog.Files.Post("icon rect file", () =>
             {
-                File.WriteAllText(file, r is Win32.RECT x ? $"{x.Left} {x.Top} {x.Width} {x.Height}" : "none");
-            }
-            catch (IOException)
-            {
-                // The test script may be reading it; next tick writes again.
-            }
+                try
+                {
+                    File.WriteAllText(file, text);
+                }
+                catch (IOException)
+                {
+                    // The test script may be reading it; next tick writes again.
+                }
+            });
         };
         iconFileTimer.Start();
     }

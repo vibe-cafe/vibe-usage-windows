@@ -849,15 +849,19 @@ internal sealed partial class FlyoutController : IDisposable
 
     private void WriteRectFile()
     {
-        if (string.IsNullOrEmpty(options.RectFile)) return;
-        try
+        if (options.RectFile is not { Length: > 0 } file) return;
+        string text = $"{(long)panel.Hwnd} {(int)card.X} {(int)card.Y} {(int)card.W} {(int)card.H}";
+        ShellLog.Files.Post("panel rect file", () =>
         {
-            File.WriteAllText(options.RectFile, $"{(long)panel.Hwnd} {(int)card.X} {(int)card.Y} {(int)card.W} {(int)card.H}");
-        }
-        catch (Exception ex)
-        {
-            ShellLog.Write("rect file: " + ex.Message);
-        }
+            try
+            {
+                File.WriteAllText(file, text);
+            }
+            catch (Exception ex)
+            {
+                ShellLog.Write("rect file: " + ex.Message);
+            }
+        });
     }
 
     public void Dispose()
