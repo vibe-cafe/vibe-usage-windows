@@ -493,6 +493,7 @@ internal sealed class DemoData
     {
         var state = new JsonObject { ["status"] = status, ["lastSyncAt"] = lastSync.ToUnixTimeMilliseconds() };
         if (status == "error" && syncMessage != null) state["message"] = syncMessage;
+        if (status == "error" && scene.SyncPaused) state["paused"] = true;
         return state;
     }
 
@@ -525,7 +526,15 @@ internal sealed class DemoData
     /// <summary>The scene's readings of the enabled subscriptions.</summary>
     private JsonArray Quotas()
     {
-        if (classicFixture != null) return classicFixture["get_rate_limits"]!.DeepClone().AsArray();
+        if (classicFixture != null)
+        {
+            // The classic fixture's readings, one of them replaced by the scene's own (a pause).
+            var fixture = classicFixture["get_rate_limits"]!.DeepClone().AsArray();
+            if (scene.Reading is { } own)
+                for (int i = 0; i < fixture.Count; i++)
+                    if ((string?)fixture[i]!["provider"] == own.Provider) fixture[i] = own.Read(readings);
+            return fixture;
+        }
         var all = readings.For(scene);
         if (settingsScene?.Warnings == true)
             foreach (var q in DemoSettings.Warnings(readings)) all[(string)q["provider"]!] = q;

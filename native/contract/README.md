@@ -64,6 +64,8 @@ using var quotas = await backend.WatchQuotasAsync(showQuotas);
 
 `rate-limits-updated` 同一轮的 `scope` 相同（`null` 表示全部，产品 ID 表示单家），`snapshots` 包含所有已启用订阅。开始和进度事件的 `refreshing` 为真，`providers` 只列仍待读取结果的产品。结束事件的 `refreshing` 为假，`providers` 列出本轮实际读取的全部产品。`get_cached_rate_limits` 返回当前状态，空闲时 `scope` 为 `null`、`providers` 为空。开机等待代理时 `refreshing` 为真、产品列表为空。
 
+`get_sync_state` 和 `sync-state` 事件的 `status` 为 `error` 时，`message` 是要显示的整句。因为算不出系统代理的线路而没同步时多一个 `"paused": true`，其他情况不带这个字段；下一次同步开始时清除。
+
 ## 无界面开发和验证
 
 `FakeBackend` 默认从共享样例返回合成结果。可以用 `Publish` 推送类型化事件，或用 `Respond` 模拟特定命令的等待、失败及连续响应。设置按项修改、登录项开关及已推送的状态保存在实例内存中。

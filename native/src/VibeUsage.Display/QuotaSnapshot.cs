@@ -49,7 +49,7 @@ public enum Failure
     LoginRefreshFailed, ProgramNotFound, ProgramOutdated, ProgramNoAnswer, LocalRecordUnreadable,
     EndpointTimedOut, EndpointUnreachable, EndpointHttpStatus, EndpointUnrecognized, CredentialStoreUnavailable,
     CliRuntimeMissing, CliTimedOut, CliFailed, CliUnrecognizedOutput, CliSchemaMismatch, CliNoResult, CliReportedFailure,
-    EgressRegionUnsupported, EgressUnconfirmed, ProxyNotDetected, ProxyUnsupported
+    EgressRegionUnsupported, EgressUnconfirmed, ProxyNotDetected, ProxyUnsupported, ProxyUnresolved
 }
 
 public sealed record QuotaWindow(double Utilization, DateTimeOffset? ResetsAt = null, double? WindowSeconds = null);

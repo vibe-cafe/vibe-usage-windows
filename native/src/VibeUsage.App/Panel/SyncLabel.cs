@@ -19,6 +19,9 @@ public abstract record SyncLabel
     /// <summary>「同步出错」 + the first line of the reason; <paramref name="Detail"/> is the full message (tooltip).</summary>
     public sealed record Failed(string Reason, string Detail) : SyncLabel;
 
+    /// <summary>「读不到系统代理设置，已暂停同步」: a sync held back by the system proxy (#210). The sentence says it all, without 「同步出错」.</summary>
+    public sealed record Paused(string Text) : SyncLabel;
+
     /// <summary>「上次同步 26 分钟前」.</summary>
     public sealed record Synced(string Ago) : SyncLabel
     {
@@ -33,13 +36,16 @@ public abstract record SyncLabel
     private const string FailurePrefix = "同步失败: ";
 
     /// <param name="status">The backend's <c>sync-state</c> status: idle, syncing, success or error.</param>
-    public static SyncLabel Make(string status, string? message, DateTimeOffset? lastSuccess, DateTimeOffset now)
+    /// <param name="paused">The error is a pause (<c>SyncState.Paused</c>).</param>
+    public static SyncLabel Make(string status, string? message, DateTimeOffset? lastSuccess, DateTimeOffset now, bool paused = false)
     {
         var relative = lastSuccess is { } last ? Relative(last, now) : null;
         switch (status)
         {
             case "syncing":
                 return new Syncing(relative);
+            case "error" when paused && message is { Length: > 0 }:
+                return new Paused(message);
             case "error":
                 var detail = message ?? "";
                 var reason = detail.StartsWith(FailurePrefix, StringComparison.Ordinal) ? detail[FailurePrefix.Length..] : detail;

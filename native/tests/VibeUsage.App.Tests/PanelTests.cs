@@ -56,6 +56,18 @@ public class SyncLabelTests
         var label = SyncLabel.Make("error", "同步失败: 网络连接超时\n详细信息", Now.AddMinutes(-5), Now);
         Assert.Equal(new SyncLabel.Failed("网络连接超时", "同步失败: 网络连接超时\n详细信息"), label);
     }
+
+    /// <summary>#210: a sync held back by the system proxy is one sentence, without 「同步出错」, and goes with the next state.</summary>
+    [Fact]
+    public void APauseIsItsOwnSentence()
+    {
+        const string message = "读不到系统代理设置，已暂停同步";
+        Assert.Equal(new SyncLabel.Paused(message), SyncLabel.Make("error", message, Now.AddMinutes(-5), Now, paused: true));
+        Assert.IsType<SyncLabel.Failed>(SyncLabel.Make("error", message, null, Now));
+        Assert.IsType<SyncLabel.Failed>(SyncLabel.Make("error", null, null, Now, paused: true));
+        Assert.IsType<SyncLabel.Syncing>(SyncLabel.Make("syncing", null, null, Now));
+        Assert.IsType<SyncLabel.Synced>(SyncLabel.Make("success", null, Now, Now));
+    }
 }
 
 public class PathMarkupTests

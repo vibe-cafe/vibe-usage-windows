@@ -435,6 +435,7 @@ public class QuotaPanelDisplayTests
     [InlineData(Failure.EgressUnconfirmed, "无法确认网络出口，已暂停读取")]
     [InlineData(Failure.ProxyNotDetected, "未检测到代理，已暂停读取")]
     [InlineData(Failure.ProxyUnsupported, "代理无法照着走，已暂停读取")]
+    [InlineData(Failure.ProxyUnresolved, "读不到系统代理设置，已暂停读取")]
     public void everyNetworkPauseKeepsAvailableMetersAndExplainsItsRoute(Failure failure, string reason)
     {
         var s = new QuotaSnapshot(Codex, QuotaStatus.NoData) { LiveFailure = failure, EgressRegion = "CN" };

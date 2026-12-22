@@ -682,6 +682,8 @@ public class AppModelUsageTests
         Assert.Equal(AppIdentity.Product + " · 同步中…", model.TrayTooltip());
         backend.Publish(new BackendEvent.SyncChanged(new SyncState("error", "同步失败：网络超时")));
         Assert.EndsWith("同步失败：网络超时", model.TrayTooltip());
+        backend.Publish(new BackendEvent.SyncChanged(new SyncState("error", "读不到系统代理设置，已暂停同步", Paused: true)));
+        Assert.EndsWith("读不到系统代理设置，已暂停同步", model.TrayTooltip());
         backend.Publish(new BackendEvent.SyncChanged(new SyncState("success", null, (ulong)now.AddMinutes(-3).ToUnixTimeMilliseconds())));
         Assert.EndsWith("上次同步 3 分钟前", model.TrayTooltip());
         Assert.False(script.Commands.ContainsKey("panel_opened"));

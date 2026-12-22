@@ -118,4 +118,17 @@ public class ClassicUsageTests
         quota = quota with { EmptyReason = EmptyReason.NoWindow, LiveFailure = Failure.ProxyNotDetected };
         Assert.Equal("没有生效的额度窗口", ClassicQuota.Status(quota, "Codex", false, true, ZCodeRegion.BigModel, null));
     }
+
+    /// <summary>#210: the classic card names the system proxy, with and without numbers kept; a network failure keeps its own words.</summary>
+    [Fact]
+    public void TheClassicCardNamesAnUnreadableSystemProxy()
+    {
+        string Status(QuotaSnapshot q) => ClassicQuota.Status(q, "Codex", false, true, ZCodeRegion.BigModel, null);
+        var paused = new QuotaSnapshot(Provider.Codex, QuotaStatus.NoData) { LiveFailure = Failure.ProxyUnresolved };
+        Assert.Equal("读不到系统代理设置，已暂停读取", Status(paused));
+        Assert.Null(ClassicQuota.Source(paused));
+        Assert.Equal("来源：上次实时读取 · 读不到系统代理设置，已暂停读取",
+            ClassicQuota.Source(paused with { Status = QuotaStatus.Ok, SevenDay = new(21), Source = QuotaSource.Live }));
+        Assert.Equal("连接失败", Status(paused with { Status = QuotaStatus.RetryableError, LiveFailure = Failure.EndpointUnreachable }));
+    }
 }

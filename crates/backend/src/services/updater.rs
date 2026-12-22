@@ -131,12 +131,11 @@ pub(crate) async fn fetch_update(
     manifest_url: &str,
 ) -> Result<Option<UpdateInfo>, String> {
     require_updates()?;
-    let res = http
-        .get(manifest_url)
-        .timeout(std::time::Duration::from_secs(20))
-        .send()
-        .await
-        .map_err(|e| format!("网络错误：{e}"))?;
+    let request = http.get(manifest_url).timeout(std::time::Duration::from_secs(20));
+    let (answer, unrouted) = crate::system_proxy::noting_route(request.send()).await;
+    let res = answer.map_err(|e| {
+        if unrouted { crate::system_proxy::UNRESOLVED_TEXT.into() } else { format!("网络错误：{e}") }
+    })?;
     let status = res.status();
     if status.as_u16() == 404 {
         if channel == UpdateChannel::Preview {
@@ -209,10 +208,11 @@ async fn download_installer(
 
     // Bound the wait for headers as well as each body read. A request-wide
     // timeout would cut off a slow download even while data is arriving.
-    let mut response = timeout(idle_timeout, http.get(&info.url).send())
-        .await
+    let (answer, unrouted) =
+        crate::system_proxy::noting_route(timeout(idle_timeout, http.get(&info.url).send())).await;
+    let mut response = answer
         .map_err(stalled)?
-        .map_err(network_error)?
+        .map_err(|e| if unrouted { crate::system_proxy::UNRESOLVED_TEXT.into() } else { network_error(e) })?
         .error_for_status()
         .map_err(network_error)?;
 
