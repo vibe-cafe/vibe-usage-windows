@@ -67,7 +67,8 @@ internal sealed partial class FlyoutController : IDisposable
     private bool visible;
     private bool warmingUp;
     private bool relayoutQueued;
-    private (Win32.POINT? Anchor, OpenSource Source)? pendingShow;
+    /// <summary>The last open asked for during the warm-up, for its end.</summary>
+    private Action? pendingShow;
     private (OpenSource Source, TaskbarEdge Edge, uint Dpi)? pendingReveal;
     private readonly OpeningFrame openingFrame;
     /// <summary>Logs a UI thread that stops answering between an open and the next close (#158).</summary>
@@ -80,7 +81,7 @@ internal sealed partial class FlyoutController : IDisposable
     private bool openedFromOverflow;
     /// <summary>The window in front when this open began: for a tray click usually the taskbar or the overflow, but a click elsewhere before the open began (a busy UI thread) leaves that window here.</summary>
     private IntPtr openedWith;
-    /// <summary>A tray click's: the class of the root window under it when this open began (the taskbar, the open overflow, another shell's tray); null otherwise.</summary>
+    /// <summary>A tray click's: the class of the root window under it when this open began (the taskbar, the open overflow, another shell's tray); null otherwise, and for a click noted during the start.</summary>
     private string? clickedClass;
     private readonly PanelMotion motion;
     private bool ticking;
@@ -176,10 +177,10 @@ internal sealed partial class FlyoutController : IDisposable
                 panel.AppWindow.Hide();
                 Win32.SetDwmInt(panel.Hwnd, Win32.DWMWA_CLOAK, 0);
             }
-            if (pendingShow is { } p)
+            if (pendingShow is { } show)
             {
                 pendingShow = null;
-                Show(p.Anchor, p.Source);
+                show();
             }
         };
         warmUpTimer.Start();
@@ -245,14 +246,15 @@ internal sealed partial class FlyoutController : IDisposable
         if (decision == TrayToggleGate.Decision.Open) Show(at, OpenSource.TrayMouse);
     }
 
-    /// <summary>Right-click: the panel closes and the menu opens, like system flyouts.</summary>
+    /// <summary>Right-click: the panel closes and the menu opens, like system flyouts. An open still waiting for the warm-up is dropped too.</summary>
     public void PrepareForMenu()
     {
+        pendingShow = null;
         Hide("context-menu");
         gate.Reset();
     }
 
-    public TaskbarEdge EdgeAt(Win32.POINT at)
+    public static TaskbarEdge EdgeAt(Win32.POINT at)
     {
         var mon = Win32.MonitorFromPoint(at, Win32.MONITOR_DEFAULTTONEAREST);
         if (!Win32.TryMonitorInfo(mon, out var mi)) return TaskbarEdge.Bottom;
@@ -262,11 +264,12 @@ internal sealed partial class FlyoutController : IDisposable
     // -- show / hide ----------------------------------------------------------------------
 
     /// <param name="alreadyShown">The startup warm-up already showed (cloaked) and activated the window.</param>
-    public void Show(Win32.POINT? at, OpenSource source, bool alreadyShown = false)
+    /// <param name="early">From <see cref="ShowEarly"/>.</param>
+    public void Show(Win32.POINT? at, OpenSource source, bool alreadyShown = false, bool early = false)
     {
         if (warmingUp)
         {
-            pendingShow = (at, source);
+            pendingShow = () => Show(at, source);
             return;
         }
         bool activate = OpenPolicy.Activates(source);
@@ -284,7 +287,7 @@ internal sealed partial class FlyoutController : IDisposable
         stallWatch.Start();
         try
         {
-            Open(at, source, alreadyShown, activate);
+            Open(at, source, alreadyShown, activate, early);
         }
         catch
         {
@@ -298,8 +301,31 @@ internal sealed partial class FlyoutController : IDisposable
         }
     }
 
+    /// <summary>
+    /// What was asked while the app was starting: the panel opens for it at the end of the warm-up, unless a
+    /// start by the user has opened it already or the user has gone elsewhere since (<see cref="EarlyOpen.WentElsewhere"/>).
+    /// </summary>
+    public void ShowEarly(EarlyOpen early)
+    {
+        if (warmingUp)
+        {
+            pendingShow = () => ShowEarly(early);
+            return;
+        }
+        var fg = Win32.GetForegroundWindow();
+        string cls = Win32.ClassName(fg);
+        string? elsewhere = visible ? null
+            : early.WentElsewhere(fg, cls, fg == panel.Hwnd || IsOwnTransient(fg), Win32.IsWindowVisible(early.Foreground));
+        string outcome = visible ? "finds the panel already open" : elsewhere == null ? "opens now" : "dropped, " + elsewhere;
+        ShellLog.Write($"early open {outcome}: source={early.Source} asked {Now - early.At}ms ago, fg={cls}");
+        if (elsewhere != null) return;
+        if (early.Source == OpenSource.TrayMouse) gate.OnEarlyOpen(Now);
+        Show(early.Anchor, early.Source, early: true);
+    }
+
     /// <summary><see cref="Show"/> past its early returns, with the stall watch running.</summary>
-    private void Open(Win32.POINT? at, OpenSource source, bool alreadyShown, bool activate)
+    /// <param name="early">The click came during the start, and what is in front was judged by it just now (<see cref="ShowEarly"/>): only a change from here on counts.</param>
+    private void Open(Win32.POINT? at, OpenSource source, bool alreadyShown, bool activate, bool early)
     {
         if (motion.Closing)
         {
@@ -315,7 +341,7 @@ internal sealed partial class FlyoutController : IDisposable
 
         openedWith = Win32.GetForegroundWindow();
         clickedClass = null;
-        if (source == OpenSource.TrayMouse && at is Win32.POINT click
+        if (!early && source == OpenSource.TrayMouse && at is Win32.POINT click
             && Win32.GetAncestor(Win32.WindowFromPoint(click), Win32.GA_ROOT) is var clickedRoot && clickedRoot != IntPtr.Zero)
             clickedClass = Win32.ClassName(clickedRoot);
         // Each step's time on the UI thread, logged when one or all of them are slow (#158).

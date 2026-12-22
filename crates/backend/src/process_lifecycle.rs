@@ -339,7 +339,18 @@ mod tests {
         assert!(scope.begin_shutdown());
         assert!(scope.finish_shutdown());
         child.wait().await.unwrap();
-        std::fs::remove_file(&executable)
-            .expect("shutdown must release the installed runtime image");
+        // Windows sometimes lets go of the file a moment after the process is gone (os error 32,
+        // ERROR_SHARING_VIOLATION, #198): try again for that alone, for at most five seconds. A
+        // node that shutdown left running never lets go of it, so that still fails.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let removed = loop {
+            match std::fs::remove_file(&executable) {
+                Err(error) if error.raw_os_error() == Some(32) && Instant::now() < deadline => {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                result => break result,
+            }
+        };
+        removed.expect("shutdown must release the installed runtime image");
     }
 }
