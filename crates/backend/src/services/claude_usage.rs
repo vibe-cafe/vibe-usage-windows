@@ -281,12 +281,25 @@ pub async fn fetch(
         } else {
             crate::system_proxy::live_routes(&crate::system_proxy::host_urls(&crate::system_proxy::CLAUDE_HOSTS))
         };
-        (routes, crate::egress_check::claude_settings_proxy_env())
+        let (hklm, hkcu) = claude_policy_documents();
+        let user = crate::egress_check::claude_settings_proxy_env();
+        (routes, own_proxy_env(user, hklm.as_deref(), &claude_policy_files(), hkcu.as_deref()))
     })
     .await
     .unwrap_or_default();
     let way = way_out(routes, &lookup, own, ClaudeRelay::start).await;
     read_live(candidates, way, egress, pending, record).await
+}
+
+/// The proxy variables of Claude Code's own settings: the user's, with the
+/// organization's managed ones (`managed_env`) on top. Those outrank whatever
+/// the app hands to Claude Code, the relay included.
+fn own_proxy_env(user: HashMap<String, String>, hklm: Option<&str>, files: &[PathBuf], hkcu: Option<&str>) -> HashMap<String, String> {
+    let managed = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"].into_iter().filter_map(|name| {
+        let value = vibe_core::claude_nonessential::managed_env(hklm, files, hkcu, name)?;
+        Some((name.to_string(), value.as_str()?.to_string()))
+    });
+    crate::egress_check::with_claude_settings(user, managed.collect())
 }
 
 /// How Claude Code is sent to Anthropic. The variables it is started with
@@ -401,12 +414,15 @@ fn without_route(failure: RateLimitLiveFailure) -> RateLimitLiveFailure {
 /// the HKLM `SOFTWARE\Policies\ClaudeCode` `Settings` value when it holds a
 /// policy, else `C:\Program Files\ClaudeCode\managed-settings.json` merged
 /// with its `managed-settings.d\*.json`, else the user-writable HKCU value.
-/// Those outrank the probe's `--settings`. Only that one key is read.
+/// Those outrank the probe's `--settings`. Only that one key is read here;
+/// `own_proxy_env` reads the proxy variables the same way.
 fn nonessential_traffic_forced_by_policy() -> bool {
-    use vibe_core::claude_nonessential::{is_forced_by_policy, managed_settings_files};
     let (hklm, hkcu) = claude_policy_documents();
-    let files = managed_settings_files(std::path::Path::new(r"C:\Program Files\ClaudeCode"));
-    is_forced_by_policy(hklm.as_deref(), &files, hkcu.as_deref())
+    vibe_core::claude_nonessential::is_forced_by_policy(hklm.as_deref(), &claude_policy_files(), hkcu.as_deref())
+}
+
+fn claude_policy_files() -> Vec<PathBuf> {
+    vibe_core::claude_nonessential::managed_settings_files(Path::new(r"C:\Program Files\ClaudeCode"))
 }
 
 /// The managed-settings JSON Claude Code reads from the registry: HKLM, and
@@ -2107,6 +2123,32 @@ mod tests {
             assert!(card.five_hour.is_none(), "{name}");
         }
         assert!(proxy.hosts().is_empty());
+    }
+
+    /// An organization's managed settings outrank the relay and the user's own
+    /// settings: one that sends an Anthropic host past the proxy keeps the read
+    /// paused, and its HTTP proxy is the one Claude Code uses.
+    #[tokio::test]
+    async fn managed_settings_outrank_the_relay() {
+        let dir = tempfile::tempdir().unwrap();
+        let proxy = SocksServer::start(Behavior::Answer(USAGE)).await;
+        let user = || HashMap::from([("NO_PROXY".to_string(), "localhost".to_string())]);
+        let lookup = |_: &str| None;
+        let managed = dir.path().join("managed-settings.json");
+        std::fs::write(&managed, r#"{"env":{"No_Proxy":"api.anthropic.com"}}"#).unwrap();
+        for (hklm, files) in [(None, vec![managed]), (Some(r#"{"env":{"NO_PROXY":"api.anthropic.com"}}"#), Vec::new())] {
+            let own = own_proxy_env(user(), hklm, &files, None);
+            let way = way_out(all_socks(&proxy.address), &lookup, own, ClaudeRelay::start).await;
+            let card = read(dir.path(), way).await.unwrap();
+            assert_eq!(card.live_failure, Some(RateLimitLiveFailure::EgressUnconfirmed), "{hklm:?}");
+            assert!(card.five_hour.is_none(), "{hklm:?}");
+        }
+        assert!(proxy.hosts().is_empty());
+
+        let own = own_proxy_env(user(), Some(r#"{"env":{"HTTPS_PROXY":"http://127.0.0.1:9"}}"#), &[], None);
+        let way = way_out(all_socks(&proxy.address), &lookup, own, ClaudeRelay::start).await;
+        assert!(way.relay.is_none());
+        assert_eq!(crate::egress_check::claude_route(&way.effective, &way.routes), crate::egress_check::ClaudeRoute::Proxied);
     }
 
     /// A host the user's rules send direct is checked as any direct read; the

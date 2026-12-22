@@ -201,9 +201,9 @@ pub enum ClaudeRoute {
 /// How Claude Code reaches Anthropic, judged by the environment it is
 /// started with (the app's own proxy variables, or the system proxy for its
 /// hosts with the ones a PAC sends direct in `NO_PROXY`, or the fail-closed
-/// port) with the proxy keys of its own `settings.json` `env` on top (Claude
-/// Code applies those over its environment; a proxy set only there is
-/// common). Claude Code follows `HTTPS_PROXY` / `HTTP_PROXY` (either case) and
+/// port) with the proxy keys of its own `settings.json` `env`, then of an
+/// organization's managed settings, on top (Claude Code applies those over
+/// its environment; a proxy set only in `settings.json` is common). Claude Code follows `HTTPS_PROXY` / `HTTP_PROXY` (either case) and
 /// not `ALL_PROXY`. Measured on macOS with 2.1.332 and 2.1.354 (2026-12-23): a
 /// `socks5://`, `socks5h://` or `socks4://` value there is spoken to as an
 /// HTTP proxy (`CONNECT`), which a client's mixed port answers and a
@@ -373,18 +373,20 @@ pub fn settings_text(bytes: &[u8]) -> Option<String> {
 /// (`%CLAUDE_CONFIG_DIR%\settings.json`, else `~\.claude\settings.json`).
 /// Only those keys are read; nothing is kept or logged.
 pub fn claude_settings_proxy_env() -> HashMap<String, String> {
-    let file = crate::services::diagnostics::claude_settings_file();
-    let Some(env) = std::fs::read(&file)
-        .ok()
-        .and_then(|bytes| settings_text(&bytes))
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|root| root.get("env").cloned())
-    else {
+    std::fs::read(crate::services::diagnostics::claude_settings_file()).map(|bytes| proxy_env_of(&bytes)).unwrap_or_default()
+}
+
+/// The proxy keys of these settings' `env`. Windows ignores the case of a
+/// variable's name: one in mixed case counts as its upper-case spelling.
+fn proxy_env_of(settings: &[u8]) -> HashMap<String, String> {
+    let root = settings_text(settings).and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let Some(env) = root.as_ref().and_then(|root| root.get("env")?.as_object()) else {
         return HashMap::new();
     };
-    PROXY_NAMES
-        .iter()
-        .filter_map(|name| env.get(*name).and_then(|value| value.as_str()).map(|value| (name.to_string(), value.to_string())))
+    let known = |name: &str| PROXY_NAMES.contains(&name);
+    env.iter()
+        .map(|(name, value)| (if known(name) { name.clone() } else { name.to_ascii_uppercase() }, value))
+        .filter_map(|(name, value)| Some((known(&name).then_some(name)?, value.as_str()?.to_string())))
         .collect()
 }
 
@@ -399,14 +401,15 @@ pub fn claude_child(inherited: &impl Fn(&str) -> Option<String>, proxy_env: &[(&
     child
 }
 
-/// The proxy variables Claude Code ends up with: its own
-/// (`claude_settings_proxy_env`) over the ones it is started with
-/// (`claude_child`). To Windows both spellings of a name are one variable, so
-/// its own value takes the place of either: with `HTTPS_PROXY` emptied in its
-/// settings, an inherited `https_proxy` must not count as a proxy it still
-/// has. Its bypass list replaces the inherited one under the same spelling
-/// only; one left under the other spelling is read together with it
-/// (`claude_route`), so a host either names is not taken as proxied.
+/// The proxy variables Claude Code ends up with: its own (the user's
+/// `claude_settings_proxy_env`, under an organization's managed ones) over the
+/// ones it is started with (`claude_child`). To Windows both spellings of a
+/// name are one variable, so its own value takes the place of either: with
+/// `HTTPS_PROXY` emptied in its settings, an inherited `https_proxy` must not
+/// count as a proxy it still has. Its bypass list replaces the inherited one
+/// under the same spelling only; one left under the other spelling is read
+/// together with it (`claude_route`), so a host either names is not taken as
+/// proxied.
 pub fn with_claude_settings(mut child: HashMap<String, String>, claude_env: HashMap<String, String>) -> HashMap<String, String> {
     child.retain(|name, _| name.eq_ignore_ascii_case("NO_PROXY") || !claude_env.keys().any(|own| own.eq_ignore_ascii_case(name)));
     child.extend(claude_env);
@@ -1132,6 +1135,10 @@ mod tests {
         for bytes in [json.as_bytes().to_vec(), bom, le] {
             assert_eq!(settings_text(&bytes).as_deref(), Some(json));
         }
+        // Names count in any case, as they do to Windows.
+        let mixed = proxy_env_of(br#"{"env":{"No_Proxy":"claude.ai","https_proxy":"http://p:1","OTHER":"x"}}"#);
+        let expected = [("NO_PROXY", "claude.ai"), ("https_proxy", "http://p:1")].map(|(name, value)| (name.to_string(), value.to_string()));
+        assert_eq!(mixed, HashMap::from(expected));
         // Big-endian UTF-16: not read, as Claude Code does not read it either.
         let mut be = vec![0xFE, 0xFF];
         be.extend(json.encode_utf16().flat_map(u16::to_be_bytes));
