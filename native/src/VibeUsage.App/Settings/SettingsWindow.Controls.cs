@@ -286,12 +286,16 @@ internal sealed partial class SettingsWindow
         inside.Children.Add(TextLine(words, (13, Face.Text), (11, Face.Mono)));
         var target = new Grid { Height = 24, Padding = new Thickness(4, 0, 4, 0), Background = Theme.Transparent };
         target.Children.Add(inside);
-        return Bare(target, key, title, click, on =>
+        var b = Bare(target, key, title, click, on =>
         {
             var brush = on ? Theme.Text : Theme.Secondary;
             words.Foreground = brush;
             QuotaIcons.Paint(icon, brush);
         }, tooltip);
+        b.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => target.Opacity = 0.6), true);
+        b.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => target.Opacity = 1), true);
+        b.PointerExited += (_, _) => target.Opacity = 1;
+        return b;
     }
 
     /// <summary>＋ / － on the 数据目录 page: the panel's 22 DIP round button.</summary>
