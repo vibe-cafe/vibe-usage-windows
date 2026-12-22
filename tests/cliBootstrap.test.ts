@@ -762,6 +762,10 @@ describe("cli-bootstrap: through a proxy fetch does not follow", () => {
 import net from "node:net";
 import dns from "node:dns";
 if (process.env.GUARD_NODE) Object.defineProperty(process.versions, "node", { value: process.env.GUARD_NODE });
+if (process.env.GUARD_WAIT) {
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  AbortSignal.timeout = (ms) => timeout(Math.min(ms, Number(process.env.GUARD_WAIT)));
+}
 const allowed = process.env.GUARD_ALLOWED.split(",");
 const names = ${JSON.stringify(["registry.npmjs.org", "registry.npmmirror.com"])};
 const refusal = (what) => Object.assign(new Error("guard refused " + what), { code: "EGUARD" });
@@ -862,10 +866,11 @@ dns.promises.lookup = function (host, ...rest) {
   /**
    * An HTTP proxy that logs each CONNECT and its Host, and hands the tunnel to
    * the registry by port, on TLS with the certificate `secure`. `answer` is
-   * what it says instead (then it hangs up); `auth` the `user:password` it
-   * wants; `split` cuts its reply in two.
+   * what it says instead (then it hangs up); `answers` how many tunnels it
+   * opens before it stops answering; `auth` the `user:password` it wants;
+   * `split` cuts its reply in two.
    */
-  async function httpProxy(target: Registry | null, { answer, auth, silent = false, secure, split = false }: { answer?: string; auth?: string; silent?: boolean; secure?: typeof tls; split?: boolean } = {}) {
+  async function httpProxy(target: Registry | null, { answer, answers = Infinity, auth, silent = false, secure, split = false }: { answer?: string; answers?: number; auth?: string; silent?: boolean; secure?: typeof tls; split?: boolean } = {}) {
     const connects: string[] = [];
     const hosts: string[] = [];
     const onClient = (client: import("node:net").Socket) => {
@@ -879,6 +884,7 @@ dns.promises.lookup = function (host, ...rest) {
         const [request, ...headers] = head.split("\r\n");
         connects.push(request);
         hosts.push(headers.find((line) => line.startsWith("Host: "))?.slice("Host: ".length) ?? "");
+        if (connects.length > answers) return;
         if (answer !== undefined) return client.end(answer);
         const given = headers.find((line) => line.startsWith("Proxy-Authorization: "))?.slice("Proxy-Authorization: ".length);
         if (given !== (auth && `Basic ${Buffer.from(auth).toString("base64")}`)) return client.end("HTTP/1.1 407 Proxy Authentication Required\r\n\r\n");
@@ -915,7 +921,8 @@ dns.promises.lookup = function (host, ...rest) {
     return port;
   }
 
-  function launchThrough(proxy: string, extra: Record<string, string> = {}) {
+  /** `readAfter`: milliseconds before anything reads the launcher's output. */
+  function launchThrough(proxy: string, extra: Record<string, string> = {}, { readAfter = 0 } = {}) {
     const address = new URL(proxy);
     writeFileSync(join(home, "ca.pem"), tls.cert);
     writeFileSync(join(home, "guard.mjs"), GUARD);
@@ -935,12 +942,14 @@ dns.promises.lookup = function (host, ...rest) {
     };
     // Windows sockets need the system directory.
     for (const name of ["SystemRoot", "SYSTEMROOT"]) if (process.env[name]) env[name] = process.env[name]!;
-    return new Promise<{ status: number | null; stdout: string; stderr: string[]; guard: string[] }>((done) => {
-      const child = spawn(process.execPath, [`--import=${pathToFileURL(join(home, "guard.mjs")).href}`, LAUNCHER, "sync"], { cwd: home, env });
+    return new Promise<{ status: number | null; stdout: string; stderr: string[]; guard: string[]; closedAt: number }>((done) => {
+      const child = spawn(process.execPath, [`--import=${pathToFileURL(join(home, "guard.mjs")).href}`, LAUNCHER, "sync"], { cwd: home, env, timeout: 30_000 });
       let stdout = "";
       let stderr = "";
-      child.stdout.on("data", (data) => (stdout += data));
-      child.stderr.on("data", (data) => (stderr += data));
+      setTimeout(() => {
+        child.stdout.on("data", (data) => (stdout += data));
+        child.stderr.on("data", (data) => (stderr += data));
+      }, readAfter);
       child.on("close", (status) => {
         const lines = stderr.split(/\r?\n/).filter(Boolean);
         done({
@@ -948,6 +957,7 @@ dns.promises.lookup = function (host, ...rest) {
           stdout,
           stderr: lines.filter((line) => !line.startsWith("guard: ")),
           guard: lines.filter((line) => line.startsWith("guard: ")).map((line) => line.slice("guard: ".length)),
+          closedAt: Date.now(),
         });
       });
     });
@@ -1359,4 +1369,78 @@ dns.promises.lookup = function (host, ...rest) {
     expect(proxy.hosts).toEqual(["[2001:db8::1]:443"]);
     onlyThroughProxy(run.guard, proxy.port, { reached: true });
   }, 30_000);
+
+  /**
+   * vibe-usage-windows#214: `fetch` gives up on time, but the CONNECT it sent
+   * used to keep the launcher alive for five minutes after the CLI was done.
+   * Shows only on a Node whose `fetch` follows the proxy (from 22.21 and 24.5,
+   * as in CI); an older one takes the launcher's own tunnel here.
+   */
+  describe("or an HTTP proxy it does follow, which stops answering", () => {
+    /** The cached CLI, `run()` being `body`. */
+    const cachedCli = (body: string) => {
+      cache({ "1.0.0": {} });
+      writeFileSync(join(home, "cli-cache", "1.0.0", "package", "src", "index.js"), `export async function run() {\n${body}\n}\n`);
+    };
+    const launchFollowed = (proxy: { port: number }, options?: { readAfter: number }) =>
+      launchThrough(`http://127.0.0.1:${proxy.port}`, { ALL_PROXY: "", NODE_USE_ENV_PROXY: "1", GUARD_WAIT: "3000" }, options);
+    const notices = (run: { stderr: string[] }) => run.stderr.filter((line) => line.startsWith(NOTICE));
+
+    it.each([
+      ["latest", 0, "network", ["registry.npmjs.org"]],
+      ["the tarball", 1, "download", ["registry.npmjs.org", "registry.npmmirror.com"]],
+    ])("exits with the CLI when the proxy is silent about %s, asked once", async (_, answers, stage, hosts) => {
+      cachedCli(`
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        process.exitCode = 3;
+        process.stdout.write("done " + Date.now() + "\\n");`);
+      const published = publishedOn("registry.npmjs.org", "9.9.9", { tarball: "https://registry.npmmirror.com/fake/-/fake-9.9.9.tgz" });
+      const proxy = await httpProxy(published, { answers });
+      const run = await launchFollowed(proxy);
+      expect(run.status).toBe(3);
+      expect(run.stdout).toMatch(/^done \d+\n$/);
+      expect(run.closedAt - Number(run.stdout.slice("done ".length))).toBeLessThan(10_000);
+      expect(notices(run)).toHaveLength(1);
+      expect(notices(run)[0]).toMatch(new RegExp(`^${NOTICE} stage=${stage}; .*timeout`));
+      // Given up is given up: closing the connection does not ask again.
+      expect(proxy.connects).toEqual(hosts.map((host) => `CONNECT ${host}:443 HTTP/1.1`));
+      onlyThroughProxy(run.guard, proxy.port, { reached: true });
+    }, 40_000);
+
+    it.each([
+      ["never returns, like the daemon", `
+        for (let i = 1; ; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          process.stdout.write("tick " + i + "\\n");
+          if (i === 10) process.exit(0);
+        }`],
+      ["returns with work still under way", `
+        let i = 0;
+        const timer = setInterval(() => {
+          process.stdout.write("tick " + ++i + "\\n");
+          if (i === 10) clearInterval(timer);
+        }, 250);`],
+    ])("does not end a CLI whose run() %s", async (_, body) => {
+      cachedCli(body);
+      const proxy = await httpProxy(null, { answers: 0 });
+      const run = await launchFollowed(proxy);
+      expect(run.status).toBe(0);
+      expect(run.stdout).toBe(Array.from({ length: 10 }, (_, i) => `tick ${i + 1}\n`).join(""));
+      expect(proxy.connects).toHaveLength(1);
+    }, 40_000);
+
+    it("passes on all of a large output to a slow reader", async () => {
+      cachedCli(`
+        for (let i = 0; i < 40; i++) {
+          process.stdout.write("o".repeat(100_000) + "\\n");
+          process.stderr.write("e".repeat(25_000) + "\\n");
+        }`);
+      const proxy = await httpProxy(null, { answers: 0 });
+      const run = await launchFollowed(proxy, { readAfter: 5_000 });
+      expect(run.status).toBe(0);
+      expect(run.stdout.length).toBe(40 * 100_001);
+      expect(run.stderr.filter((line) => line === "e".repeat(25_000))).toHaveLength(40);
+      expect(proxy.connects).toHaveLength(1);
+    }, 40_000);
+  });
 });
