@@ -20,6 +20,91 @@ public class OpenPolicyTests
         Assert.Equal(activates, OpenPolicy.Activates(source));
     }
 
+    [Theory]
+    // NIN_SELECT with the pointer on the icon: a mouse click, on the taskbar or in the 「^」 overflow.
+    [InlineData(false, false, true, true, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, true, true, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayMouse)]
+    // On the icon at the press, off it by now: a mouse click whose pointer moved on, not looked up again or found gone.
+    [InlineData(false, true, null, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, true, false, true, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    // Off the icon, the message from its centre, with the tray in front: Enter or Space on Windows 11 (#191).
+    [InlineData(false, false, false, true, false, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
+    [InlineData(false, false, false, true, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayKeyboard)]
+    // Not from the centre: a mouse click whose press and select were both handled after the pointer had left.
+    [InlineData(false, false, false, false, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, false, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayMouse)]
+    // The same with the pointer suppressed: a touch or a pen. Not known to be shown: as the message says.
+    [InlineData(false, false, false, true, true, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, true, null, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    // Off the icon with something else in front: the user clicked away before the message was handled (#183).
+    [InlineData(false, false, false, true, false, "Chrome_WidgetWin_1", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, true, false, "", OpenSource.TrayMouse)]
+    // The icon's place unknown: as the message says.
+    [InlineData(false, false, null, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(true, false, null, null, true, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
+    [InlineData(true, false, null, null, false, "Chrome_WidgetWin_1", OpenSource.TrayKeyboard)]
+    [InlineData(true, true, null, null, false, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
+    public void ASelectFromTheCentreOffTheIconIsTheKeyboards(bool keySelect, bool pressedOnIcon, bool? cursorOnIcon,
+        bool? anchorAtCentre, bool? cursorSuppressed, string foregroundClass, OpenSource source)
+    {
+        Assert.Equal(source, OpenPolicy.TraySource(keySelect, pressedOnIcon, cursorOnIcon, anchorAtCentre, cursorSuppressed, foregroundClass));
+    }
+
+    [Theory]
+    // Enter and Space on Windows 11 build 26300, with the rectangle Windows gave: on the taskbar, then in the 「^」 overflow.
+    [InlineData(96, 1691, 1416, 1675, 1392, 32, 48)]
+    [InlineData(96, 1640, 1355, 1620, 1335, 40, 40)]
+    [InlineData(120, 1635, 1410, 1615, 1380, 40, 60)]
+    [InlineData(120, 1569, 1334, 1543, 1308, 50, 50)]
+    [InlineData(144, 1576, 1404, 1553, 1368, 48, 72)]
+    [InlineData(144, 1499, 1312, 1470, 1283, 60, 60)]
+    [InlineData(168, 1520, 1398, 1491, 1356, 56, 84)]
+    [InlineData(168, 1428, 1291, 1393, 1256, 70, 70)]
+    [InlineData(192, 1463, 1392, 1430, 1344, 64, 96)]
+    [InlineData(192, 1359, 1270, 1319, 1230, 80, 80)]
+    [InlineData(216, 1406, 1386, 1368, 1332, 72, 108)]
+    [InlineData(216, 1287, 1249, 1240, 1202, 90, 90)]
+    public void TheKeyboardsAnchorIsAtTheIconsCentre(int dpi, int x, int y, int left, int top, int width, int height)
+    {
+        Assert.True(OpenPolicy.AnchorAtCentre(x, y, new Box(left, top, width, height), dpi / 96.0));
+    }
+
+    [Theory]
+    [InlineData(96, 1)]
+    [InlineData(120, 2)]
+    [InlineData(144, 2)]
+    [InlineData(168, 2)]
+    [InlineData(192, 2)]
+    [InlineData(216, 3)]
+    [InlineData(240, 3)]
+    [InlineData(288, 3)]
+    public void OneDipOffTheCentreCountsAndAPixelMoreDoesNot(int dpi, int tolerance)
+    {
+        double scale = dpi / 96.0;
+        var icon = new Box(1000, 1000, 32 * scale, 48 * scale); // the centre falls on a whole pixel at each of these
+        int cx = (int)icon.Cx, cy = (int)icon.Cy;
+        Assert.Equal(tolerance, OpenPolicy.CentreTolerancePx(scale));
+        foreach (var (dx, dy) in new[] { (1, 0), (-1, 0), (0, 1), (0, -1) })
+        {
+            Assert.True(OpenPolicy.AnchorAtCentre(cx + dx * tolerance, cy + dy * tolerance, icon, scale));
+            Assert.False(OpenPolicy.AnchorAtCentre(cx + dx * (tolerance + 1), cy + dy * (tolerance + 1), icon, scale));
+        }
+    }
+
+    [Theory]
+    // Clicks at 200 %: the icon's left edge (taken for the keyboard before this rule), 10 px above its centre, the screen's bottom row.
+    [InlineData(1432, 1392, 1430, 1344, 64, 96)]
+    [InlineData(1461, 1382, 1430, 1344, 64, 96)]
+    [InlineData(1461, 1439, 1430, 1344, 64, 96)]
+    // No anchor (NOTIFYICON_VERSION_4 not taken: the message carries the icon's id), and the 「^」 button's rectangle.
+    [InlineData(1, 0, 1430, 1344, 64, 96)]
+    [InlineData(1359, 1270, 1366, 1344, 64, 96)]
+    public void AClicksOwnPlaceIsNotTheCentre(int x, int y, int left, int top, int width, int height)
+    {
+        Assert.False(OpenPolicy.AnchorAtCentre(x, y, new Box(left, top, width, height), 2));
+    }
+
     [Fact]
     public void KeyboardMenuOpenKeepsTheForegroundForThePanel()
     {
@@ -209,6 +294,45 @@ public class MenuSourceTrackerTests
     }
 }
 
+public class TrayPressTrackerTests
+{
+    [Fact]
+    public void APressOnTheIconCountsForItsOwnSelectOnly()
+    {
+        var t = new TrayPressTracker();
+        t.OnPress(10_000, cursorOnIcon: true);
+        Assert.True(t.TakeOnIcon(10_150));  // handled late, wherever the pointer is by now
+        Assert.False(t.TakeOnIcon(10_400)); // Enter right after the click, without a press of its own
+    }
+
+    [Fact]
+    public void AClickHeldDownStillCountsAndAnOldPressDoesNot()
+    {
+        var t = new TrayPressTracker();
+        t.OnPress(10_000, cursorOnIcon: true);
+        Assert.True(t.TakeOnIcon(10_000 + TrayPressTracker.SelectAfterPressMs));
+        t.OnPress(20_000, cursorOnIcon: true); // no select followed: the icon was dragged
+        Assert.False(t.TakeOnIcon(20_000 + TrayPressTracker.SelectAfterPressMs + 1));
+    }
+
+    [Theory]
+    [InlineData(false)] // Enter on Windows 11: a press with the pointer elsewhere
+    [InlineData(null)]  // the panel open, or the icon's place unknown
+    public void ALaterPressReplacesTheRecord(bool? cursorOnIcon)
+    {
+        var t = new TrayPressTracker();
+        t.OnPress(10_000, cursorOnIcon: true);
+        t.OnPress(10_300, cursorOnIcon);
+        Assert.False(t.TakeOnIcon(10_301));
+    }
+
+    [Fact]
+    public void WithoutAPressThereIsNoRecord()
+    {
+        Assert.False(new TrayPressTracker().TakeOnIcon(10_000));
+    }
+}
+
 public class TrayRetryTests
 {
     [Fact]
@@ -275,10 +399,12 @@ public class LaunchOptionsTests
     }
 
     [Fact]
-    public void TheTraySelectDelayIsForTheFakeBackendOnly()
+    public void TheTrayDelaysAreForTheFakeBackendOnly()
     {
-        Assert.Equal(0, LaunchOptions.Parse(["--test-tray-select-delay=150"]).TraySelectDelayMs);
-        Assert.Equal(150, LaunchOptions.Parse(["--test-tray-select-delay=150", "--fake-backend"]).TraySelectDelayMs);
+        var real = LaunchOptions.Parse(["--test-tray-select-delay=150", "--test-tray-press-delay=120"]);
+        Assert.Equal((0, 0), (real.TraySelectDelayMs, real.TrayPressDelayMs));
+        var fake = LaunchOptions.Parse(["--test-tray-select-delay=150", "--test-tray-press-delay=120", "--fake-backend"]);
+        Assert.Equal((150, 120), (fake.TraySelectDelayMs, fake.TrayPressDelayMs));
     }
 
     [Fact]

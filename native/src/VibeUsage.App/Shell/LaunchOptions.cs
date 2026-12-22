@@ -93,6 +93,12 @@ public sealed class LaunchOptions
     /// <summary>Hold each tray click this many ms on the UI thread before it opens or closes, as a busy UI thread would (CI; on the fake backend only).</summary>
     public int TraySelectDelayMs { get; private set; }
 
+    /// <summary>
+    /// The same at the click's press, before the pointer is looked up: a UI thread already busy when the click comes,
+    /// so the press and the select are both handled late (CI; on the fake backend only).
+    /// </summary>
+    public int TrayPressDelayMs { get; private set; }
+
     // Stretch only the panel's animation clock for desktop frame sampling on the CI VM.
     public int PanelMotionTimeScale { get; private set; } = 1;
 
@@ -159,8 +165,11 @@ public sealed class LaunchOptions
             else if (Value(a, "--test-tray-select-delay=") is string delay
                      && int.TryParse(delay, NumberStyles.None, CultureInfo.InvariantCulture, out var ms))
                 o.TraySelectDelayMs = ms;
+            else if (Value(a, "--test-tray-press-delay=") is string pressDelay
+                     && int.TryParse(pressDelay, NumberStyles.None, CultureInfo.InvariantCulture, out var pressMs))
+                o.TrayPressDelayMs = pressMs;
         }
-        if (!o.FakeBackend) o.TraySelectDelayMs = 0;
+        if (!o.FakeBackend) o.TraySelectDelayMs = o.TrayPressDelayMs = 0;
         return o;
     }
 
