@@ -22,7 +22,9 @@ param(
     # Windows id → Mac number; when given, only these pair and the legacy file is not read.
     [hashtable]$PairMap,
     # Points of design board around the Mac panel in its renders.
-    [int]$MacMargin = 24
+    [int]$MacMargin = 24,
+    # The Mac job did not finish (often no Mac runner was free): without its renders, warn and skip.
+    [switch]$MacMayBeMissing
 )
 
 $ErrorActionPreference = 'Stop'
@@ -33,15 +35,17 @@ $MacPixelsPerPoint = 2.0
 $MacMarginPoints = $MacMargin
 $scale = [double]$Tag / 100
 
-if (-not (Test-Path -LiteralPath $MacDir)) {
-    Write-Host "::error::no Mac renders at $MacDir (did mac-reference finish?)"
-    exit 1
-}
 $mac = @{}
-foreach ($f in Get-ChildItem -LiteralPath $MacDir -Filter '*.png' -File) {
+foreach ($f in Get-ChildItem -LiteralPath $MacDir -Filter '*.png' -File -ErrorAction Ignore) {
     if ($f.BaseName -match '^(\d{2})-(.+)$') { $mac[$Matches[1]] = [pscustomobject]@{ File = $f.FullName; Title = $f.BaseName } }
 }
-if ($mac.Count -eq 0) { Write-Host "::error::no 「NN-<title>.png」 renders in $MacDir"; exit 1 }
+if ($mac.Count -eq 0) {
+    if (-not $MacMayBeMissing) { Write-Host "::error::no 「NN-<title>.png」 Mac renders at $MacDir"; exit 1 }
+    $line = "$Tag%: no Mac renders at $MacDir (see mac-reference), comparison skipped"
+    Write-Host "::warning::$line"
+    if ($env:GITHUB_STEP_SUMMARY) { "- $line" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8 }
+    exit 0
+}
 
 $legacyMap = if ($PairMap) { $PairMap } elseif ($Legacy -and (Test-Path -LiteralPath $Legacy)) { Import-PowerShellDataFile -LiteralPath $Legacy } else { @{} }
 foreach ($id in $legacyMap.Keys) {

@@ -17,20 +17,25 @@
 #           (--test-demo=<scene> implies --fake-backend): no network, no
 #           credentials, no user data;
 #   usage — the same for 近期消耗 and 展开详情 (DemoScenes.Usage.cs, DemoScenes.Details.cs), light included;
+#   mac-cached — the Mac pictures of the two jobs below, when an earlier run
+#           rendered them at the same MAC_APP_COMMIT with this same file: uploads
+#           them as the artifacts those jobs would have, and the two are skipped;
 #   mac-settings — the Mac new-style Settings rendered off screen by
-#           vibe-usage-app's own SettingsRenderTests (fixtures only) at the
-#           commit the native shell is checked against; only the case that
-#           writes the pictures the comparison reads (renderEveryPageInBothStyles:
-#           modern-<id>.png, and classic-appearance-picker.png for the picker
-#           with 经典 chosen), not the suite's other cases, whose flakes at that
-#           old commit are not this repository's to fix (vibe-usage-app#292);
+#           vibe-usage-app's own SettingsRenderTests (fixtures only) at
+#           MAC_APP_COMMIT, the commit the native shell is checked against; only
+#           the case that writes the pictures the comparison reads
+#           (renderEveryPageInBothStyles: modern-<id>.png, and
+#           classic-appearance-picker.png for the picker with 经典 chosen), not
+#           the suite's other cases, whose flakes are not this repository's to
+#           fix (vibe-usage-app#292);
 #   mac-reference — the Mac panels at that commit, off screen, by the Mac's own
 #           renderers on fixtures (no network, no account, no credentials):
-#           every new-style scene (PanelSnapshotTests, 01–64) and the classic
+#           every new-style scene (PanelSnapshotTests, 01–73) and the classic
 #           panel (ClassicPanelSnapshotTests), dark and light, and the light
 #           Settings (SettingsRenderTests). Only panel-compare and the light
-#           Settings comparison read it, so a failure here leaves every other
-#           job's result as it is;
+#           Settings comparison read it, and both skip a picture it did not
+#           make with a warning, so a failure here, or no Mac to run on, leaves
+#           every other job's result as it is;
 #   panel-compare — each Windows panel screenshot from quota, usage and ui
 #           beside the Mac scene of the same number (native/ci/panel-compare.ps1),
 #           and the light ones beside the Mac's light set;
@@ -78,6 +83,8 @@ concurrency:
 env:
   DOTNET_NOLOGO: '1'
   DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  # The vibe-usage-app commit the Mac pictures come from: Mac 0.10.3. Raise it after a Mac release.
+  MAC_APP_COMMIT: bb2e9958524d107f5ae4fac2d79b5dee4b6e15e6
 
 jobs:
   build:
@@ -332,7 +339,54 @@ jobs:
           path: C:\vu\out\
           retention-days: 14
 
+  # GitHub often has no Mac free: after 15 minutes it cancels the job (「not acquired by
+  # Runner」), and one cancelled job turns the whole run red, continue-on-error or not (#202).
+  # The pictures only change with the Mac commit and with how this file renders them, so a
+  # complete set is kept and later runs need no Mac.
+  mac-cached:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+      settings: ${{ steps.settings.outputs.cache-hit }}
+      reference: ${{ steps.reference.outputs.cache-hit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - id: key
+        run: echo "key=$MAC_APP_COMMIT-${{ hashFiles('.github/workflows/native-app.yml') }}" >> "$GITHUB_OUTPUT"
+      # The same relative path as where the Mac jobs save: it is part of what a cache is found by.
+      - id: settings
+        uses: actions/cache/restore@v6
+        with:
+          path: mac-settings
+          key: mac-settings-${{ steps.key.outputs.key }}
+      - id: reference
+        uses: actions/cache/restore@v6
+        with:
+          path: mac-reference
+          key: mac-reference-${{ steps.key.outputs.key }}
+      - uses: actions/upload-artifact@v7
+        if: steps.settings.outputs.cache-hit == 'true'
+        with:
+          name: mac-settings-reference
+          path: |
+            mac-settings/modern-*.png
+            mac-settings/classic-appearance-picker.png
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v7
+        if: steps.reference.outputs.cache-hit == 'true'
+        with:
+          name: mac-reference
+          path: mac-reference/
+          if-no-files-found: error
+          retention-days: 14
+
   mac-settings:
+    needs: mac-cached
+    if: needs.mac-cached.outputs.settings != 'true'
     runs-on: macos-26
     timeout-minutes: 30
     env:
@@ -341,26 +395,33 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: vibe-cafe/vibe-usage-app
-          ref: b54b499bb684e707a00e82b3b09320297af5dbdf
+          ref: ${{ env.MAC_APP_COMMIT }}
           path: mac
           persist-credentials: false
       - name: Render every Settings page and state (fixtures only, no network, no account)
         working-directory: mac
         run: |
-          mkdir -p "$RUNNER_TEMP/mac-settings"
-          VIBE_USAGE_RENDER_SETTINGS="$RUNNER_TEMP/mac-settings" swift test --filter 'SettingsRenderTests/renderEveryPageInBothStyles'
-          count=$(ls "$RUNNER_TEMP/mac-settings" | grep -c '^modern-' || true)
+          out="$GITHUB_WORKSPACE/mac-settings"
+          mkdir -p "$out"
+          VIBE_USAGE_RENDER_SETTINGS="$out" swift test --filter 'SettingsRenderTests/renderEveryPageInBothStyles'
+          count=$(ls "$out" | grep -c '^modern-' || true)
           echo "modern renders: $count"
           test "$count" -gt 0
       - uses: actions/upload-artifact@v7
         with:
           name: mac-settings-reference
           path: |
-            ${{ runner.temp }}/mac-settings/modern-*.png
-            ${{ runner.temp }}/mac-settings/classic-appearance-picker.png
+            mac-settings/modern-*.png
+            mac-settings/classic-appearance-picker.png
           retention-days: 14
+      - uses: actions/cache/save@v6
+        with:
+          path: mac-settings
+          key: mac-settings-${{ needs.mac-cached.outputs.key }}
 
   mac-reference:
+    needs: mac-cached
+    if: needs.mac-cached.outputs.reference != 'true'
     runs-on: macos-26
     timeout-minutes: 40
     env:
@@ -369,7 +430,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           repository: vibe-cafe/vibe-usage-app
-          ref: b54b499bb684e707a00e82b3b09320297af5dbdf
+          ref: ${{ env.MAC_APP_COMMIT }}
           path: mac
           persist-credentials: false
       - name: Build the Mac app and its tests
@@ -382,7 +443,7 @@ jobs:
         if: always() && steps.build.outcome == 'success'
         working-directory: mac
         run: |
-          out="$RUNNER_TEMP/mac-reference"
+          out="$GITHUB_WORKSPACE/mac-reference"
           VIBE_USAGE_RENDER_PANEL=1 VIBE_USAGE_RENDER_PANEL_LIGHT=1 VIBE_USAGE_SNAPSHOT_DIR="$out/panel-dark" \
             swift test --filter 'PanelSnapshotTests/renderScenes'
           mv "$out/panel-dark/浅色" "$out/panel-light"
@@ -394,7 +455,7 @@ jobs:
         if: always() && steps.build.outcome == 'success'
         working-directory: mac
         run: |
-          out="$RUNNER_TEMP/mac-reference"
+          out="$GITHUB_WORKSPACE/mac-reference"
           VIBE_USAGE_RENDER_CLASSIC=1 VIBE_USAGE_RENDER_CLASSIC_LIGHT=1 VIBE_USAGE_SNAPSHOT_DIR="$out/classic-dark" \
             swift test --filter 'ClassicPanelSnapshotTests/renderScenes'
           mv "$out/classic-dark/浅色" "$out/classic-light"
@@ -406,7 +467,7 @@ jobs:
         if: always() && steps.build.outcome == 'success'
         working-directory: mac
         run: |
-          out="$RUNNER_TEMP/mac-reference/settings-light"
+          out="$GITHUB_WORKSPACE/mac-reference/settings-light"
           VIBE_USAGE_RENDER_SETTINGS_LIGHT="$out" swift test --filter 'SettingsRenderTests/renderLightSettings'
           count=$(ls "$out" | grep -c '\.png$' || true)
           echo "light Settings renders: $count (the dark ones are mac-settings-reference)"
@@ -415,8 +476,13 @@ jobs:
         if: always() && steps.build.outcome == 'success'
         with:
           name: mac-reference
-          path: ${{ runner.temp }}/mac-reference/
+          path: mac-reference/
           retention-days: 14
+      # Only a complete set: a failed renderer above skips this.
+      - uses: actions/cache/save@v6
+        with:
+          path: mac-reference
+          key: mac-reference-${{ needs.mac-cached.outputs.key }}
 
   settings:
     needs: [build, mac-settings, mac-reference]
@@ -511,7 +577,12 @@ jobs:
           path: C:\vu\win\native-ui-results
       - name: Windows panels beside the Mac scene of the same number, 100 % and 150 %
         shell: pwsh
+        env:
+          MAC_REFERENCE: ${{ needs.mac-reference.result }}
         run: |
+          # No Mac to run on, or a failed renderer (red in its own job): skip what it did not draw.
+          # Rendered or taken from the cache (skipped), the pictures have to be here.
+          $mac = @{ MacMayBeMissing = $env:MAC_REFERENCE -notin 'success', 'skipped' }
           "### Windows beside Mac (new style, dark)" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
           $failed = 0
           foreach ($tag in 100, 150) {
@@ -523,7 +594,7 @@ jobs:
               continue
             }
             try {
-              ./native/ci/panel-compare.ps1 -WinDir $dirs -MacDir C:\vu\mac\panel-dark -OutDir "C:\vu\out\panel-compare-$tag" -Tag $tag
+              ./native/ci/panel-compare.ps1 -WinDir $dirs -MacDir C:\vu\mac\panel-dark -OutDir "C:\vu\out\panel-compare-$tag" -Tag $tag @mac
               if ($LASTEXITCODE -ne 0) { $failed++ }
             } catch { Write-Host "::error::$tag %: $_"; $failed++ }
           }
@@ -533,7 +604,7 @@ jobs:
             $dirs = @("C:\vu\win\native-quota-$tag\quota-light-$tag", "C:\vu\win\native-usage-$tag\usage-light-$tag") | Where-Object { Test-Path -LiteralPath $_ }
             if (-not $dirs) { Write-Host "::warning::no light screenshots at $tag %, skipped"; continue }
             try {
-              ./native/ci/panel-compare.ps1 -WinDir $dirs -MacDir C:\vu\mac\panel-light -OutDir "C:\vu\out\panel-compare-light-$tag" -Tag $tag -Label 'Mac 新版浅色'
+              ./native/ci/panel-compare.ps1 -WinDir $dirs -MacDir C:\vu\mac\panel-light -OutDir "C:\vu\out\panel-compare-light-$tag" -Tag $tag -Label 'Mac 新版浅色' @mac
               if ($LASTEXITCODE -ne 0) { $failed++ }
             } catch { Write-Host "::error::light $tag %: $_"; $failed++ }
           }
@@ -545,7 +616,7 @@ jobs:
             foreach ($look in @(@('dark', 'classic', 'Mac 经典'), @('light', 'classic-light', 'Mac 经典浅色'))) {
               $map = @{ "$tag-$($look[1])" = '01'; "$tag-$($look[1])-end" = '09' }
               try {
-                ./native/ci/panel-compare.ps1 -WinDir C:\vu\win\native-ui-results -MacDir "C:\vu\mac\classic-$($look[0])" -OutDir "C:\vu\out\classic-compare-$($look[0])-$tag" -Tag $tag -Label $look[2] -PairMap $map -MacMargin 0
+                ./native/ci/panel-compare.ps1 -WinDir C:\vu\win\native-ui-results -MacDir "C:\vu\mac\classic-$($look[0])" -OutDir "C:\vu\out\classic-compare-$($look[0])-$tag" -Tag $tag -Label $look[2] -PairMap $map -MacMargin 0 @mac
                 if ($LASTEXITCODE -ne 0) { $failed++ }
               } catch { Write-Host "::error::classic $($look[0]) $tag %: $_"; $failed++ }
             }

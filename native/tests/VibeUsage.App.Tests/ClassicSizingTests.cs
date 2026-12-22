@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using VibeUsage.App.Panel;
@@ -122,8 +124,9 @@ public class ClassicSizingTests
         var backend = DemoBackend.Create(new DemoScenario("136j"), new Inline());
         using var app = new AppModel(backend, style: new(true));
         await app.StartAsync();
-        var areas = new List<PanelArea>();
-        app.PanelChanged += areas.Add;
+        // Read while the pool still notifies (the usage read after a sign-in): a snapshot each time.
+        var areas = new ConcurrentQueue<PanelArea>();
+        app.PanelChanged += areas.Enqueue;
         const double content = 381.4;
         double Height() => ClassicSizing.HeightDip(app.IsConfigured, () => content);
         void SignedOut(string step)
@@ -193,8 +196,9 @@ public class ClassicSizingTests
             return doc.RootElement.Clone();
         };
         // What the panel would measure in each drawn state, the footer included: the code 489, the idle sign-in 382.
-        var heights = new List<double>();
-        app.PanelChanged += _ => heights.Add(ClassicSizing.HeightDip(app.IsConfigured, () => app.LinkCode != null ? 489 : 382));
+        // The usage read that follows the landing still notifies from the pool while the asserts read this.
+        var heights = new ConcurrentQueue<double>();
+        app.PanelChanged += _ => heights.Enqueue(ClassicSizing.HeightDip(app.IsConfigured, () => app.LinkCode != null ? 489 : 382));
         backend.Publish(new BackendEvent.DeviceLink(new DeviceLinkState("success")));
         Assert.DoesNotContain(382.0, heights); // the account is not read yet: still the code
         // A second success while the account is read lands nothing more: one read, one landing.
@@ -204,7 +208,7 @@ public class ClassicSizingTests
         WaitFor(() => app.IsConfigured && !app.Linking);
         Assert.Null(app.LinkCode);
         Assert.DoesNotContain(382.0, heights);
-        Assert.Equal(620, heights[^1]);
+        Assert.Equal(620, heights.Last());
         Assert.Equal(1, accountReads);
     }
 
