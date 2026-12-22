@@ -110,6 +110,15 @@ internal static class Win32
     }
 
     [StructLayout(LayoutKind.Sequential)]
+    public struct CURSORINFO
+    {
+        public uint cbSize;
+        public uint flags;
+        public IntPtr hCursor;
+        public POINT ptScreenPos;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     public struct MINMAXINFO
     {
         public POINT ptReserved;
@@ -237,6 +246,19 @@ internal static class Win32
 
     [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT p);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetCursorInfo(ref CURSORINFO info);
+
+    /// <summary>Windows draws no pointer because the user is on touch or a pen; null when it does not say.</summary>
+    public static bool? CursorSuppressed
+    {
+        get
+        {
+            var info = new CURSORINFO { cbSize = (uint)Marshal.SizeOf<CURSORINFO>() };
+            return GetCursorInfo(ref info) ? (info.flags & 0x2 /* CURSOR_SUPPRESSED */) != 0 : null;
+        }
+    }
 
     [DllImport("user32.dll")]
     public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
