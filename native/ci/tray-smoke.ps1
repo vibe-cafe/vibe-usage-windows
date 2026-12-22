@@ -935,7 +935,7 @@ if ($ic) {
     $l += @(New-LogLines)
     $up = Panel-Up
     Add-Result "SU3 后端还没准备好时点托盘图标、再点别的窗口：准备好后面板不弹出（最后开着=$up）" (
-        (Any $l 'early open noted during the start: source=TrayMouse') -and (Any $l 'early open dropped, clicked-away') -and
+        (Any $l 'early open noted during the start: source=TrayMouse') -and (Any $l 'early open dropped, (clicked-away|foreground-changed)') -and
         -not (Any $l 'show source=') -and -not $up) $l
 } else { Add-Result 'SU3 点托盘图标、再点别的窗口（拿不到托盘图标位置）' $false (New-LogLines) }
 $ic = Start-HeldBack @('--autostart')

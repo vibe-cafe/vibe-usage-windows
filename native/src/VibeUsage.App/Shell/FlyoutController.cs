@@ -66,7 +66,8 @@ internal sealed partial class FlyoutController : IDisposable
     private bool visible;
     private bool warmingUp;
     private bool relayoutQueued;
-    private (Win32.POINT? Anchor, OpenSource Source, EarlyOpen? Early)? pendingShow;
+    /// <summary>The last open asked for during the warm-up, for its end.</summary>
+    private Action? pendingShow;
     private (OpenSource Source, TaskbarEdge Edge, uint Dpi)? pendingReveal;
     private readonly OpeningFrame openingFrame;
     /// <summary>Logs a UI thread that stops answering between an open and the next close (#158).</summary>
@@ -175,10 +176,10 @@ internal sealed partial class FlyoutController : IDisposable
                 panel.AppWindow.Hide();
                 Win32.SetDwmInt(panel.Hwnd, Win32.DWMWA_CLOAK, 0);
             }
-            if (pendingShow is { } p)
+            if (pendingShow is { } show)
             {
                 pendingShow = null;
-                Show(p.Anchor, p.Source, early: p.Early);
+                show();
             }
         };
         warmUpTimer.Start();
@@ -217,9 +218,10 @@ internal sealed partial class FlyoutController : IDisposable
         if (decision == TrayToggleGate.Decision.Open) Show(at, OpenSource.TrayMouse);
     }
 
-    /// <summary>Right-click: the panel closes and the menu opens, like system flyouts.</summary>
+    /// <summary>Right-click: the panel closes and the menu opens, like system flyouts. An open still waiting for the warm-up is dropped too.</summary>
     public void PrepareForMenu()
     {
+        pendingShow = null;
         Hide("context-menu");
         gate.Reset();
     }
@@ -234,15 +236,14 @@ internal sealed partial class FlyoutController : IDisposable
     // -- show / hide ----------------------------------------------------------------------
 
     /// <param name="alreadyShown">The startup warm-up already showed (cloaked) and activated the window.</param>
-    /// <param name="early">Asked for before this controller existed: opens unless the user has gone elsewhere since.</param>
-    public void Show(Win32.POINT? at, OpenSource source, bool alreadyShown = false, EarlyOpen? early = null)
+    /// <param name="early">From <see cref="ShowEarly"/>.</param>
+    public void Show(Win32.POINT? at, OpenSource source, bool alreadyShown = false, bool early = false)
     {
         if (warmingUp)
         {
-            pendingShow = (at, source, early);
+            pendingShow = () => Show(at, source);
             return;
         }
-        if (early != null) gate.OnEarlyOpen(Now);
         bool activate = OpenPolicy.Activates(source);
         panel.SetFocusVisuals(OpenPolicy.ShowsFocusRing(source));
         if (visible)
@@ -253,13 +254,12 @@ internal sealed partial class FlyoutController : IDisposable
                 Activate(source);
             return;
         }
-        if (early != null && WentElsewhere(early)) return;
 
         gate.Reset();
         stallWatch.Start();
         try
         {
-            Open(at, source, alreadyShown, activate, early != null);
+            Open(at, source, alreadyShown, activate, early);
         }
         catch
         {
@@ -273,18 +273,30 @@ internal sealed partial class FlyoutController : IDisposable
         }
     }
 
-    /// <summary>Whether the panel, ready now, stays closed for an open asked for during the start (<see cref="EarlyOpen.ClickedAway"/>).</summary>
-    private bool WentElsewhere(EarlyOpen early)
+    /// <summary>
+    /// What was asked while the app was starting: the panel opens for it at the end of the warm-up, unless a
+    /// start by the user has opened it already or the user has gone elsewhere since (<see cref="EarlyOpen.WentElsewhere"/>).
+    /// </summary>
+    public void ShowEarly(EarlyOpen early)
     {
+        if (warmingUp)
+        {
+            pendingShow = () => ShowEarly(early);
+            return;
+        }
         var fg = Win32.GetForegroundWindow();
         string cls = Win32.ClassName(fg);
-        string? reason = early.ClickedAway(fg, cls, fg == panel.Hwnd || IsOwnTransient(fg));
-        ShellLog.Write($"early open {(reason == null ? "opens now" : $"dropped, {reason}")}: source={early.Source} asked {Now - early.At}ms ago, fg={cls}");
-        return reason != null;
+        string? elsewhere = visible ? null
+            : early.WentElsewhere(fg, cls, fg == panel.Hwnd || IsOwnTransient(fg), Win32.IsWindowVisible(early.Foreground));
+        string outcome = visible ? "finds the panel already open" : elsewhere == null ? "opens now" : "dropped, " + elsewhere;
+        ShellLog.Write($"early open {outcome}: source={early.Source} asked {Now - early.At}ms ago, fg={cls}");
+        if (elsewhere != null) return;
+        if (early.Source == OpenSource.TrayMouse) gate.OnEarlyOpen(Now);
+        Show(early.Anchor, early.Source, early: true);
     }
 
     /// <summary><see cref="Show"/> past its early returns, with the stall watch running.</summary>
-    /// <param name="early">The click came during the start, and what is in front was judged by it just now (<see cref="WentElsewhere"/>): only a change from here on counts.</param>
+    /// <param name="early">The click came during the start, and what is in front was judged by it just now (<see cref="ShowEarly"/>): only a change from here on counts.</param>
     private void Open(Win32.POINT? at, OpenSource source, bool alreadyShown, bool activate, bool early)
     {
         if (motion.Closing)

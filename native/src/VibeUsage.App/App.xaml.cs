@@ -144,7 +144,7 @@ public partial class ShellApp : Application
         // --autostart (the sign-in entry) stays in the tray. A settings scene (CI) opens Settings instead.
         flyout.WarmUp(openAfterwards: !options.Autostart && options.SettingsScene == null);
         // One open for all that was asked during the start, at the end of the warm-up; the panel a start by the user opened is that one.
-        if (earlyOpen is { } early) flyout.Show(early.Anchor, early.Source, early: early);
+        if (earlyOpen is { } early) flyout.ShowEarly(early);
         earlyOpen = null;
         if (options.SettingsScene is string scene) OpenSettingsScene(scene);
     }
@@ -155,7 +155,7 @@ public partial class ShellApp : Application
         if (flyout != null || quitting) return;
         earlyOpen = EarlyOpen.Take(at, source);
         ShellLog.Write($"early open noted during the start: source={source} anchor={(at?.ToString() ?? "none")} " +
-                       $"fg={Win32.ClassName(earlyOpen.Foreground)} clicked={earlyOpen.ClickedClass ?? "none"}");
+                       $"fg={earlyOpen.ForegroundClass} clicked={earlyOpen.ClickedClass ?? "none"}");
     }
 
     /// <summary>

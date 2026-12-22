@@ -247,7 +247,7 @@ Do not mark full acceptance passed: report each remaining gap and prerequisite.
 
 前提：原生版，已打开开机自启动，注销再登录（或带 `--autostart` 启动）。图标在任务栏上和在「^」里各走一遍。
 
-1. 图标一出现就点一次，不碰别的：几秒内面板弹出一次并停留。连点几下，结果一样。
+1. 图标一出现就点一次，不碰别的：几秒内面板弹出一次并停留。面板出现前连点几下，结果一样。别的自启程序的窗口抢到前面时不弹是预期，日志有 `early open dropped`。
 2. 图标一出现就点，马上再点别的程序窗口：面板不弹出来。
 3. 图标一出现就右键：菜单只有「打开面板」和「退出」，两项都能用；面板准备好以后再右键，是完整的菜单。
 4. 不符合预期时，附上 `shell.log` 里 `early open` 开头的几行和随后的 `show source=`、`hide reason=`。
