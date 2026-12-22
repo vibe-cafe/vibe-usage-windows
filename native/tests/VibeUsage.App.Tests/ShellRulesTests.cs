@@ -20,6 +20,28 @@ public class OpenPolicyTests
         Assert.Equal(activates, OpenPolicy.Activates(source));
     }
 
+    [Theory]
+    // NIN_SELECT with the pointer on the icon: a mouse click, on the taskbar or in the 「^」 overflow.
+    [InlineData(false, true, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, true, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayMouse)]
+    // Off the icon with the tray in front: Enter or Space on Windows 11 (#191).
+    [InlineData(false, false, false, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
+    [InlineData(false, false, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayKeyboard)]
+    // The same with the pointer suppressed: a touch or a pen. Not known to be shown: as the message says.
+    [InlineData(false, false, true, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, null, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    // Off the icon with something else in front: the user clicked away before the message was handled (#183).
+    [InlineData(false, false, false, "Chrome_WidgetWin_1", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, "", OpenSource.TrayMouse)]
+    // The icon's place unknown: as the message says.
+    [InlineData(false, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(true, null, true, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
+    [InlineData(true, null, false, "Chrome_WidgetWin_1", OpenSource.TrayKeyboard)]
+    public void ASelectOffTheIconIsTheKeyboards(bool keySelect, bool? cursorOnIcon, bool? cursorSuppressed, string foregroundClass, OpenSource source)
+    {
+        Assert.Equal(source, OpenPolicy.TraySource(keySelect, cursorOnIcon, cursorSuppressed, foregroundClass));
+    }
+
     [Fact]
     public void KeyboardMenuOpenKeepsTheForegroundForThePanel()
     {

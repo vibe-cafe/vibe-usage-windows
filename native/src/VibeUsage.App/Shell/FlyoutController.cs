@@ -186,16 +186,22 @@ internal sealed partial class FlyoutController : IDisposable
 
     // -- tray events ----------------------------------------------------------------------
 
-    private void OnTraySelected(Win32.POINT at, bool keyboard)
+    private void OnTraySelected(Win32.POINT at, bool keySelect)
     {
         // CI: the UI thread busy when the tray's click comes, so a click elsewhere lands before the open (tray-smoke B4).
         if (options.TraySelectDelayMs > 0) System.Threading.Thread.Sleep(options.TraySelectDelayMs);
-        var decision = gate.OnSelect(Now, visible, keyboard);
-        ShellLog.Write($"tray select keyboard={keyboard} anchor={at} visible={visible} -> {decision}");
+        // The gate goes by the message alone. Who opens is looked up now, before anything slow: the pointer moves on.
+        var decision = gate.OnSelect(Now, visible, keySelect);
+        bool? cursorSuppressed = Win32.CursorSuppressed;
+        bool? cursorOnIcon = keySelect || decision != TrayToggleGate.Decision.Open ? null : CursorOnIcon("select", at);
+        string front = Win32.ClassName(Win32.GetForegroundWindow());
+        var source = OpenPolicy.TraySource(keySelect, cursorOnIcon, cursorSuppressed, front);
+        ShellLog.Write($"tray select keyboard={source == OpenSource.TrayKeyboard} message={(keySelect ? "NIN_KEYSELECT" : "NIN_SELECT")} " +
+                       $"cursorOnIcon={cursorOnIcon} cursorSuppressed={cursorSuppressed} fg={front} anchor={at} visible={visible} -> {decision}");
         switch (decision)
         {
             case TrayToggleGate.Decision.Open:
-                Show(at, keyboard ? OpenSource.TrayKeyboard : OpenSource.TrayMouse);
+                Show(at, source);
                 break;
             case TrayToggleGate.Decision.Close:
                 Hide("tray-click");
@@ -294,7 +300,7 @@ internal sealed partial class FlyoutController : IDisposable
         var steps = new StepTimes(step => openPhase = "open step " + step);
         steps.Begin("overflow");
         anchor = at;
-        openedFromOverflow = source == OpenSource.TrayMouse && IconInOverflow(at);
+        openedFromOverflow = source is OpenSource.TrayMouse or OpenSource.TrayKeyboard && IconInOverflow(at);
         steps.Begin("opening");
         Opening?.Invoke(source);
         steps.Begin("prepare");
@@ -680,10 +686,12 @@ internal sealed partial class FlyoutController : IDisposable
         foregroundHook = captureHook = focusHook = appCaptureHook = IntPtr.Zero;
     }
 
-    private bool? CursorOnIcon(string caller)
+    /// <param name="anchor">The anchor a tray message carried: a rectangle elsewhere is the 「^」 button's (the overflow has closed), not the icon's.</param>
+    private bool? CursorOnIcon(string caller, Win32.POINT? anchor = null)
     {
         if (!Win32.GetCursorPos(out var p)) return null;
         if (tray.TryGetIconRect(caller) is not Win32.RECT r) return null;
+        if (anchor is Win32.POINT a && !r.Contains(a)) return null;
         return p.X >= r.Left - 2 && p.X < r.Right + 2 && p.Y >= r.Top - 2 && p.Y < r.Bottom + 2;
     }
 

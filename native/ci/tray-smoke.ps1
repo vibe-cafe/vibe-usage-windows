@@ -663,6 +663,28 @@ Key 0x1B
 Pump 1000
 Check "K' 键盘打开后按 Esc：面板收起" (New-LogLines) 'hide reason=esc'
 
+# K2: Windows 11 sends a click's messages for Enter and Space (#191, measured in the VM): the press, the
+# release, NIN_SELECT. Only the pointer (still on the test window, not suppressed by a touch) and the taskbar in
+# front tell it from a click.
+Focus-Form
+$taskbar = Find-Window 'Shell_TrayWnd'
+[VuNative]::SetForegroundWindow($taskbar) | Out-Null
+Pump 300
+$trayFront = [VuNative]::GetForegroundWindow() -eq $taskbar
+$allowed = [VuNative]::AllowSetForegroundWindow([uint32]$appPid)
+New-LogLines | Out-Null
+foreach ($sent in 0x201, 0x202, 0x400) {
+    [VuNative]::PostMessageW($trayHost, 0x8001, $wp, [IntPtr]((1 -shl 16) -bor $sent)) | Out-Null
+}
+Pump 1500
+$l = New-LogLines
+Add-Result 'K2 回车按 NIN_SELECT 发来、鼠标不在图标上：面板拿到键盘，焦点框落在第一个控件' (
+    (Any $l 'tray select keyboard=True message=NIN_SELECT') -and (Any $l 'show source=TrayKeyboard.*activate=True.*isForeground=True') -and
+    (Any $l 'focus \S+ ring=True ok=True')) (@("taskbar in front=$trayFront, app allowed the foreground=$allowed") + $l)
+Key 0x1B
+Pump 1000
+Check "K2' 按 Esc：面板收起" (New-LogLines) 'hide reason=esc'
+
 # The header's last button comes two Shift+Tabs before the first 订阅配额 row: 刷新额度 sits between.
 foreach ($key in 0x20, 0x0D) {
     Focus-Form
@@ -771,7 +793,8 @@ Close-Panel
 # B4: B3 with a set order. The UI thread is held 150 ms when the tray's click comes (--test-tray-select-delay,
 # a busy UI thread), so the press on the form 30 ms after the icon's surely lands before the open begins:
 # the form is in front from the start and stays, and only the window under the click as the open began
-# (the taskbar) tells it from the tray the user clicked. Each try closes through the open's own check and
+# (the taskbar) tells it from the tray the user clicked. The pointer has left the icon by then, as for a
+# keyboard open (#191); the form in front keeps it a mouse one. Each try closes through the open's own check and
 # never shows. B5: the control with the same delay, B0's icon alone with the form in front: opens and stays.
 Stop-App
 New-LogLines | Out-Null
