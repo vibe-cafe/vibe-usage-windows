@@ -914,6 +914,34 @@ pub fn proxy_variables(
     out
 }
 
+/// The variables that send Claude Code through the relay at `relay`
+/// (`claude_relay`): it takes the place of the SOCKS proxy in `routes`, and of
+/// an `ALL_PROXY` of the app's own.
+pub fn relay_variables(
+    relay: &str,
+    routes: &[(String, Route)],
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Vec<(&'static str, String)> {
+    let routes: Vec<(String, Route)> = routes
+        .iter()
+        .map(|(host, route)| {
+            let route = if let Route::Socks(_) = route { Route::Http(relay.to_string()) } else { route.clone() };
+            (host.clone(), route)
+        })
+        .collect();
+    let lookup = |name: &str| if name.eq_ignore_ascii_case("ALL_PROXY") { None } else { lookup(name) };
+    proxy_variables(&routes, &lookup, false, false)
+}
+
+/// `host:port` of a SOCKS proxy an `ALL_PROXY` value names, when the relay can
+/// follow it: SOCKS5 without a user name or password.
+pub fn socks5_endpoint(value: &str) -> Option<String> {
+    let url = Url::parse(value.trim()).ok()?;
+    let plain = matches!(url.scheme(), "socks5" | "socks5h" | "socks") && url.username().is_empty() && url.password().is_none();
+    let host = url.host_str().filter(|host| plain && !host.is_empty())?;
+    Some(format!("{host}:{}", url.port().unwrap_or(1080)))
+}
+
 /// Whether a child with these proxy variables (`proxy_variables`) reaches
 /// `host` only through the closed local port, so nothing it asks that host can
 /// be answered. False for a host the PAC sends direct and for a proxy of the

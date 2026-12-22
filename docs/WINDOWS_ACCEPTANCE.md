@@ -265,3 +265,13 @@ Do not mark full acceptance passed: report each remaining gap and prerequisite.
 4. 重新打开代理软件，不重启 App，等 1 分钟：点「更新数据」，两句话都消失。不点时，额度在再打开面板时恢复（距上次读取满 1 分钟，Antigravity、Grok 满 5 分钟），底栏在下一次定时同步（最多 30 分钟）后恢复。
 5. 对照：代理软件开着、换一个连不通的节点，或把系统代理改成固定地址、指到没人监听的端口（不要用 1 号，那是 App 自己的拦截地址），再点「更新数据」：仍是原来的失败（「读取失败」「同步出错」加原因），不出现上面两句。
 6. 全程用防火墙日志看：没有发往厂商、同步服务器和 npm 的直连。
+
+## 只有 SOCKS5 代理时读 Claude 额度（#134）
+
+前提：原生版，本机有真的 Claude Code，出口已确认在支持地区，没开 TUN。还没有在 Windows 上对真的 Claude Code 测过。
+
+1. 系统代理只填 `socks=127.0.0.1:<SOCKS5 端口>`，点「更新数据」：Claude 额度照常显示；代理软件的日志里有 `api.anthropic.com`，是主机名不是 IP；没有发往 Anthropic 的直连。
+2. 关掉系统代理，改用环境变量 `ALL_PROXY=socks5://127.0.0.1:<端口>`（没有其他代理变量），重启 App：同第 1 条。再改成只写在 Claude Code 的 `settings.json` 的 `env` 里：同第 1 条。
+3. 读取时 `Get-NetTCPConnection -State Listen` 能看到 App 在 `127.0.0.1` 上多一个端口，没有防火墙弹窗，读完端口消失。
+4. 退出代理软件再点「更新数据」：Claude 写「系统代理没响应，已暂停读取」，旧数字留着；没有直连。
+5. `ALL_PROXY` 改成 `socks4://…` 或带账号密码：Claude 写「无法确认网络出口，已暂停读取」，没有启动 Claude Code。
