@@ -95,6 +95,8 @@
 
 Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命中完整缓存就直接运行。新下载的包必须与元数据中的 SHA-512 匹配才会解压。缺少摘要、校验不符或下载失败时，两端都以 `download` 阶段回退到版本号最高的完整缓存。只有安装成功才清理，保留刚装好的版本和按回退顺序排在最前的另外两个完整版本，额外保留其他启动器在用的版本。旧缓存继续按 `complete` 标记和入口文件认定完整。
 
+启动器访问 npm 时跟着代理走。HTTP 代理由 Node 的 `NODE_USE_ENV_PROXY`（启动器按 22.21+、24.5+ 认定）或 Bun 自己照着走。系统 Node 更旧、不认这个开关时，或者代理是 SOCKS5 时，启动器自己经代理建隧道。代理连不上、拒绝、超时或地址读不懂都算网络失败，改用缓存，不改走直连。
+
 原先由 `scripts/vendor-cli.mjs` 打的那批 Windows 补丁已随 `windows-support` PR 进入上游（`src/init.js` 的 `cmd /c start`、`codex.js` / `qwen-code.js` 的反斜杠 cwd、`opencode-roots.js` 的 `%LOCALAPPDATA%\opencode`、`amp.js` 的 `%LOCALAPPDATA%\amp\threads`，以及 `config.json` / `state.json` 被误建成目录时的自愈）。
 
 两处不属于"已上游"：
