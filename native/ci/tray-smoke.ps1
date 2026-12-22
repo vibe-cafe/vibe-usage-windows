@@ -646,7 +646,10 @@ if ($front) {
 # K: keyboard open. Win+B moves focus into the notification area, but which icon gets it
 # varies, so the test plays Explorer's part: it passes the foreground right on and posts
 # NIN_KEYSELECT, the message documented for the keyboard. It says nothing about what this
-# Windows sends for a real Enter; Windows 11 sends K2's messages.
+# Windows sends for a real Enter; Windows 11 sends K2's messages. Both carry the icon's centre, as measured
+# there for the keyboard; K2 is judged by it, so it is read again here in case the icon has moved since.
+$ic = Wait-IconCenter 5000
+if ($ic) { $ix = $ic[0]; $iy = $ic[1] }
 Focus-Form
 $trayHost = Find-Window 'VibeUsage.Native.TrayHost'
 $appPid = (Get-Process -Name 'vibe-usage-app' | Select-Object -First 1).Id
@@ -665,8 +668,8 @@ Pump 1000
 Check "K' 键盘打开后按 Esc：面板收起" (New-LogLines) 'hide reason=esc'
 
 # K2: Windows 11 sends a click's messages for Enter and Space (#191, measured in the VM): the press, the
-# release, NIN_SELECT. Only the pointer (still on the test window, not suppressed by a touch) and the taskbar in
-# front tell it from a click.
+# release, NIN_SELECT. Only their place (the icon's centre), the pointer (still on the test window, not suppressed
+# by a touch) and the taskbar in front tell it from a click.
 Focus-Form
 $taskbar = Find-Window 'Shell_TrayWnd'
 [VuNative]::AllowSetForegroundWindow([uint32]$appPid) | Out-Null # now, with the test window in front, and again below
@@ -850,6 +853,44 @@ Focus-Form
 New-LogLines | Out-Null
 Add-Result 'B6 托盘点击晚到 150 毫秒、点托盘后只把鼠标移开：三次都按鼠标打开，面板弹出并留住，不拿键盘' (@($movedOff | Where-Object { -not $_.Pass }).Count -eq 0) (
     @($movedOff | ForEach-Object { "try $($_.Try): pass=$($_.Pass) shown=$($_.Up) panel in front=$($_.InFront)" }) + @($movedOff | ForEach-Object { $_.Lines }))
+
+# B7: the UI thread is busy before the click comes, so the press as well as the select is handled after the pointer
+# has left (4 of 25 quick clicks in the VM, 2026-12-23). B6's delay sits in the select, after the press has seen the
+# pointer on the icon, so this needs its own (--test-tray-press-delay). The clicks land a few pixels off the icon's
+# centre: left, right, below. The log must show everything else as for the keyboard, so that only the click's place
+# keeps it a mouse one.
+Stop-App
+New-LogLines | Out-Null
+if (Test-Path $iconFile) { Remove-Item $iconFile }
+$proc = Start-App ($base + @('--autostart', '--test-tray-press-delay=150'))
+$ic = Wait-IconCenter 15000
+if ($ic) { $ix = $ic[0]; $iy = $ic[1] }
+Pump 1500
+$besideCentre = @()
+foreach ($beside in @(-5, 0), @(5, 0), @(0, 7)) {
+    Focus-Form
+    New-LogLines | Out-Null
+    Press-Now ($ix + $beside[0]) ($iy + $beside[1])
+    $gapTimer = [System.Diagnostics.Stopwatch]::StartNew()
+    while ($gapTimer.ElapsedMilliseconds -lt 30) { }
+    Move-Cursor $fx $fy
+    Pump 2000
+    $l = New-LogLines
+    $up = Panel-Up
+    $panelHwnd = (Read-Numbers $rectFile) | Select-Object -First 1
+    $panelInFront = [VuNative]::GetForegroundWindow().ToInt64() -eq $panelHwnd
+    $besideCentre += [pscustomobject]@{ Click = "$($beside -join ',')"; Up = $up; InFront = $panelInFront; Lines = $l
+        Pass = ((Any $l 'tray press visible=False cursorOnIcon=False') -and
+            (Any $l ('tray select keyboard=False message=NIN_SELECT pressedOnIcon=False cursorOnIcon=False anchorAtCentre=False ' +
+                'cursorSuppressed=False fg=Shell_TrayWnd .*-> Open')) -and
+            (Any $l 'show source=TrayMouse .*activate=no isForeground=False') -and -not (Any $l 'hide reason=|focus \S+ ring=True') -and
+            $up -and -not $panelInFront) }
+    if ($up) { Click $ix $iy; Pump 1000 }
+}
+Focus-Form
+New-LogLines | Out-Null
+Add-Result 'B7 托盘点击的按下和选中都晚到 150 毫秒、点在图标上偏离中心几像素后只把鼠标移开：三次都按鼠标打开，面板弹出并留住，不拿键盘' (@($besideCentre | Where-Object { -not $_.Pass }).Count -eq 0) (
+    @($besideCentre | ForEach-Object { "click at centre + ($($_.Click)): pass=$($_.Pass) shown=$($_.Up) panel in front=$($_.InFront)" }) + @($besideCentre | ForEach-Object { $_.Lines }))
 
 # P2: the footer's power button quits.
 $ic = Wait-IconCenter 5000

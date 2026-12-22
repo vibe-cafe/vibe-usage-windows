@@ -35,21 +35,36 @@ public static class OpenPolicy
 
     /// <summary>
     /// Who selected the tray icon. Windows 11 sends NIN_SELECT for Enter and Space too, after the press and
-    /// release of a click (#191, measured 2026-12-23), so for that message the pointer tells: off the icon
-    /// at the press and now, with the taskbar or the 「^」 overflow still in front, it was the keyboard. A touch
-    /// leaves the pointer off the icon too, but Windows suppresses it then: that opens as a mouse click does, and
-    /// so does the keyboard used after a touch until the mouse moves. Without the icon's place or the pointer's
-    /// state, or with another window already in front (clicked before a busy UI thread got to the message), it
-    /// stays a mouse click.
+    /// release of a click (#191, measured 2026-12-23), so for that message the place it came with and the
+    /// pointer tell: at the icon's centre (<see cref="AnchorAtCentre"/>), with the pointer off the icon at the
+    /// press and now and the taskbar or the 「^」 overflow still in front, it was the keyboard. A mouse
+    /// click brings its own place, so a busy UI thread that gets to the press and the select only after the
+    /// pointer has left still finds the mouse, except for a click within 1 px of that centre. A touch leaves the
+    /// pointer off the icon too, but Windows suppresses it then: that opens as a mouse click does, and so does
+    /// the keyboard used after a touch until the mouse moves. Without the icon's place or the pointer's state, or
+    /// with another window already in front (clicked before a busy UI thread got to the message), it stays a
+    /// mouse click.
     /// </summary>
     /// <param name="keySelect">The message was NIN_KEYSELECT, always the keyboard's.</param>
     /// <param name="pressedOnIcon"><see cref="TrayPressTracker"/>: the pointer was on the icon at this click's press, wherever it is now.</param>
     /// <param name="cursorOnIcon">Whether it is on the icon now; null when the icon's place is unknown.</param>
+    /// <param name="anchorAtCentre"><see cref="AnchorAtCentre"/> for this message; null when the icon's place is unknown.</param>
     /// <param name="cursorSuppressed"><see cref="Win32.CursorSuppressed"/>: the user is on touch or a pen; null when unknown.</param>
     /// <param name="foregroundClass">The class of the window in front as the message is handled.</param>
-    public static OpenSource TraySource(bool keySelect, bool pressedOnIcon, bool? cursorOnIcon, bool? cursorSuppressed, string foregroundClass) =>
-        keySelect || !pressedOnIcon && cursorOnIcon == false && cursorSuppressed == false && DismissPolicy.IsTaskbarOrOverflow(foregroundClass)
+    public static OpenSource TraySource(bool keySelect, bool pressedOnIcon, bool? cursorOnIcon, bool? anchorAtCentre,
+        bool? cursorSuppressed, string foregroundClass) =>
+        keySelect || !pressedOnIcon && cursorOnIcon == false && anchorAtCentre == true && cursorSuppressed == false
+                     && DismissPolicy.IsTaskbarOrOverflow(foregroundClass)
             ? OpenSource.TrayKeyboard : OpenSource.TrayMouse;
+
+    /// <summary>
+    /// Whether a tray message's anchor is the centre of the icon's rectangle. Windows 11 puts it there for Enter
+    /// and Space (measured on build 26300; the documentation says the upper-left corner), and where the click
+    /// landed for the mouse. Both are physical pixels, but Explorer rounds the two apart: the keyboard's anchor
+    /// was 1 px right of the centre at 200 %, 1 px left at 150 % and on it in the 「^」 overflow. So 1 px counts.
+    /// </summary>
+    public static bool AnchorAtCentre(int x, int y, Box icon) =>
+        Math.Abs(x - icon.Cx) <= 1 && Math.Abs(y - icon.Cy) <= 1;
 
     /// <summary>Only keyboard opens show the focus ring on the first control.</summary>
     public static bool ShowsFocusRing(OpenSource source) => source is OpenSource.TrayKeyboard or OpenSource.MenuKeyboard;

@@ -196,12 +196,14 @@ internal sealed partial class FlyoutController : IDisposable
         var decision = gate.OnSelect(Now, visible, keySelect);
         bool pressedOnIcon = press.TakeOnIcon(Now);
         bool? cursorSuppressed = Win32.CursorSuppressed;
-        bool? cursorOnIcon = keySelect || pressedOnIcon || decision != TrayToggleGate.Decision.Open ? null : CursorOnIcon("select", at);
+        Win32.RECT? icon = null;
+        bool? cursorOnIcon = keySelect || pressedOnIcon || decision != TrayToggleGate.Decision.Open ? null : CursorOnIcon("select", at, out icon);
+        bool? anchorAtCentre = icon is Win32.RECT r ? OpenPolicy.AnchorAtCentre(at.X, at.Y, ToBox(r)) : null;
         string front = Win32.ClassName(Win32.GetForegroundWindow());
-        var source = OpenPolicy.TraySource(keySelect, pressedOnIcon, cursorOnIcon, cursorSuppressed, front);
+        var source = OpenPolicy.TraySource(keySelect, pressedOnIcon, cursorOnIcon, anchorAtCentre, cursorSuppressed, front);
         ShellLog.Write($"tray select keyboard={source == OpenSource.TrayKeyboard} message={(keySelect ? "NIN_KEYSELECT" : "NIN_SELECT")} " +
-                       $"pressedOnIcon={pressedOnIcon} cursorOnIcon={cursorOnIcon} cursorSuppressed={cursorSuppressed} fg={front} " +
-                       $"anchor={at} visible={visible} -> {decision}");
+                       $"pressedOnIcon={pressedOnIcon} cursorOnIcon={cursorOnIcon} anchorAtCentre={anchorAtCentre} " +
+                       $"cursorSuppressed={cursorSuppressed} fg={front} anchor={at} icon={icon} visible={visible} -> {decision}");
         switch (decision)
         {
             case TrayToggleGate.Decision.Open:
@@ -215,6 +217,8 @@ internal sealed partial class FlyoutController : IDisposable
 
     private void OnTrayPressed()
     {
+        // CI: the UI thread already busy when the click comes, so its press is handled late too (tray-smoke B7).
+        if (options.TrayPressDelayMs > 0) System.Threading.Thread.Sleep(options.TrayPressDelayMs);
         // The pointer is looked up before the log line: a slow disk must not give it time to leave the icon.
         long now = Now;
         bool open = visible;
@@ -695,11 +699,16 @@ internal sealed partial class FlyoutController : IDisposable
         foregroundHook = captureHook = focusHook = appCaptureHook = IntPtr.Zero;
     }
 
+    private bool? CursorOnIcon(string caller) => CursorOnIcon(caller, null, out _);
+
     /// <param name="anchor">The anchor a tray message carried: a rectangle elsewhere is the 「^」 button's (the overflow has closed), not the icon's.</param>
-    private bool? CursorOnIcon(string caller, Win32.POINT? anchor = null)
+    /// <param name="icon">The rectangle Windows gave, wherever it is.</param>
+    private bool? CursorOnIcon(string caller, Win32.POINT? anchor, out Win32.RECT? icon)
     {
+        icon = null;
         if (!Win32.GetCursorPos(out var p)) return null;
-        if (tray.TryGetIconRect(caller) is not Win32.RECT r) return null;
+        icon = tray.TryGetIconRect(caller);
+        if (icon is not Win32.RECT r) return null;
         if (anchor is Win32.POINT a && !r.Contains(a)) return null;
         return p.X >= r.Left - 2 && p.X < r.Right + 2 && p.Y >= r.Top - 2 && p.Y < r.Bottom + 2;
     }

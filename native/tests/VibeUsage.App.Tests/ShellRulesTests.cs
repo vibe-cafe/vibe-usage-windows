@@ -22,29 +22,57 @@ public class OpenPolicyTests
 
     [Theory]
     // NIN_SELECT with the pointer on the icon: a mouse click, on the taskbar or in the 「^」 overflow.
-    [InlineData(false, false, true, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
-    [InlineData(false, false, true, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayMouse)]
+    [InlineData(false, false, true, true, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, true, true, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayMouse)]
     // On the icon at the press, off it by now: a mouse click whose pointer moved on, not looked up again or found gone.
-    [InlineData(false, true, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
-    [InlineData(false, true, false, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
-    // Off the icon with the tray in front: Enter or Space on Windows 11 (#191).
-    [InlineData(false, false, false, false, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
-    [InlineData(false, false, false, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayKeyboard)]
+    [InlineData(false, true, null, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, true, false, true, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    // Off the icon, the message from its centre, with the tray in front: Enter or Space on Windows 11 (#191).
+    [InlineData(false, false, false, true, false, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
+    [InlineData(false, false, false, true, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayKeyboard)]
+    // Not from the centre: a mouse click whose press and select were both handled after the pointer had left.
+    [InlineData(false, false, false, false, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, false, false, "TopLevelWindowForOverflowXamlIsland", OpenSource.TrayMouse)]
     // The same with the pointer suppressed: a touch or a pen. Not known to be shown: as the message says.
-    [InlineData(false, false, false, true, "Shell_TrayWnd", OpenSource.TrayMouse)]
-    [InlineData(false, false, false, null, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, true, true, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, true, null, "Shell_TrayWnd", OpenSource.TrayMouse)]
     // Off the icon with something else in front: the user clicked away before the message was handled (#183).
-    [InlineData(false, false, false, false, "Chrome_WidgetWin_1", OpenSource.TrayMouse)]
-    [InlineData(false, false, false, false, "", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, true, false, "Chrome_WidgetWin_1", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, true, false, "", OpenSource.TrayMouse)]
     // The icon's place unknown: as the message says.
-    [InlineData(false, false, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
-    [InlineData(true, false, null, true, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
-    [InlineData(true, false, null, false, "Chrome_WidgetWin_1", OpenSource.TrayKeyboard)]
-    [InlineData(true, true, null, false, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
-    public void ASelectOffTheIconIsTheKeyboards(bool keySelect, bool pressedOnIcon, bool? cursorOnIcon, bool? cursorSuppressed,
-        string foregroundClass, OpenSource source)
+    [InlineData(false, false, null, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(false, false, false, null, false, "Shell_TrayWnd", OpenSource.TrayMouse)]
+    [InlineData(true, false, null, null, true, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
+    [InlineData(true, false, null, null, false, "Chrome_WidgetWin_1", OpenSource.TrayKeyboard)]
+    [InlineData(true, true, null, null, false, "Shell_TrayWnd", OpenSource.TrayKeyboard)]
+    public void ASelectFromTheCentreOffTheIconIsTheKeyboards(bool keySelect, bool pressedOnIcon, bool? cursorOnIcon,
+        bool? anchorAtCentre, bool? cursorSuppressed, string foregroundClass, OpenSource source)
     {
-        Assert.Equal(source, OpenPolicy.TraySource(keySelect, pressedOnIcon, cursorOnIcon, cursorSuppressed, foregroundClass));
+        Assert.Equal(source, OpenPolicy.TraySource(keySelect, pressedOnIcon, cursorOnIcon, anchorAtCentre, cursorSuppressed, foregroundClass));
+    }
+
+    [Theory]
+    // Enter and Space, with the rectangle Windows gave (build 26300): 200 % at two places, 150 %, the 「^」 overflow.
+    [InlineData(1463, 1392, 1430, 1344, 64, 96, true)]
+    [InlineData(1335, 1392, 1302, 1344, 64, 96, true)]
+    [InlineData(1576, 1404, 1553, 1368, 48, 72, true)]
+    [InlineData(1359, 1270, 1319, 1230, 80, 80, true)]
+    // 1 px off the centre (1462, 1392) either way counts, 2 px does not.
+    [InlineData(1461, 1391, 1430, 1344, 64, 96, true)]
+    [InlineData(1463, 1393, 1430, 1344, 64, 96, true)]
+    [InlineData(1460, 1392, 1430, 1344, 64, 96, false)]
+    [InlineData(1464, 1392, 1430, 1344, 64, 96, false)]
+    [InlineData(1462, 1390, 1430, 1344, 64, 96, false)]
+    [InlineData(1462, 1394, 1430, 1344, 64, 96, false)]
+    // Clicks: the icon's left edge (taken for the keyboard before this rule), and the screen's bottom row.
+    [InlineData(1432, 1392, 1430, 1344, 64, 96, false)]
+    [InlineData(1461, 1439, 1430, 1344, 64, 96, false)]
+    // No anchor (NOTIFYICON_VERSION_4 not taken: the message carries the icon's id), and the 「^」 button's rectangle.
+    [InlineData(1, 0, 1430, 1344, 64, 96, false)]
+    [InlineData(1359, 1270, 1366, 1344, 64, 96, false)]
+    public void TheAnchorIsAtTheIconsCentreWithinAPixel(int x, int y, int left, int top, int width, int height, bool atCentre)
+    {
+        Assert.Equal(atCentre, OpenPolicy.AnchorAtCentre(x, y, new Box(left, top, width, height)));
     }
 
     [Fact]
@@ -341,10 +369,12 @@ public class LaunchOptionsTests
     }
 
     [Fact]
-    public void TheTraySelectDelayIsForTheFakeBackendOnly()
+    public void TheTrayDelaysAreForTheFakeBackendOnly()
     {
-        Assert.Equal(0, LaunchOptions.Parse(["--test-tray-select-delay=150"]).TraySelectDelayMs);
-        Assert.Equal(150, LaunchOptions.Parse(["--test-tray-select-delay=150", "--fake-backend"]).TraySelectDelayMs);
+        var real = LaunchOptions.Parse(["--test-tray-select-delay=150", "--test-tray-press-delay=120"]);
+        Assert.Equal((0, 0), (real.TraySelectDelayMs, real.TrayPressDelayMs));
+        var fake = LaunchOptions.Parse(["--test-tray-select-delay=150", "--test-tray-press-delay=120", "--fake-backend"]);
+        Assert.Equal((150, 120), (fake.TraySelectDelayMs, fake.TrayPressDelayMs));
     }
 
     [Fact]
