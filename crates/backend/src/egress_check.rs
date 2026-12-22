@@ -203,8 +203,9 @@ pub enum ClaudeRoute {
 /// hosts with the ones a PAC sends direct in `NO_PROXY`, or the fail-closed
 /// port) with the proxy keys of its own `settings.json` `env`, then of an
 /// organization's managed settings, on top (Claude Code applies those over
-/// its environment; a proxy set only in `settings.json` is common). Claude Code follows `HTTPS_PROXY` / `HTTP_PROXY` (either case) and
-/// not `ALL_PROXY`. Measured on macOS with 2.1.332 and 2.1.354 (2026-12-23): a
+/// its environment; a proxy set only in `settings.json` is common). Claude Code
+/// follows `HTTPS_PROXY` / `HTTP_PROXY` (either case) and not a SOCKS
+/// `ALL_PROXY`. Measured on macOS with 2.1.332 and 2.1.354 (2026-12-23): a
 /// `socks5://`, `socks5h://` or `socks4://` value there is spoken to as an
 /// HTTP proxy (`CONNECT`), which a client's mixed port answers and a
 /// SOCKS-only port does not; a value without a scheme works from the
@@ -237,8 +238,10 @@ pub enum ClaudeRoute {
 /// one it ignores: it connects direct (measured as above). That is
 /// `SocksUnusable` too, unless the user's bypass list surely sends every host
 /// direct. An HTTP `ALL_PROXY` of the app's environment reaches it as
-/// `HTTPS_PROXY` (`system_proxy::proxy_variables`); one in its own settings
-/// is ignored as well, so the read is checked as a direct one.
+/// `HTTPS_PROXY` (`system_proxy::proxy_variables`). One in its own settings it
+/// uses as well (measured as above), but it is not counted here yet: the read
+/// is checked as a direct one, at worst a pause it did not need
+/// (vibe-usage-app#325).
 pub fn claude_route(effective: &HashMap<String, String>, routes: &[(String, Route)]) -> ClaudeRoute {
     let proxy = first(effective, &["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"]);
     let bypass = ["no_proxy", "NO_PROXY"]
