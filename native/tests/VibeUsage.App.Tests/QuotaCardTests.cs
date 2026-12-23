@@ -306,6 +306,22 @@ public class DemoSceneTests
         Assert.Contains("重置  剩余 已重置", VibeUsage.App.Panel.ClassicClock.Tip(meters[0], D.QuotaDisplayMode.Used, now));
     }
 
+    /// <summary>The scenes of #224 carry what the backend sends, through the mapping.</summary>
+    [Theory]
+    [InlineData("win-desktop-timeout", "来源：Claude 桌面端记录 · 读取超时", "来源：Claude 桌面端记录 · 读取超时", null)]
+    [InlineData("win-desktop-paused", "来源：Claude 桌面端记录", "来源：Claude 桌面端记录 · 网络出口在中国大陆，已暂停读取", null)]
+    [InlineData("win-claude-account", "来源：Claude Code 登录的账号", null, "来源：Claude Code 登录的账号")]
+    public async Task ClaudesNumbersNameWhereTheyAreFrom(string scene, string popover, string? classic, string? hover)
+    {
+        var (backend, display) = await Load(scene);
+        using var _ = backend;
+        var card = display.Subscriptions.Single(s => s.Provider == D.Provider.ClaudeCode);
+        Assert.Equal((popover, hover == null), (card.SourceNote, card.RecordTime != null));
+        Assert.Equal(["5h", "7d"], card.RowWindows.Select(m => m.Label));
+        var raw = DisplayMapping.Quota((await backend.GetCachedRateLimitsAsync()).Snapshots.Single(q => q.Provider == B.Provider.ClaudeCode));
+        Assert.Equal((classic, hover), (ClassicQuota.Source(raw), ClassicQuota.AccountNote(raw)));
+    }
+
     [Fact]
     public async Task StartUpWaitReadsAsLoadingEverywhere()
     {

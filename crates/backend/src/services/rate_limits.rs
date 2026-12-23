@@ -128,6 +128,15 @@ pub(crate) async fn read_after_change(
     read_selected(app, effective_force, scope).await
 }
 
+/// What one round of reads was asked for, and has read so far.
+#[derive(Clone, Copy)]
+pub(crate) struct Round {
+    pub region: vibe_core::quota_product::ZCodeQuotaRegion,
+    pub force: bool,
+    /// Codex was read in this round (`display_rate_limits`).
+    pub fresh_codex: bool,
+}
+
 async fn read_selected(
     app: &Backend,
     force: bool,
@@ -163,7 +172,8 @@ async fn read_selected(
             continue;
         }
         ctx.rate_limits.lock().unwrap().active_group.clone_from(&requested);
-        let snapshots = app.0.network.quotas(app, &requested, region).await;
+        let round = Round { region, force, fresh_codex };
+        let snapshots = app.0.network.quotas(app, &requested, round).await;
         let mut cache = ctx.rate_limits.lock().unwrap();
         for row in snapshots {
             if cache.refreshing_providers.contains(&row.provider) {
@@ -216,7 +226,7 @@ async fn read_selected(
 pub(crate) async fn read_group(
     app: &Backend,
     due: &[RateLimitProvider],
-    region: vibe_core::quota_product::ZCodeQuotaRegion,
+    round: Round,
 ) -> Vec<ProviderRateLimit> {
     // Read egress settings immediately before each provider's request.
     let egress = || app.ctx().settings.lock().unwrap().egress();
@@ -227,24 +237,14 @@ pub(crate) async fn read_group(
 
     if due == [RateLimitProvider::ClaudeCode] {
         let pending = || pending(app, RateLimitProvider::ClaudeCode);
-        let snapshot = match claude_usage::fetch(egress(), pending).await {
-            Ok(snapshot) => snapshot,
-            Err(failure) => {
-                log::debug!("Claude live quota unavailable: {failure:?}");
-                let local = tokio::task::spawn_blocking(claude_usage::local_record)
-                    .await
-                    .unwrap_or_default();
-                let shown = app.ctx().rate_limits.lock().unwrap()
-                    .snapshots
-                    .get(&RateLimitProvider::ClaudeCode)
-                    .map(|(snapshot, _)| snapshot.clone());
-                claude_usage::after_live_failure(failure, local, shown.as_ref(), vibe_core::rate_limit::now_epoch())
-            }
+        let painted = || {
+            let _ = app.emit("rate-limits-updated", display_rate_limits(app, round.fresh_codex));
         };
-        return vec![snapshot];
+        let cards = &app.ctx().rate_limits;
+        return vec![claude_usage::fetch(egress(), round.force, cards, pending, painted).await];
     }
 
-    match quota_cli::fetch(app, due, region).await {
+    match quota_cli::fetch(app, due, round.region).await {
         Ok(snapshots) => snapshots,
         Err(error) => {
             log::debug!("CLI quota unavailable: {error}");
@@ -355,7 +355,7 @@ mod tests {
             RateLimitLiveFailure::EgressUnconfirmed,
             RateLimitLiveFailure::ProxyNotDetected,
         ] {
-            let kept = claude_usage::after_live_failure(pause, claude_usage::LocalRecord::default(), Some(&shown), 200.0);
+            let kept = claude_usage::after_live_failure(pause, claude_usage::LocalRecord::default(), None, Some(&shown), 200.0);
             assert_eq!(kept.status, RateLimitStatus::Ok);
             assert_eq!(kept.five_hour.as_ref().unwrap().utilization, 70.0);
             assert_eq!(kept.live_failure, Some(pause));

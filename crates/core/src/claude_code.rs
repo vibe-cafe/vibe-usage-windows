@@ -96,7 +96,8 @@ struct Target {
 }
 
 /// Candidate launches in preference order: the explicit override, the native
-/// installer locations, then every `claude.*` on PATH in shell order.
+/// installer locations, then every `claude.*` on PATH in shell order, except
+/// Claude Desktop's own (`is_desktop_app`).
 /// Duplicates (the native installer's directory is usually on PATH too) are
 /// dropped; entries that cannot be launched without a shell are skipped.
 pub fn discover(env: &DiscoveryEnvironment, override_bin: Option<PathBuf>) -> Vec<ClaudeLaunch> {
@@ -132,7 +133,7 @@ pub fn discover_with_fallback_node(
         ));
     }
     for (index, path) in path_executables("claude", env).into_iter().enumerate() {
-        if let Some(extension) = PathExtension::of(&path) {
+        if let Some(extension) = PathExtension::of(&path).filter(|_| !is_desktop_app(&path)) {
             let origin = LaunchOrigin::Path {
                 position: index + 1,
                 extension,
@@ -161,6 +162,17 @@ pub fn discover_with_fallback_node(
         })
         .filter(|launch| seen.insert(identity(launch)))
         .collect()
+}
+
+/// Older Claude Desktop releases register `claude` as an app alias,
+/// `%LOCALAPPDATA%\Microsoft\WindowsApps\Claude.exe`: starting it opens the
+/// desktop app's window, not Claude Code
+/// (code.claude.com/docs/en/troubleshoot-install).
+fn is_desktop_app(path: &Path) -> bool {
+    extension(path) == "exe"
+        && path
+            .components()
+            .any(|part| part.as_os_str().eq_ignore_ascii_case("WindowsApps"))
 }
 
 /// File names of every `claude.*` match on PATH (lower-cased, shell order),
@@ -390,6 +402,32 @@ mod tests {
             });
         assert!(detected);
         assert_eq!(discover(&env, None).len(), 1);
+    }
+
+    #[test]
+    fn claude_desktops_own_alias_is_never_started() {
+        let root = tempfile::tempdir().unwrap();
+        for name in ["WindowsApps", "windowsapps"] {
+            let aliases = root.path().join(name).join("Microsoft").join(name);
+            write(&aliases.join("claude.exe"), "");
+            let env = environment(root.path(), vec![aliases.clone()]);
+            assert!(discover(&env, None).is_empty(), "{name}");
+
+            // What comes after it on PATH is still found, at its own place.
+            let native = root.path().join("tools");
+            write(&native.join("claude.exe"), "");
+            let env = environment(root.path(), vec![aliases, native.clone()]);
+            let found = discover(&env, None);
+            assert_eq!(
+                found[0].origin,
+                LaunchOrigin::Path {
+                    position: 2,
+                    extension: PathExtension::Exe
+                }
+            );
+            let expected = key(native.join("claude.exe"), None);
+            assert_eq!(identities(found), vec![expected]);
+        }
     }
 
     #[test]

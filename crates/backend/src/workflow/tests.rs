@@ -34,6 +34,7 @@ struct Fake {
     calls: Mutex<Vec<Call>>,
     wall_ms: AtomicU64,
     hold_quotas: AtomicBool,
+    last_round_forced: AtomicBool,
     slow_quota: Mutex<Option<RateLimitProvider>>,
     finish_quotas: Notify,
     proxy: Notify,
@@ -102,9 +103,10 @@ impl Network for Fake {
         &self,
         _: &Backend,
         due: &[RateLimitProvider],
-        _: ZCodeQuotaRegion,
+        round: Round,
     ) -> Vec<ProviderRateLimit> {
         self.record(Call::Quotas(due.to_vec()));
+        self.last_round_forced.store(round.force, Ordering::SeqCst);
         let slow = *self.slow_quota.lock().unwrap();
         if self.hold_quotas.load(Ordering::SeqCst) && slow.is_none_or(|p| due.contains(&p)) {
             self.finish_quotas.notified().await;
@@ -746,6 +748,24 @@ async fn completed_codex_quota_is_visible_while_the_reader_still_owes_claude() {
     f.net.take();
     commands::get_rate_limits(f.app.clone(), false).await;
     assert!(f.net.take().is_empty());
+}
+
+/// The readers are told whether the user asked for this read: Claude Code is
+/// left alone for a while after some answers, but not then (`claude_usage`).
+#[tokio::test(start_paused = true)]
+async fn only_a_refresh_the_user_asked_for_is_a_forced_round() {
+    use RateLimitProvider::ClaudeCode;
+    let f = Fixture::new(false, false, vec![ClaudeCode]);
+    settle().await;
+    let forced = || f.net.last_round_forced.load(Ordering::SeqCst);
+    assert!(!forced(), "the read at launch");
+    commands::refresh_quota(f.app.clone(), ClaudeCode).await;
+    assert!(forced());
+    f.advance(65).await;
+    commands::get_rate_limits(f.app.clone(), false).await;
+    assert!(!forced(), "the panel opened");
+    commands::get_rate_limits(f.app.clone(), true).await;
+    assert!(forced());
 }
 
 #[tokio::test(start_paused = true)]

@@ -297,7 +297,7 @@ internal sealed partial class PanelWindow
             if (ClassicQuota.FiveHourPlaceholder(q, raw.FiveHourNotEnforced) is string info)
                 rows.Children.Add(Across(6, ClassicMono("5h", 11, Classic.EmptyWindowLabel), ClassicText(info, 11, Classic.EmptyWindowMessage)));
             bool expanded = classicExpanded.Contains(raw.Provider);
-            foreach (var m in meters.Take(expanded ? meters.Length : 3)) rows.Children.Add(ClassicMeter(m, raw.Provider, meterParts));
+            foreach (var m in meters.Take(expanded ? meters.Length : 3)) rows.Children.Add(ClassicMeter(m, ClassicQuota.AccountNote(q), raw.Provider, meterParts));
             if (rows.Children.Count == 0) rows.Children.Add(ClassicText("暂无订阅配额数据", 11, Classic.Hint));
             stack.Children.Add(rows);
             if (meters.Length > 3) stack.Children.Add(ClassicButton(expanded ? "收起" : $"另有 {meters.Length - 3} 项",
@@ -317,7 +317,7 @@ internal sealed partial class PanelWindow
             text.TextWrapping = TextWrapping.Wrap;
             stack.Children.Add(text);
         }
-        if (q.Status == QuotaStatus.Ok && q.SourceLabel != null && q.DataAsOf is { } at)
+        if (q.Status == QuotaStatus.Ok && q.Source == QuotaSource.DesktopRecord && q.DataAsOf is { } at)
             stack.Children.Add(recordTime = ClassicText(RecordTimeText(at), 10, Classic.DataAsOf));
         var face = ClassicBox(stack, new Thickness(12, 11, 12, 11));
         FrameworkElement card = signIn ? Bare(face, "cursor-signin", q.SignIn == CursorSignIn.Required ? "需要登录 Cursor" : "Cursor 登录已失效",
@@ -331,12 +331,13 @@ internal sealed partial class PanelWindow
 
     /// <summary>
     /// A drawn meter's parts that move with the panel's clock or a reading: its bar and figure,
-    /// the elapsed bar (track and fill), the hover lines; the meter and colour they show now.
+    /// the elapsed bar (track and fill), the hover lines; the meter, its account line and colour they show now.
     /// </summary>
-    private sealed class ClassicMeterDrawn(QuotaMeter meter, QuotaDisplayMode mode, uint color, (Border Track, Border Fill) bar, TextBlock figure,
+    private sealed class ClassicMeterDrawn(QuotaMeter meter, string? account, QuotaDisplayMode mode, uint color, (Border Track, Border Fill) bar, TextBlock figure,
         (Border Track, Border Fill)? elapsed, ToolTip tip)
     {
         public QuotaMeter Meter { get; set; } = meter;
+        public string? Account { get; set; } = account;
         public QuotaDisplayMode Mode { get; } = mode;
         public uint Color { get; set; } = color;
         public (Border Track, Border Fill) Bar { get; } = bar;
@@ -371,7 +372,7 @@ internal sealed partial class PanelWindow
         if (track.ActualWidth > 0) fill.Width = track.ActualWidth * Math.Clamp(pct, 0, 100) / 100;
     }
 
-    private Grid ClassicMeter(QuotaMeter meter, B.Provider provider, List<ClassicMeterDrawn> drawn)
+    private Grid ClassicMeter(QuotaMeter meter, string? account, B.Provider provider, List<ClassicMeterDrawn> drawn)
     {
         var w = meter.Window;
         var mode = model.QuotaMode;
@@ -408,7 +409,7 @@ internal sealed partial class PanelWindow
         // (WinUI flips it above when it does not fit below). Across, WinUI centres a pointer's tooltip on the
         // pointer and takes no placement of ours (a placement rectangle moved it down only, #179); Mac starts
         // it at the row's left.
-        var tip = new ToolTip { Content = ClassicClock.Tip(meter, mode, now), Placement = Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Bottom };
+        var tip = new ToolTip { Content = ClassicClock.Tip(meter, mode, now, account), Placement = Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Bottom };
         // The first meter hover line up and the first to close in each open, for the CI's hover
         // checks: kinds of their own, so a tab's tooltip (one comes up when a tab takes the keyboard)
         // does not take the panel's first 「tooltip」 line; keyed by the card and the meter's place
@@ -417,7 +418,7 @@ internal sealed partial class PanelWindow
         tip.Opened += (_, _) => Note("meter-tooltip", key);
         tip.Closed += (_, _) => Note("meter-tooltip-closed", key);
         ToolTipService.SetToolTip(row, tip);
-        var parts = new ClassicMeterDrawn(meter, mode, color, bar, figure, elapsedBar, tip);
+        var parts = new ClassicMeterDrawn(meter, account, mode, color, bar, figure, elapsedBar, tip);
         classicClockMeters.Add(parts);
         drawn.Add(parts);
         return row;
@@ -427,10 +428,11 @@ internal sealed partial class PanelWindow
     /// A drawn meter shows <paramref name="meter"/> at <paramref name="now"/>, in place: its bar,
     /// figure and colour, the elapsed bar, the hover lines (an open one keeps showing, with the new lines).
     /// </summary>
-    private void SetClassicMeter(ClassicMeterDrawn drawn, QuotaMeter meter, DateTimeOffset now)
+    private void SetClassicMeter(ClassicMeterDrawn drawn, QuotaMeter meter, string? account, DateTimeOffset now)
     {
         var w = meter.Window;
         drawn.Meter = meter;
+        drawn.Account = account;
         uint color = Classic.QuotaColor(w.Utilization);
         if (color != drawn.Color)
         {
@@ -443,14 +445,14 @@ internal sealed partial class PanelWindow
         if (drawn.Figure.Text != figure) drawn.Figure.Text = figure;
         if (drawn.Elapsed is { } bar && ClassicClock.Elapsed(w, now) is double elapsed)
             FillTo(bar.Track, bar.Fill, drawn.Mode.Percent(elapsed));
-        var lines = ClassicClock.Tip(meter, drawn.Mode, now);
+        var lines = ClassicClock.Tip(meter, drawn.Mode, now, account);
         if (!Equals(drawn.Tip.Content, lines)) drawn.Tip.Content = lines;
     }
 
     /// <summary>A tick of the panel's clock on the classic quotas: each elapsed bar widens and the hover lines take the new time, in place.</summary>
     private void ClassicMetersClockTick(DateTimeOffset now)
     {
-        foreach (var drawn in classicClockMeters) SetClassicMeter(drawn, drawn.Meter, now);
+        foreach (var drawn in classicClockMeters) SetClassicMeter(drawn, drawn.Meter, drawn.Account, now);
     }
 
     /// <summary>
@@ -537,7 +539,7 @@ internal sealed partial class PanelWindow
         var q = DisplayMapping.Quota(raw);
         // The same shape lists the same meters in the same order.
         var meters = q.Status == QuotaStatus.Ok ? ClassicQuota.Meters(q).ToArray() : Array.Empty<QuotaMeter>();
-        for (int i = 0; i < drawn.Meters.Length && i < meters.Length; i++) SetClassicMeter(drawn.Meters[i], meters[i], now);
+        for (int i = 0; i < drawn.Meters.Length && i < meters.Length; i++) SetClassicMeter(drawn.Meters[i], meters[i], ClassicQuota.AccountNote(q), now);
         if (drawn.RecordTime is { } text && q.DataAsOf is { } at && text.Text != RecordTimeText(at)) text.Text = RecordTimeText(at);
     }
 }

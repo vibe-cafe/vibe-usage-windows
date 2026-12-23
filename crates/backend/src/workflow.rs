@@ -1,3 +1,4 @@
+use crate::services::rate_limits::Round;
 use crate::services::{
     api_client, cursor_login, diagnostics, rate_limits, sync_engine, sync_history::SyncTrigger,
     updater,
@@ -8,7 +9,6 @@ use async_trait::async_trait;
 use serde::Serialize;
 use serde_json::Value;
 use std::time::Duration;
-use vibe_core::quota_product::ZCodeQuotaRegion;
 use vibe_core::{ProviderRateLimit, RateLimitProvider};
 
 // Clock and I/O boundaries: tests drive Tokio's paused clock and record the
@@ -34,7 +34,7 @@ pub(crate) trait Network: Send + Sync {
         &self,
         app: &Backend,
         due: &[RateLimitProvider],
-        region: ZCodeQuotaRegion,
+        round: Round,
     ) -> Vec<ProviderRateLimit>;
     async fn sync(&self, app: &Backend) -> sync_engine::CliRun;
     async fn update(
@@ -75,9 +75,9 @@ impl Network for Live {
         &self,
         app: &Backend,
         due: &[RateLimitProvider],
-        region: ZCodeQuotaRegion,
+        round: Round,
     ) -> Vec<ProviderRateLimit> {
-        rate_limits::read_group(app, due, region).await
+        rate_limits::read_group(app, due, round).await
     }
     async fn sync(&self, app: &Backend) -> sync_engine::CliRun {
         sync_engine::run_cli_sync(app).await

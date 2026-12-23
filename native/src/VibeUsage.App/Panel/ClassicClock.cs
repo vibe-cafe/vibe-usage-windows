@@ -31,8 +31,8 @@ internal static class ClassicClock
         // Always a point, as the frozen panel's toFixed: 「0.5%」, never 「0,5%」.
         n < .05 ? "0%" : (n < 1 ? n.ToString("F1", CultureInfo.InvariantCulture) : Math.Round(n, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture)) + "%";
 
-    /// <summary>A meter's hover lines: the window, its use, time passed and left, and the breakdown.</summary>
-    public static string Tip(QuotaMeter meter, QuotaDisplayMode mode, DateTimeOffset now)
+    /// <summary>A meter's hover lines: the window, its use, time passed and left, the breakdown, and whose numbers they are (<see cref="ClassicQuota.AccountNote"/>).</summary>
+    public static string Tip(QuotaMeter meter, QuotaDisplayMode mode, DateTimeOffset now, string? account = null)
     {
         var w = meter.Window;
         var quotaText = ClassicQuota.PercentText(w.Utilization, mode);
@@ -44,6 +44,7 @@ internal static class ClassicClock
         string quotaLabel = mode == QuotaDisplayMode.Used ? "已使用" : "剩余";
         var lines = new List<string> { heading, $"Token 用量  {quotaLabel} {quotaText}", time };
         lines.AddRange(meter.Breakdown.Select(p => p.Label + "  " + ClassicQuota.BreakdownText(p.Utilization, mode)));
+        if (account != null) lines.Add(account);
         return string.Join("\n", lines);
     }
 
@@ -85,7 +86,7 @@ internal static class ClassicClock
     {
         var meters = q.Status == QuotaStatus.Ok ? ClassicQuota.Meters(q).ToArray() : Array.Empty<QuotaMeter>();
         var shown = meters.Take(expanded ? meters.Length : 3).Select(m => $"{m.Label}:{Elapsed(m.Window, now) != null}");
-        bool recordTime = q.Status == QuotaStatus.Ok && q.SourceLabel != null && q.DataAsOf != null;
+        bool recordTime = q.Status == QuotaStatus.Ok && q.Source == QuotaSource.DesktopRecord && q.DataAsOf != null;
         return string.Join("|", q.Provider, name, q.ResetCreditsCount, q.PlanLabel, q.Status, signIn, ClassicQuota.Source(q), recordTime,
             fiveHourPlaceholder, expanded, meters.Length, string.Join(",", shown), status);
     }

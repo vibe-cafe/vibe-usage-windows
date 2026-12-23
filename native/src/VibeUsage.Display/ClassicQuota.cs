@@ -63,8 +63,16 @@ public static class ClassicQuota
         return QuotaReading.Resolve(s, false, detected, region).Title ?? "尚未读取";
     }
 
-    public static string? Source(QuotaSnapshot s) => s.SourceLabel ?? (s.Status switch {
-        QuotaStatus.RetryableError => "来源：" + (s.Source switch {
+    /// <summary>
+    /// The line under the rows. Claude Desktop's record describes itself, unless it stands in for a live
+    /// read that failed: then why, as for any kept numbers.
+    /// </summary>
+    public static string? Source(QuotaSnapshot s) => s switch {
+        { Source: QuotaSource.DesktopRecord, SourceLabel: { } label } when s.Status != QuotaStatus.Ok || s.LiveFailure == null => label,
+        { Status: QuotaStatus.RetryableError } => "来源：" + (s.Source switch {
             QuotaSource.DesktopRecord => "Claude 桌面端记录", QuotaSource.LocalLog => "本地日志", QuotaSource.Cache => "缓存", _ => "实时读取" }),
-        QuotaStatus.Ok => QuotaReading.SourceNote(s), _ => null });
+        { Status: QuotaStatus.Ok } => QuotaReading.SourceNote(s), _ => null };
+
+    /// <summary>The hover line naming whose numbers a card shows, only when that could be mistaken (<see cref="QuotaReading.Account"/>).</summary>
+    public static string? AccountNote(QuotaSnapshot s) => QuotaReading.Account(s) is { } account ? "来源：" + account : null;
 }
