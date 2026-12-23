@@ -1158,6 +1158,7 @@ mod tests {
             (vec![("all_proxy", " SOCKS4A://127.0.0.1:7891 ")], Vec::new(), Pause::ProxyUnsupported),
             (vec![("ALL_PROXY", "socks5://user:pass@127.0.0.1:7891")], Vec::new(), Pause::ProxyUnsupported),
             (vec![("ALL_PROXY", "socks5h://user@127.0.0.1:7891")], Vec::new(), Pause::ProxyUnsupported),
+            (vec![("ALL_PROXY", "socks5://127.0.0.1:port")], Vec::new(), Pause::ProxyUnsupported),
             (Vec::new(), system("user:pass@127.0.0.1:7891"), Pause::ProxyUnsupported),
             // One the relay can carry: something else is in the way.
             (vec![("ALL_PROXY", socks5)], Vec::new(), Pause::SocksUnusable),
@@ -1170,6 +1171,10 @@ mod tests {
                 assert_eq!(check_claude(settings, &effective, &routes).await, Err(pause), "{variables:?} {routes:?} {settings:?}");
             }
         }
+        // Beside an HTTP proxy Claude Code uses, the read is let through as before.
+        let beside = [("HTTPS_PROXY", "http://127.0.0.1:9"), ("ALL_PROXY", "socks4://127.0.0.1:7891")];
+        let effective = beside.map(|(name, value)| (name.to_string(), value.to_string())).into();
+        assert_eq!(check_claude(EgressMode::Auto.settings(), &effective, &[]).await, Ok(()));
     }
 
     #[test]

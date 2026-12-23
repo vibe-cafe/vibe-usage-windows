@@ -284,5 +284,5 @@ Do not mark full acceptance passed: report each remaining gap and prerequisite.
 2. 关掉系统代理，改用环境变量 `ALL_PROXY=socks5://127.0.0.1:<端口>`（没有其他代理变量），重启 App：同第 1 条。再改成只写在 Claude Code 的 `settings.json` 的 `env` 里：同第 1 条。
 3. 读取时 `Get-NetTCPConnection -State Listen` 能看到 App 在 `127.0.0.1` 上多一个端口，没有防火墙弹窗，读完端口消失。
 4. 退出代理软件再点「更新数据」：没有直连。Claude Code 没答出额度时，Claude 写「系统代理没响应，已暂停读取」，旧数字留着；它用自己存的近期快照答了时，照常显示数字，等快照过期再看。
-5. `ALL_PROXY` 改成 `socks4://…` 或带账号密码：Claude 写「代理无法照着走，已暂停读取」，悬停时下面一行是「改用代理软件的 HTTP 端口或混合端口」，没有启动 Claude Code。改成 `http://127.0.0.1:<混合端口>` 再重启 App：照常显示。
+5. 环境变量里的 `ALL_PROXY` 改成 `socks4://…` 或带账号密码：Claude 写「代理无法照着走，已暂停读取」，悬停时下面一行是「改用 http:// 开头的代理地址（HTTP 端口或混合端口）」，没有启动 Claude Code。改成 `http://127.0.0.1:<混合端口>` 再重启 App：照常显示。
 6. 系统代理只填 SOCKS5，再在 `C:\Program Files\ClaudeCode\managed-settings.json` 写 `{"env":{"NO_PROXY":"api.anthropic.com"}}`：Claude 写「无法确认网络出口，已暂停读取」，没有启动 Claude Code。测完删掉这个文件。

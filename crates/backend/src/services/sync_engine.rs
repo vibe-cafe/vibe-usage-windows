@@ -625,8 +625,8 @@ fn cli_exit_detail(exit_code: i32, final_line: &str, output: &str) -> String {
         // one is advice about `reset`, too long for the tray tooltip.
         final_line[start..].split('。').next().unwrap_or_default().into()
     } else if final_line.contains('✗') && final_line.contains(PROXY_NOT_FOLLOWED) {
-        // The words of the quota card for the same proxy.
-        "代理无法照着走，请改用代理软件的 HTTP 端口或混合端口".into()
+        // The quota card's reason for the same proxy, and the CLI's own way out.
+        "代理无法照着走，请改用 http:// 开头的代理地址".into()
     } else if final_line.contains(SETTINGS_UNREAD) {
         "暂时读不到上传设置，未上传数据，请稍后重试".into()
     } else if final_line.contains(REQUEST_TIMED_OUT) {
@@ -1085,7 +1085,7 @@ mod tests {
             "设置的 SOCKS 代理无法照着走（只支持 SOCKS5，Bun 下不支持）",
             "设置了代理但无法照着走（代理地址无法识别，或在 Bun 下没有写成完整的 HTTPS_PROXY=http://…）",
         ] {
-            assert_eq!(bar(&format!("✗ {cause}，{rest}")), "同步失败: 代理无法照着走，请改用代理软件的 HTTP 端口或混合端口");
+            assert_eq!(bar(&format!("✗ {cause}，{rest}")), "同步失败: 代理无法照着走，请改用 http:// 开头的代理地址");
         }
     }
 

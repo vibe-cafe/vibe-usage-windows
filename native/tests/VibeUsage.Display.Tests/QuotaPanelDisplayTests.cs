@@ -434,7 +434,7 @@ public class QuotaPanelDisplayTests
     [InlineData(Failure.EgressRegionUnsupported, "网络出口在中国大陆，已暂停读取")]
     [InlineData(Failure.EgressUnconfirmed, "无法确认网络出口，已暂停读取")]
     [InlineData(Failure.ProxyNotDetected, "未检测到代理，已暂停读取")]
-    [InlineData(Failure.ProxyUnsupported, "代理无法照着走，已暂停读取", "改用代理软件的 HTTP 端口或混合端口")]
+    [InlineData(Failure.ProxyUnsupported, "代理无法照着走，已暂停读取", "改用 http:// 开头的代理地址（HTTP 端口或混合端口）")]
     [InlineData(Failure.ProxyUnresolved, "系统代理没响应，已暂停读取")]
     public void everyNetworkPauseKeepsAvailableMetersAndExplainsItsRoute(Failure failure, string reason, string? remedy = null)
     {

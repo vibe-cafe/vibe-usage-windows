@@ -14,7 +14,7 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
     /// or one with a password): the way out. Windows only; the Mac popover
     /// stops at the reason.
     /// </summary>
-    internal const string ProxyRemedy = "改用代理软件的 HTTP 端口或混合端口";
+    internal const string ProxyRemedy = "改用 http:// 开头的代理地址（HTTP 端口或混合端口）";
 
     internal static QuotaReading Resolve(QuotaSnapshot s, bool refreshing, bool detected, ZCodeRegion region)
     {
