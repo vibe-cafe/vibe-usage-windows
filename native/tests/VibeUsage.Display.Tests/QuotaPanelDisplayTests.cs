@@ -434,9 +434,9 @@ public class QuotaPanelDisplayTests
     [InlineData(Failure.EgressRegionUnsupported, "网络出口在中国大陆，已暂停读取")]
     [InlineData(Failure.EgressUnconfirmed, "无法确认网络出口，已暂停读取")]
     [InlineData(Failure.ProxyNotDetected, "未检测到代理，已暂停读取")]
-    [InlineData(Failure.ProxyUnsupported, "代理无法照着走，已暂停读取")]
+    [InlineData(Failure.ProxyUnsupported, "代理无法照着走，已暂停读取", "改用代理软件的 HTTP 端口或混合端口")]
     [InlineData(Failure.ProxyUnresolved, "系统代理没响应，已暂停读取")]
-    public void everyNetworkPauseKeepsAvailableMetersAndExplainsItsRoute(Failure failure, string reason)
+    public void everyNetworkPauseKeepsAvailableMetersAndExplainsItsRoute(Failure failure, string reason, string? remedy = null)
     {
         var s = new QuotaSnapshot(Codex, QuotaStatus.NoData) { LiveFailure = failure, EgressRegion = "CN" };
         var empty = Card(s);
@@ -445,13 +445,18 @@ public class QuotaPanelDisplayTests
         Assert.Null(empty.RecoveryLabel);
         Assert.Null(empty.TightestRemaining);
         Assert.Null(empty.TileAttention);
+        // Only a proxy that cannot be followed has a way out to name, in the popover and to Narrator.
+        Assert.Equal(new QuotaPopoverItem(reason, remedy), Assert.Single(empty.PopoverAlerts(TimeZoneInfo.Utc)));
+        var spoken = remedy == null ? reason : reason + "，" + remedy;
+        Assert.Equal("Codex，" + spoken, empty.AccessibilityLabel(TimeZoneInfo.Utc));
         foreach (var left in new[] { 36, 0 })
         {
             var kept = Card(s with { Status = QuotaStatus.Ok, SevenDay = Window(left, 168, 48), Source = QuotaSource.Cache });
             Assert.Equal(left == 0 ? Red : Amber, kept.Tone);
             // The pause is the popover's first line, so the source line does not repeat it.
             Assert.Equal((left, "来源：缓存", QuotaAttention.Paused, true), ((int)kept.TightestRemaining!, kept.SourceNote, kept.TileAttention, kept.KeepsStateBesideMeters));
-            Assert.Equal(new QuotaPopoverItem(reason, null), Assert.Single(kept.PopoverAlerts(TimeZoneInfo.Utc)));
+            Assert.Equal(new QuotaPopoverItem(reason, remedy), Assert.Single(kept.PopoverAlerts(TimeZoneInfo.Utc)));
+            Assert.EndsWith(spoken + "，来源：缓存", kept.AccessibilityLabel(TimeZoneInfo.Utc));
             Assert.Null(kept.DetailTitle);
             Assert.Null(kept.RecoveryLabel);
         }

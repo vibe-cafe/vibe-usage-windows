@@ -133,6 +133,7 @@ public class DemoSceneTests
     [Theory]
     [InlineData("win-zcode-needs-key", "请在设置中配置 BigModel API Key", "需 Key")]
     [InlineData("win-pause-hk", "网络出口在香港，已暂停读取", "已暂停读取")]
+    [InlineData("win-pause-proxy-unsupported", "代理无法照着走，已暂停读取", "已暂停读取")]
     [InlineData("win-pause-proxy-unresolved", "系统代理没响应，已暂停读取", "已暂停读取")]
     [InlineData("win-not-installed", "未检测到安装", "未检测到安装")]
     [InlineData("win-unknown", "没读到额度，原因未知", "无数据")]

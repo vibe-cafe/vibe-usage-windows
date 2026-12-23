@@ -252,6 +252,7 @@ public sealed class QuotaSubscriptionDisplay
                 break;
             case QuotaAttention.Paused when RowWindows.Count > 0:
                 parts.Add(StateTitle ?? "读取已暂停");
+                if (DetailReason != null) parts.Add(DetailReason);
                 break;
             case QuotaAttention.Stale:
                 parts.Add("显示上次读取的额度");

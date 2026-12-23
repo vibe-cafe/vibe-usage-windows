@@ -53,9 +53,13 @@ pub enum Pause {
     /// HTTP proxy it can use (`ClaudeRoute::SocksUnusable`): it would connect
     /// direct with the user's login (principle rules 1 and 2).
     /// A proxy was detected, so 「没检测到代理时」 does not apply; shown as
-    /// 「无法确认网络出口」. Left for what the relay cannot carry
+    /// 「无法确认网络出口」. Left for what the relay cannot help with
     /// (`relay_routes`).
     SocksUnusable,
+    /// The same pause when the SOCKS proxy itself is why (`beyond_relay`):
+    /// another port of the proxy client is the way out, so the card says
+    /// 「代理无法照着走」 (as on macOS) and what to change.
+    ProxyUnsupported,
 }
 
 impl Pause {
@@ -64,6 +68,7 @@ impl Pause {
             Self::RegionUnsupported(region) => RateLimitLiveFailure::EgressRegionUnsupported { region },
             Self::Unconfirmed | Self::SocksUnusable => RateLimitLiveFailure::EgressUnconfirmed,
             Self::ProxyNotDetected => RateLimitLiveFailure::ProxyNotDetected,
+            Self::ProxyUnsupported => RateLimitLiveFailure::ProxyUnsupported,
         }
     }
 }
@@ -282,9 +287,9 @@ pub fn claude_route(effective: &HashMap<String, String>, routes: &[(String, Rout
 /// (`SocksUnusable`): the system's, or, when `ALL_PROXY` alone names one, that
 /// proxy for every host the app's `NO_PROXY` does not send direct. With the
 /// relay's variables (`system_proxy::relay_variables`) `claude_route` decides
-/// again on these routes. `None` leaves the read paused: SOCKS4, a proxy with
-/// a user name or password, or an HTTP proxy that is there already (Claude
-/// Code's own bypass list then names the SOCKS host).
+/// again on these routes. `None` leaves the read paused: a proxy the relay
+/// cannot carry (`beyond_relay`), or an HTTP proxy that is there already
+/// (Claude Code's own bypass list then names the SOCKS host).
 pub fn relay_routes(
     effective: &HashMap<String, String>,
     routes: &[(String, Route)],
@@ -292,18 +297,28 @@ pub fn relay_routes(
 ) -> Option<Vec<(String, Route)>> {
     if claude_route(effective, routes) != ClaudeRoute::SocksUnusable
         || routes.iter().any(|(_, route)| matches!(route, Route::Http(_)))
+        || beyond_relay(effective, routes)
     {
         return None;
     }
     if routes.iter().any(|(_, route)| matches!(route, Route::Socks(_))) {
-        let password = |route: &Route| matches!(route, Route::Socks(proxy) if proxy.contains('@'));
-        return (!routes.iter().any(|(_, route)| password(route))).then(|| routes.to_vec());
+        return Some(routes.to_vec());
     }
     let socks = Route::Socks(crate::system_proxy::socks5_endpoint(first(effective, &["all_proxy", "ALL_PROXY"])?)?);
     let bypass = ["no_proxy", "NO_PROXY"].iter().filter_map(|name| lookup(name)).find(|list| !list.trim().is_empty());
     let direct = |host: &str| bypass.as_deref().is_some_and(|list| crate::system_proxy::no_proxy_matches(host, list));
     let hosts = crate::system_proxy::CLAUDE_HOSTS;
     Some(hosts.iter().map(|host| (host.to_string(), if direct(host) { Route::Direct } else { socks.clone() })).collect())
+}
+
+/// Whether the SOCKS proxy of a `SocksUnusable` read is one the relay cannot
+/// carry: SOCKS4, or one with a user name or password. The system's when it
+/// names one (SOCKS4 does not show there), else the one in `ALL_PROXY`.
+fn beyond_relay(effective: &HashMap<String, String>, routes: &[(String, Route)]) -> bool {
+    if routes.iter().any(|(_, route)| matches!(route, Route::Socks(_))) {
+        return routes.iter().any(|(_, route)| matches!(route, Route::Socks(proxy) if proxy.contains('@')));
+    }
+    first(effective, &["all_proxy", "ALL_PROXY"]).is_some_and(|value| crate::system_proxy::socks5_endpoint(value).is_none())
 }
 
 /// The first of these variables that is set.
@@ -431,7 +446,11 @@ pub fn claude_fails_closed(effective: &HashMap<String, String>) -> bool {
 /// proxy variables it ends up with (`with_claude_settings`); `routes` the live
 /// routes of its hosts.
 pub async fn check_claude(settings: Settings, effective: &HashMap<String, String>, routes: &[(String, Route)]) -> Result<(), Pause> {
-    claude_decision(claude_route(effective, routes), settings, shared()).await
+    match claude_decision(claude_route(effective, routes), settings, shared()).await {
+        // Paused either way; only the reason shown is more exact.
+        Err(Pause::SocksUnusable) if beyond_relay(effective, routes) => Err(Pause::ProxyUnsupported),
+        decision => decision,
+    }
 }
 
 async fn claude_decision(route: ClaudeRoute, settings: Settings, checker: &Checker) -> Result<(), Pause> {
@@ -1128,6 +1147,31 @@ mod tests {
         assert_eq!(*script.calls.lock().unwrap(), vec!["api.anthropic.com".to_string()]);
     }
 
+    /// What the relay cannot carry pauses as before, under every setting; the
+    /// reason names the proxy, and only then.
+    #[tokio::test]
+    async fn a_proxy_the_relay_cannot_carry_is_the_reason_given() {
+        let system = |proxy: &str| crate::system_proxy::CLAUDE_HOSTS.map(|host| (host.to_string(), Route::Socks(proxy.into()))).to_vec();
+        let socks5 = "socks5://127.0.0.1:7891";
+        let cases = [
+            (vec![("ALL_PROXY", "socks4://127.0.0.1:7891")], Vec::new(), Pause::ProxyUnsupported),
+            (vec![("all_proxy", " SOCKS4A://127.0.0.1:7891 ")], Vec::new(), Pause::ProxyUnsupported),
+            (vec![("ALL_PROXY", "socks5://user:pass@127.0.0.1:7891")], Vec::new(), Pause::ProxyUnsupported),
+            (vec![("ALL_PROXY", "socks5h://user@127.0.0.1:7891")], Vec::new(), Pause::ProxyUnsupported),
+            (Vec::new(), system("user:pass@127.0.0.1:7891"), Pause::ProxyUnsupported),
+            // One the relay can carry: something else is in the way.
+            (vec![("ALL_PROXY", socks5)], Vec::new(), Pause::SocksUnusable),
+            (Vec::new(), system("127.0.0.1:7891"), Pause::SocksUnusable),
+            (vec![("HTTPS_PROXY", "http://127.0.0.1:9"), ("NO_PROXY", "api.anthropic.com")], system("127.0.0.1:7891"), Pause::SocksUnusable),
+        ];
+        for (variables, routes, pause) in cases {
+            let effective = variables.iter().map(|(name, value)| (name.to_string(), value.to_string())).collect();
+            for settings in [EgressMode::Auto, EgressMode::Pause, EgressMode::Allow].map(EgressMode::settings) {
+                assert_eq!(check_claude(settings, &effective, &routes).await, Err(pause), "{variables:?} {routes:?} {settings:?}");
+            }
+        }
+    }
+
     #[test]
     fn claude_settings_are_read_in_the_encodings_windows_writes() {
         let json = r#"{"env":{"NO_PROXY":"claude.ai"}}"#;
@@ -1156,6 +1200,7 @@ mod tests {
         );
         assert_eq!(Pause::Unconfirmed.live_failure(), RateLimitLiveFailure::EgressUnconfirmed);
         assert_eq!(Pause::ProxyNotDetected.live_failure(), RateLimitLiveFailure::ProxyNotDetected);
+        assert_eq!(Pause::ProxyUnsupported.live_failure(), RateLimitLiveFailure::ProxyUnsupported);
         assert!(RateLimitLiveFailure::EgressUnconfirmed.is_pause());
         assert!(!RateLimitLiveFailure::EndpointUnreachable.is_pause());
         assert_eq!(
