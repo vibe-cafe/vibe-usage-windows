@@ -59,7 +59,7 @@ public static class ClassicQuota
         if (s.EmptyReason == EmptyReason.NotEntitled) return "未订阅 " + name;
         if (s.EmptyReason != null) return QuotaReading.Resolve(s with { LiveFailure = null }, false, detected, region).Title!;
         if (QuotaReading.FailureText(s) is { } failure) return failure;
-        if (s.SourceLabel != null) return "桌面额度记录缺失、过期或账号不明确";
+        if (s.Source == QuotaSource.DesktopRecord) return "桌面额度记录缺失、过期或账号不明确";
         return QuotaReading.Resolve(s, false, detected, region).Title ?? "尚未读取";
     }
 

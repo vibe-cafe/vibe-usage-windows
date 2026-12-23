@@ -378,7 +378,11 @@ async fn read(
         Err(failure) => return failed(failure, local, desktop, cards).await,
     };
     if snapshot.empty_reason == Some(RateLimitEmptyReason::SessionWithoutPlanLimits) {
-        cards.lock().unwrap().claude_without_plan = Some(tokio::time::Instant::now());
+        let mut cache = cards.lock().unwrap();
+        // Turning Claude off during the read ended that wait already.
+        if cache.refreshing_providers.contains(&RateLimitProvider::ClaudeCode) {
+            cache.claude_without_plan = Some(tokio::time::Instant::now());
+        }
         return without_plan(desktop);
     }
     if snapshot.status == RateLimitStatus::Ok {
@@ -2375,6 +2379,8 @@ mod tests {
         /// What the card showed at each early publication.
         painted: Mutex<Vec<f64>>,
         routed: std::cell::Cell<bool>,
+        /// Claude is turned off while the read runs.
+        closed: std::cell::Cell<bool>,
     }
 
     impl Computer {
@@ -2385,6 +2391,7 @@ mod tests {
                 cards: Mutex::default(),
                 painted: Mutex::default(),
                 routed: std::cell::Cell::new(false),
+                closed: std::cell::Cell::new(false),
             }
         }
 
@@ -2485,9 +2492,13 @@ mod tests {
             };
             let painted = || self.painted.lock().unwrap().push(used(&shown()));
             self.routed.set(false);
-            self.cards.lock().unwrap().refreshing_providers = vec![RateLimitProvider::ClaudeCode];
+            let reading = if self.closed.get() { vec![] } else { vec![RateLimitProvider::ClaudeCode] };
+            self.cards.lock().unwrap().refreshing_providers = reading;
             let card = super::read(here, route, local, force, &self.cards, || true, painted).await;
             let mut cards = self.cards.lock().unwrap();
+            if self.closed.get() {
+                return card;
+            }
             cards.refreshing_providers.clear();
             let generation = cards.generation();
             cards.store(card.clone(), generation);
@@ -2541,6 +2552,19 @@ mod tests {
             assert_eq!(facts(&card), (14.0, RateLimitSource::Live, None), "{name}");
             assert_eq!((computer.painted(), computer.starts()), (vec![], 1), "{name}");
         }
+    }
+
+    /// A read that ends after Claude was turned off leaves nothing behind.
+    #[tokio::test]
+    async fn a_read_nobody_waits_for_keeps_nothing() {
+        let computer = Computer::new();
+        computer.closed.set(true);
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers(json!({"rate_limits_available": false}));
+        computer.read(false, Ok(())).await;
+        assert_eq!((computer.painted(), computer.starts()), (vec![], 1));
+        let cards = computer.cards.lock().unwrap();
+        assert!(cards.snapshots.is_empty() && cards.claude_without_plan.is_none());
     }
 
     /// With only Claude Desktop, or under a policy that keeps Claude Code from
