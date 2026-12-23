@@ -4,6 +4,7 @@
 
 use chrono::DateTime;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
@@ -20,6 +21,9 @@ use vibe_core::{
     ProviderRateLimit, RateLimitEmptyReason, RateLimitLiveFailure, RateLimitMeter,
     RateLimitProvider, RateLimitSource, RateLimitStatus, RateLimitWindow,
 };
+
+use crate::claude_relay::ClaudeRelay;
+use crate::system_proxy::Route;
 
 const CANDIDATE_TIMEOUT: Duration = Duration::from_secs(8);
 const FIVE_HOURS: f64 = 5.0 * 3600.0;
@@ -224,9 +228,10 @@ fn discover_candidates(environment: &DiscoveryEnvironment) -> Vec<ClaudeLaunch> 
 /// still reads the quota (`vibe_core::claude_nonessential`).
 ///
 /// When the system, or an `ALL_PROXY` set alone, sends an Anthropic host
-/// through SOCKS and Claude Code has no HTTP proxy to use, Claude Code is not
-/// started either (it would connect direct with the user's login): the card is
-/// paused, without older numbers, and the next refresh looks again
+/// through SOCKS and Claude Code has no HTTP proxy to use, it would connect
+/// direct with the user's login: a local relay takes it through that proxy
+/// (`claude_relay`). Where the relay cannot help, Claude Code is not started:
+/// the card is paused, without older numbers, and the next refresh looks again
 /// (`egress_check::ClaudeRoute::SocksUnusable`).
 pub async fn fetch(
     egress: crate::egress_check::Settings,
@@ -256,7 +261,7 @@ pub async fn fetch(
         return Ok(nonessential_traffic_disabled_snapshot());
     }
     let candidates = discover_candidates(&environment);
-    let mut record = ProbeRecord {
+    let record = ProbeRecord {
         at,
         desktop: DesktopStep::NoRecord,
         candidates_found: candidates.len(),
@@ -269,25 +274,81 @@ pub async fn fetch(
     // Claude Code reads proxy variables, never Windows settings: hand it the
     // system proxy for Anthropic's hosts (HTTP only; it does not support
     // SOCKS). Resolved off the async threads (a PAC is evaluated by WinHTTP).
-    let (proxy_env, routes) = tokio::task::spawn_blocking(|| {
-        let lookup = |name: &str| std::env::var(name).ok();
+    let lookup = |name: &str| std::env::var(name).ok();
+    let (routes, own) = tokio::task::spawn_blocking(move || {
         let routes = if crate::system_proxy::has_own_proxy(&lookup) {
             Vec::new()
         } else {
             crate::system_proxy::live_routes(&crate::system_proxy::host_urls(&crate::system_proxy::CLAUDE_HOSTS))
         };
-        (crate::system_proxy::proxy_variables(&routes, &lookup, false, false), routes)
+        let (hklm, hkcu) = claude_policy_documents();
+        let user = crate::egress_check::claude_settings_proxy_env();
+        (routes, own_proxy_env(user, hklm.as_deref(), &claude_policy_files(), hkcu.as_deref()))
     })
     .await
     .unwrap_or_default();
-    // Claude Code would reach Anthropic direct with that environment: confirm
+    let way = way_out(routes, &lookup, own, ClaudeRelay::start).await;
+    read_live(candidates, way, egress, pending, record).await
+}
+
+/// The proxy variables of Claude Code's own settings: the user's, with the
+/// organization's managed ones (`managed_env`) on top. Those outrank whatever
+/// the app hands to Claude Code, the relay included.
+fn own_proxy_env(user: HashMap<String, String>, hklm: Option<&str>, files: &[PathBuf], hkcu: Option<&str>) -> HashMap<String, String> {
+    let managed = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY"].into_iter().filter_map(|name| {
+        let value = vibe_core::claude_nonessential::managed_env(hklm, files, hkcu, name)?;
+        Some((name.to_string(), value.as_str()?.to_string()))
+    });
+    crate::egress_check::with_claude_settings(user, managed.collect())
+}
+
+/// How Claude Code is sent to Anthropic. The variables it is started with
+/// (`proxy_env`) are the ones it is judged by (`effective`: the same, with its
+/// own settings on top).
+struct WayOut {
+    proxy_env: Vec<(&'static str, String)>,
+    effective: HashMap<String, String>,
+    routes: Vec<(String, Route)>,
+    /// Open until this is dropped: when the read ends, fails or is cancelled.
+    relay: Option<ClaudeRelay>,
+}
+
+/// The system's proxy, or the app's own proxy variables, for Claude Code; a
+/// SOCKS5 one through a relay of its own, started here (`start`). When the
+/// relay cannot start or could not help, the read stays paused (`check_claude`).
+async fn way_out(
+    routes: Vec<(String, Route)>,
+    lookup: &impl Fn(&str) -> Option<String>,
+    own: HashMap<String, String>,
+    start: impl AsyncFnOnce(Vec<(String, Route)>) -> std::io::Result<ClaudeRelay>,
+) -> WayOut {
+    use crate::egress_check::{claude_child, relay_routes, with_claude_settings};
+    let proxy_env = crate::system_proxy::proxy_variables(&routes, lookup, false, false);
+    let effective = with_claude_settings(claude_child(lookup, &proxy_env), own.clone());
+    if let Some(carried) = relay_routes(&effective, &routes, lookup) {
+        if let Ok(relay) = start(carried.clone()).await {
+            let proxy_env = crate::system_proxy::relay_variables(relay.url(), &carried, lookup);
+            let effective = with_claude_settings(claude_child(lookup, &proxy_env), own);
+            return WayOut { proxy_env, effective, routes: carried, relay: Some(relay) };
+        }
+    }
+    WayOut { proxy_env, effective, routes, relay: None }
+}
+
+/// Starts the candidates in turn until one answers, once the way out allows it.
+async fn read_live(
+    candidates: Vec<ClaudeLaunch>,
+    way: WayOut,
+    egress: crate::egress_check::Settings,
+    pending: impl Fn() -> bool,
+    mut record: ProbeRecord,
+) -> Result<ProviderRateLimit, RateLimitLiveFailure> {
+    // Claude Code may reach Anthropic direct with that environment: confirm
     // the egress before it starts with the user's login (`egress_check`).
-    let child = crate::egress_check::claude_child(&|name| std::env::var(name).ok(), &proxy_env);
-    let effective = crate::egress_check::claude_effective(child).await;
-    match crate::egress_check::check_claude(egress, &effective, &routes).await {
+    match crate::egress_check::check_claude(egress, &way.effective, &way.routes).await {
         Ok(()) => {}
-        // A SOCKS proxy Claude Code cannot follow: it lasts until
-        // the local relay lands, so Claude Code's own cache would only grow
+        // A SOCKS proxy neither Claude Code nor the relay can follow: it lasts
+        // until the user changes it, so Claude Code's own cache would only grow
         // older. The card says why, without numbers (and, as for any pause,
         // without a retry; the next refresh checks again).
         Err(pause @ crate::egress_check::Pause::SocksUnusable) => {
@@ -313,7 +374,7 @@ pub async fn fetch(
             exit: ProcessExit::NotStarted,
             answer: None,
         };
-        let result = run_probe(&candidate, &mut attempt, &proxy_env).await;
+        let result = run_probe(&candidate, &mut attempt, &way.proxy_env).await;
         attempt.failure = result.as_ref().err().copied();
         record.attempts.push(attempt);
         match result {
@@ -331,12 +392,15 @@ pub async fn fetch(
         }
     }
     remember(record);
-    Err(if crate::egress_check::claude_fails_closed(&effective) { without_route(last_error) } else { last_error })
+    let unrouted = crate::egress_check::claude_fails_closed(&way.effective)
+        || way.relay.as_ref().is_some_and(ClaudeRelay::proxy_down);
+    Err(if unrouted { without_route(last_error) } else { last_error })
 }
 
 /// The reason of a read whose Claude Code had no route to Anthropic
-/// (`egress_check::claude_fails_closed`): it started but could not answer
-/// because of the system proxy. One that did not start keeps its own reason.
+/// (`egress_check::claude_fails_closed`, or a SOCKS proxy the relay could not
+/// reach): it started but could not answer because of the system proxy. One
+/// that did not start keeps its own reason.
 fn without_route(failure: RateLimitLiveFailure) -> RateLimitLiveFailure {
     use RateLimitLiveFailure::{ClaudeNoResponse, ClaudeNoWindows, ClaudeTimedOut, ProxyUnresolved};
     match failure {
@@ -350,12 +414,15 @@ fn without_route(failure: RateLimitLiveFailure) -> RateLimitLiveFailure {
 /// the HKLM `SOFTWARE\Policies\ClaudeCode` `Settings` value when it holds a
 /// policy, else `C:\Program Files\ClaudeCode\managed-settings.json` merged
 /// with its `managed-settings.d\*.json`, else the user-writable HKCU value.
-/// Those outrank the probe's `--settings`. Only that one key is read.
+/// Those outrank the probe's `--settings`. Only that one key is read here;
+/// `own_proxy_env` reads the proxy variables the same way.
 fn nonessential_traffic_forced_by_policy() -> bool {
-    use vibe_core::claude_nonessential::{is_forced_by_policy, managed_settings_files};
     let (hklm, hkcu) = claude_policy_documents();
-    let files = managed_settings_files(std::path::Path::new(r"C:\Program Files\ClaudeCode"));
-    is_forced_by_policy(hklm.as_deref(), &files, hkcu.as_deref())
+    vibe_core::claude_nonessential::is_forced_by_policy(hklm.as_deref(), &claude_policy_files(), hkcu.as_deref())
+}
+
+fn claude_policy_files() -> Vec<PathBuf> {
+    vibe_core::claude_nonessential::managed_settings_files(Path::new(r"C:\Program Files\ClaudeCode"))
 }
 
 /// The managed-settings JSON Claude Code reads from the registry: HKLM, and
@@ -995,6 +1062,7 @@ fn capitalize(raw: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::claude_relay::fixtures::{closed_port, closes, Behavior, SocksServer};
     use serde_json::json;
 
     #[test]
@@ -1899,5 +1967,216 @@ mod tests {
 
         // Still bounded as before: a cache over seven days old is not used at all.
         assert!(cached_snapshot_from(&file, now + 7.0 * 86_400.0).is_none());
+    }
+
+    /// A stand-in for Claude Code: it answers `initialize`, then asks for the
+    /// usage at Anthropic through the HTTP proxy in its environment, as Claude
+    /// Code does. Without one it would go direct: it reports 99 %.
+    const STAND_IN: &str = r#"
+        const net = require("node:net");
+        const reply = (request_id, subtype, response) =>
+            process.stdout.write(JSON.stringify({ type: "control_response", response: { request_id, subtype, response } }) + "\n");
+        const usage = () => new Promise((resolve, reject) => {
+            if (!process.env.HTTPS_PROXY) return resolve({ rate_limits: { five_hour: { utilization: 99 } } });
+            const proxy = new URL(process.env.HTTPS_PROXY);
+            const credential = Buffer.from(proxy.username + ":" + proxy.password).toString("base64");
+            const socket = net.connect(Number(proxy.port), proxy.hostname);
+            let text = "", open = false;
+            socket.on("error", reject).on("close", () => reject(new Error("closed")));
+            socket.on("data", (data) => {
+                text += data;
+                if (!open && text.includes("\r\n\r\n")) {
+                    if (!text.startsWith("HTTP/1.1 200 ")) return socket.destroy();
+                    [open, text] = [true, ""];
+                    socket.write("usage\n");
+                } else if (open && text.endsWith("\n")) {
+                    resolve(JSON.parse(text));
+                    socket.destroy();
+                }
+            });
+            socket.write("CONNECT api.anthropic.com:443 HTTP/1.1\r\nProxy-Authorization: Basic " + credential + "\r\n\r\n");
+        });
+        require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+            const { request_id } = JSON.parse(line);
+            if (request_id === "vibe-init") return reply(request_id, "success", {});
+            usage().then((answer) => reply(request_id, "success", answer), () => reply(request_id, "error"));
+        });
+    "#;
+    const USAGE: &str = r#"{"subscription_type":"max","rate_limits":{"five_hour":{"utilization":14}}}"#;
+
+    fn stand_in(dir: &Path) -> Vec<ClaudeLaunch> {
+        let script = dir.join("claude.cjs");
+        std::fs::write(&script, STAND_IN).unwrap();
+        // The Node the app ships, where it was fetched (Windows CI).
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/resources/node/node.exe");
+        vec![ClaudeLaunch {
+            program: if cfg!(windows) && bundled.is_file() { bundled } else { "node".into() },
+            script: Some(script),
+            origin: LaunchOrigin::Override,
+            via: LaunchVia::ShimScript,
+        }]
+    }
+
+    fn system(routes: [Route; 3]) -> Vec<(String, Route)> {
+        crate::system_proxy::CLAUDE_HOSTS.iter().map(|host| host.to_string()).zip(routes).collect()
+    }
+
+    fn all_socks(address: &str) -> Vec<(String, Route)> {
+        system([0; 3].map(|_| Route::Socks(address.to_string())))
+    }
+
+    /// `way_out` with the app's environment and Claude Code's settings given.
+    async fn way(routes: Vec<(String, Route)>, app: &[(&str, &str)], own: &[(&str, &str)]) -> WayOut {
+        let lookup = |name: &str| app.iter().find(|(key, _)| *key == name).map(|(_, value)| value.to_string());
+        let own = own.iter().map(|(key, value)| (key.to_string(), value.to_string())).collect();
+        way_out(routes, &lookup, own, ClaudeRelay::start).await
+    }
+
+    async fn read(dir: &Path, way: WayOut) -> Result<ProviderRateLimit, RateLimitLiveFailure> {
+        let record = ProbeRecord { at: 0, desktop: DesktopStep::NoRecord, candidates_found: 1, attempts: Vec::new() };
+        read_live(stand_in(dir), way, crate::egress_check::EgressMode::Auto.settings(), || true, record).await
+    }
+
+    fn five_hour(read: Result<ProviderRateLimit, RateLimitLiveFailure>) -> f64 {
+        read.unwrap().five_hour.unwrap().utilization
+    }
+
+    /// The point of the relay (vibe-usage-windows#134): with only a SOCKS5
+    /// proxy the quota is read, through that proxy, and the port is gone after.
+    #[tokio::test]
+    async fn a_socks5_proxy_alone_still_reads_through_that_proxy() {
+        let dir = tempfile::tempdir().unwrap();
+        let proxy = SocksServer::start(Behavior::Answer(USAGE)).await;
+        let all_proxy = format!("socks5://{}", proxy.address);
+        for (name, way) in [
+            ("system", way(all_socks(&proxy.address), &[], &[]).await),
+            ("app's ALL_PROXY", way(Vec::new(), &[("ALL_PROXY", &all_proxy)], &[]).await),
+            ("Claude Code's ALL_PROXY", way(system([0; 3].map(|_| Route::Direct)), &[], &[("ALL_PROXY", &all_proxy)]).await),
+        ] {
+            proxy.hosts.lock().unwrap().clear();
+            let relay = way.relay.as_ref().unwrap().url().to_string();
+            // Judged by what it is started with.
+            assert_eq!(way.effective["HTTPS_PROXY"], relay, "{name}");
+            assert!(way.proxy_env.contains(&("HTTPS_PROXY", relay.clone())), "{name}");
+            assert_eq!(five_hour(read(dir.path(), way).await), 14.0, "{name}");
+            assert_eq!(proxy.hosts(), ["api.anthropic.com"], "{name}");
+            closes(&relay).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn two_reads_at_once_have_a_relay_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let proxy = SocksServer::start(Behavior::Answer(USAGE)).await;
+        let (first, second) = (way(all_socks(&proxy.address), &[], &[]).await, way(all_socks(&proxy.address), &[], &[]).await);
+        let urls = [&first, &second].map(|way| way.relay.as_ref().unwrap().url().to_string());
+        assert_ne!(urls[0].rsplit_once('@').unwrap().0, urls[1].rsplit_once('@').unwrap().0);
+        let (first, second) = tokio::join!(read(dir.path(), first), read(dir.path(), second));
+        assert_eq!((five_hour(first), five_hour(second)), (14.0, 14.0));
+        assert_eq!(proxy.hosts().len(), 2);
+        for url in urls {
+            closes(&url).await;
+        }
+    }
+
+    /// Whatever goes wrong at the proxy fails the read; nothing goes direct.
+    #[tokio::test]
+    async fn a_failing_socks_proxy_fails_the_read() {
+        let dir = tempfile::tempdir().unwrap();
+        for behavior in [Behavior::WantsPassword, Behavior::Refuses, Behavior::HangsUp, Behavior::Breaks] {
+            let proxy = SocksServer::start(behavior).await;
+            let way = way(all_socks(&proxy.address), &[], &[]).await;
+            let relay = way.relay.as_ref().unwrap().url().to_string();
+            assert_eq!(read(dir.path(), way).await, Err(RateLimitLiveFailure::ClaudeNoResponse), "{behavior:?}");
+            closes(&relay).await;
+        }
+        // Nothing listens there: the card names the proxy.
+        let (_held, address) = closed_port();
+        let way = way(all_socks(&address), &[], &[]).await;
+        assert_eq!(read(dir.path(), way).await, Err(RateLimitLiveFailure::ProxyUnresolved));
+    }
+
+    /// What the relay cannot carry stays paused, and Claude Code unstarted.
+    #[tokio::test]
+    async fn what_the_relay_cannot_carry_stays_paused() {
+        let dir = tempfile::tempdir().unwrap();
+        let proxy = SocksServer::start(Behavior::Answer(USAGE)).await;
+        let at = |scheme: &str| format!("{scheme}{}", proxy.address);
+        let (socks5, http) = (at("socks5://"), "http://127.0.0.1:9");
+        let mixed = || system([Route::Socks(proxy.address.clone()), Route::Http(http.into()), Route::Http(http.into())]);
+        let paused = [
+            ("SOCKS4", way(Vec::new(), &[("ALL_PROXY", &at("socks4://"))], &[]).await, false),
+            ("password", way(Vec::new(), &[("ALL_PROXY", &at("socks5://user:pass@"))], &[]).await, false),
+            ("system password", way(all_socks(&at("user:pass@")), &[], &[]).await, false),
+            ("an HTTP proxy for the others", way(mixed(), &[], &[("NO_PROXY", "api.anthropic.com")]).await, false),
+            // Claude Code's own bypass list, or proxy, takes a host past the relay.
+            ("own list", way(all_socks(&proxy.address), &[], &[("NO_PROXY", "api.anthropic.com")]).await, true),
+            ("own list, ALL_PROXY", way(Vec::new(), &[("ALL_PROXY", &socks5)], &[("NO_PROXY", ".claude.com")]).await, true),
+            ("own SOCKS address", way(all_socks(&proxy.address), &[], &[("HTTPS_PROXY", &socks5)]).await, true),
+        ];
+        let lookup = |_: &str| None;
+        let failed = way_out(all_socks(&proxy.address), &lookup, HashMap::new(), async |_| Err(std::io::ErrorKind::AddrInUse.into())).await;
+        for (name, way, relayed) in paused.into_iter().chain([("the relay cannot start", failed, false)]) {
+            assert_eq!(way.relay.is_some(), relayed, "{name}");
+            let card = read(dir.path(), way).await.unwrap();
+            assert_eq!(card.live_failure, Some(RateLimitLiveFailure::EgressUnconfirmed), "{name}");
+            assert!(card.five_hour.is_none(), "{name}");
+        }
+        assert!(proxy.hosts().is_empty());
+    }
+
+    /// An organization's managed settings outrank the relay and the user's own
+    /// settings: one that sends an Anthropic host past the proxy keeps the read
+    /// paused, and its HTTP proxy is the one Claude Code uses.
+    #[tokio::test]
+    async fn managed_settings_outrank_the_relay() {
+        let dir = tempfile::tempdir().unwrap();
+        let proxy = SocksServer::start(Behavior::Answer(USAGE)).await;
+        let user = || HashMap::from([("NO_PROXY".to_string(), "localhost".to_string())]);
+        let lookup = |_: &str| None;
+        let managed = dir.path().join("managed-settings.json");
+        std::fs::write(&managed, r#"{"env":{"No_Proxy":"api.anthropic.com"}}"#).unwrap();
+        for (hklm, files) in [(None, vec![managed]), (Some(r#"{"env":{"NO_PROXY":"api.anthropic.com"}}"#), Vec::new())] {
+            let own = own_proxy_env(user(), hklm, &files, None);
+            let way = way_out(all_socks(&proxy.address), &lookup, own, ClaudeRelay::start).await;
+            let card = read(dir.path(), way).await.unwrap();
+            assert_eq!(card.live_failure, Some(RateLimitLiveFailure::EgressUnconfirmed), "{hklm:?}");
+            assert!(card.five_hour.is_none(), "{hklm:?}");
+        }
+        assert!(proxy.hosts().is_empty());
+
+        let own = own_proxy_env(user(), Some(r#"{"env":{"HTTPS_PROXY":"http://127.0.0.1:9"}}"#), &[], None);
+        let way = way_out(all_socks(&proxy.address), &lookup, own, ClaudeRelay::start).await;
+        assert!(way.relay.is_none());
+        assert_eq!(crate::egress_check::claude_route(&way.effective, &way.routes), crate::egress_check::ClaudeRoute::Proxied);
+    }
+
+    /// A host the user's rules send direct is checked as any direct read; the
+    /// others go through the relay. A proxy Claude Code can use needs none.
+    #[tokio::test]
+    async fn direct_rules_and_http_proxies_are_decided_as_before() {
+        use crate::egress_check::{claude_route, ClaudeRoute};
+        let decide = |way: &WayOut| claude_route(&way.effective, &way.routes);
+        let socks = || Route::Socks("127.0.0.1:9".into());
+        let relayed = [
+            // A PAC, or the system's bypass list.
+            way(system([socks(), socks(), Route::Direct]), &[], &[]).await,
+            way(Vec::new(), &[("ALL_PROXY", "socks5h://127.0.0.1:9"), ("NO_PROXY", "claude.ai")], &[]).await,
+        ];
+        for way in relayed {
+            assert!(way.relay.is_some());
+            assert_eq!(decide(&way), ClaudeRoute::Direct("claude.ai".into()));
+        }
+        let http = "http://127.0.0.1:9";
+        for (way, expected) in [
+            (way(Vec::new(), &[("ALL_PROXY", "socks5://127.0.0.1:9"), ("NO_PROXY", "*")], &[]).await, ClaudeRoute::Direct("api.anthropic.com".into())),
+            (way(system([0; 3].map(|_| Route::Direct)), &[], &[]).await, ClaudeRoute::Direct("api.anthropic.com".into())),
+            (way(system([socks(), Route::Http(http.into()), Route::Direct]), &[], &[]).await, ClaudeRoute::Direct("claude.ai".into())),
+            (way(all_socks("127.0.0.1:9"), &[], &[("HTTPS_PROXY", http)]).await, ClaudeRoute::Proxied),
+            (way(Vec::new(), &[("HTTPS_PROXY", "socks5://127.0.0.1:9")], &[]).await, ClaudeRoute::Proxied),
+        ] {
+            assert!(way.relay.is_none(), "{expected:?}");
+            assert_eq!(decide(&way), expected);
+        }
     }
 }

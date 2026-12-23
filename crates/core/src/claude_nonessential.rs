@@ -31,9 +31,9 @@
 //! registry policy, then the managed settings files (merged in order), and
 //! the user-writable HKCU policy only as a fallback.
 //!
-//! Only that one key is read from policy documents. Each is parsed in memory
-//! and everything else in it is dropped right away — never kept, logged, or
-//! put in diagnostics.
+//! Only that key and the proxy variables (`managed_env`) are read from policy
+//! documents. Each is parsed in memory and everything else in it is dropped
+//! right away — never kept, logged, or put in diagnostics.
 
 use serde_json::Value;
 use std::ffi::OsStr;
@@ -112,13 +112,19 @@ pub fn managed_settings_files(managed: &Path) -> Vec<PathBuf> {
 /// the probe runs and Claude Code may answer from a recent snapshot of its
 /// own or without windows.
 pub fn is_forced_by_policy(hklm: Option<&str>, files: &[PathBuf], hkcu: Option<&str>) -> bool {
+    is_on(managed_env(hklm, files, hkcu, VARIABLE).as_ref())
+}
+
+/// The value the managed settings give the variable `name`, if any of them
+/// sets it (sources and order as in `is_forced_by_policy`).
+pub fn managed_env(hklm: Option<&str>, files: &[PathBuf], hkcu: Option<&str>, name: &str) -> Option<Value> {
     // A managed `env` is merged key by key: the highest source that sets
     // this key decides (an explicit "" included); one that does not set it
     // leaves the decision to the next. HKCU is only a fallback, used when no
     // machine source holds a policy at all.
     let hklm = hklm.and_then(policy_object);
-    if let Some(set) = hklm.as_ref().and_then(|policy| env_value(policy)) {
-        return is_on(Some(set));
+    if let Some(set) = hklm.as_ref().and_then(|policy| env_value(policy, name)) {
+        return Some(set.clone());
     }
     let mut files_hold_policy = false;
     let mut value = None;
@@ -128,15 +134,14 @@ pub fn is_forced_by_policy(hklm: Option<&str>, files: &[PathBuf], hkcu: Option<&
         .filter_map(|text| policy_object(&text))
     {
         files_hold_policy = true;
-        if let Some(set) = env_value(&policy) {
+        if let Some(set) = env_value(&policy, name) {
             value = Some(set.clone());
         }
     }
     if value.is_some() || files_hold_policy || hklm.is_some() {
-        return is_on(value.as_ref());
+        return value;
     }
-    hkcu.and_then(policy_object)
-        .is_some_and(|policy| is_on(env_value(&policy)))
+    env_value(&hkcu.and_then(policy_object)?, name).cloned()
 }
 
 /// A policy document as a non-empty JSON object. A leading UTF-8 byte-order
@@ -151,11 +156,11 @@ fn policy_object(text: &str) -> Option<serde_json::Map<String, Value>> {
 
 /// The key as Claude Code reads a managed `env` on Windows: the name in any
 /// case (it upper-cases names when merging).
-fn env_value(policy: &serde_json::Map<String, Value>) -> Option<&Value> {
+fn env_value<'a>(policy: &'a serde_json::Map<String, Value>, name: &str) -> Option<&'a Value> {
     let env = policy.get("env").and_then(Value::as_object)?;
-    env.get(VARIABLE).or_else(|| {
+    env.get(name).or_else(|| {
         env.iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(VARIABLE))
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
             .map(|(_, value)| value)
     })
 }

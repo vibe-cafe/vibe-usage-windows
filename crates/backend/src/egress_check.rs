@@ -53,7 +53,8 @@ pub enum Pause {
     /// HTTP proxy it can use (`ClaudeRoute::SocksUnusable`): it would connect
     /// direct with the user's login (principle rules 1 and 2).
     /// A proxy was detected, so 「没检测到代理时」 does not apply; shown as
-    /// 「无法确认网络出口」. Until the local relay (macOS `ClaudeSOCKSRelay`).
+    /// 「无法确认网络出口」. Left for what the relay cannot carry
+    /// (`relay_routes`).
     SocksUnusable,
 }
 
@@ -200,14 +201,16 @@ pub enum ClaudeRoute {
 /// How Claude Code reaches Anthropic, judged by the environment it is
 /// started with (the app's own proxy variables, or the system proxy for its
 /// hosts with the ones a PAC sends direct in `NO_PROXY`, or the fail-closed
-/// port) with the proxy keys of its own `settings.json` `env` on top (Claude
-/// Code applies those over its environment; a proxy set only there is
-/// common). Claude Code follows `HTTPS_PROXY` / `HTTP_PROXY` (either case),
-/// whatever their value, and not `ALL_PROXY`. Measured on macOS with 2.1.332
-/// and 2.1.354 (2026-12-23): a `socks…://` value there is spoken to as an HTTP
-/// proxy (`CONNECT`), which a client's mixed port answers and a SOCKS-only
-/// port does not; a value without a scheme works from the environment and
-/// fails to connect from `settings.json`. None of them goes direct. With such
+/// port) with the proxy keys of its own `settings.json` `env`, then of an
+/// organization's managed settings, on top (Claude Code applies those over
+/// its environment; a proxy set only in `settings.json` is common). Claude Code
+/// follows `HTTPS_PROXY` / `HTTP_PROXY` (either case) and not a SOCKS
+/// `ALL_PROXY`. Measured on macOS with 2.1.332 and 2.1.354 (2026-12-23): a
+/// `socks5://`, `socks5h://` or `socks4://` value there is spoken to as an
+/// HTTP proxy (`CONNECT`), which a client's mixed port answers and a
+/// SOCKS-only port does not; a value without a scheme works from the
+/// environment and fails to connect from `settings.json`. None of these goes
+/// direct; other values are taken as a proxy too, untested. With such
 /// a proxy a host goes direct only when the bypass list (`NO_PROXY` and
 /// `no_proxy` together) names it. How Claude Code reads an entry such as
 /// `.api.anthropic.com` or `*.anthropic.com` is not settled (three
@@ -217,11 +220,11 @@ pub enum ClaudeRoute {
 /// never to one the user's settings may proxy.
 ///
 /// A host the system routes through SOCKS (`routes`, the live system routes
-/// of its hosts; empty when the app's own proxy variables win) gets no proxy
-/// from the app: Claude Code cannot use SOCKS, and the app has no local relay
-/// yet (macOS `ClaudeSOCKSRelay`). Claude Code reaches such a host through
-/// its proxy only when it has an HTTP proxy (another host's HTTP route, or its
-/// own `settings.json`; only a full `http://` / `https://` URL in
+/// of its hosts; empty when the app's own proxy variables win) is one Claude
+/// Code cannot reach that way: it cannot use SOCKS. It reaches such a host
+/// through its proxy only when it has an HTTP proxy (another host's HTTP
+/// route, the local relay, see `relay_routes`, or its own `settings.json`;
+/// only a full `http://` / `https://` URL in
 /// `HTTPS_PROXY` / `HTTP_PROXY` counts, the one kind sure to be an HTTP
 /// proxy) and its bypass list cannot name that host under any reading. Else
 /// it may connect direct with the user's login: `SocksUnusable`, decided
@@ -235,13 +238,12 @@ pub enum ClaudeRoute {
 /// one it ignores: it connects direct (measured as above). That is
 /// `SocksUnusable` too, unless the user's bypass list surely sends every host
 /// direct. An HTTP `ALL_PROXY` of the app's environment reaches it as
-/// `HTTPS_PROXY` (`system_proxy::proxy_variables`); one in its own settings
-/// is ignored as well, so the read is checked as a direct one.
+/// `HTTPS_PROXY` (`system_proxy::proxy_variables`). One in its own settings it
+/// uses as well (measured as above), but it is not counted here yet: the read
+/// is checked as a direct one, at worst a pause it did not need
+/// (vibe-usage-app#325).
 pub fn claude_route(effective: &HashMap<String, String>, routes: &[(String, Route)]) -> ClaudeRoute {
-    let first = |names: &[&str]| {
-        names.iter().filter_map(|name| effective.get(*name)).map(|value| value.trim()).find(|value| !value.is_empty())
-    };
-    let proxy = first(&["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"]);
+    let proxy = first(effective, &["https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY"]);
     let bypass = ["no_proxy", "NO_PROXY"]
         .iter()
         .filter_map(|name| effective.get(*name).cloned())
@@ -257,7 +259,7 @@ pub fn claude_route(effective: &HashMap<String, String>, routes: &[(String, Rout
     });
     let hosts = crate::system_proxy::CLAUDE_HOSTS;
     let ignores_socks = proxy.is_none()
-        && first(&["all_proxy", "ALL_PROXY"]).is_some_and(|value| value.to_ascii_lowercase().starts_with("socks"));
+        && first(effective, &["all_proxy", "ALL_PROXY"]).is_some_and(|value| value.to_ascii_lowercase().starts_with("socks"));
     let socks_unusable = routes
         .iter()
         .any(|(host, route)| matches!(route, Route::Socks(_)) && (!http_proxy || bypass_possibly(host, &bypass)))
@@ -273,6 +275,40 @@ pub fn claude_route(effective: &HashMap<String, String>, routes: &[(String, Rout
     } else {
         ClaudeRoute::Proxied
     }
+}
+
+/// The routes the local relay (`claude_relay`) carries for Claude Code, when
+/// without it Claude Code would go direct past a SOCKS proxy
+/// (`SocksUnusable`): the system's, or, when `ALL_PROXY` alone names one, that
+/// proxy for every host the app's `NO_PROXY` does not send direct. With the
+/// relay's variables (`system_proxy::relay_variables`) `claude_route` decides
+/// again on these routes. `None` leaves the read paused: SOCKS4, a proxy with
+/// a user name or password, or an HTTP proxy that is there already (Claude
+/// Code's own bypass list then names the SOCKS host).
+pub fn relay_routes(
+    effective: &HashMap<String, String>,
+    routes: &[(String, Route)],
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Option<Vec<(String, Route)>> {
+    if claude_route(effective, routes) != ClaudeRoute::SocksUnusable
+        || routes.iter().any(|(_, route)| matches!(route, Route::Http(_)))
+    {
+        return None;
+    }
+    if routes.iter().any(|(_, route)| matches!(route, Route::Socks(_))) {
+        let password = |route: &Route| matches!(route, Route::Socks(proxy) if proxy.contains('@'));
+        return (!routes.iter().any(|(_, route)| password(route))).then(|| routes.to_vec());
+    }
+    let socks = Route::Socks(crate::system_proxy::socks5_endpoint(first(effective, &["all_proxy", "ALL_PROXY"])?)?);
+    let bypass = ["no_proxy", "NO_PROXY"].iter().filter_map(|name| lookup(name)).find(|list| !list.trim().is_empty());
+    let direct = |host: &str| bypass.as_deref().is_some_and(|list| crate::system_proxy::no_proxy_matches(host, list));
+    let hosts = crate::system_proxy::CLAUDE_HOSTS;
+    Some(hosts.iter().map(|host| (host.to_string(), if direct(host) { Route::Direct } else { socks.clone() })).collect())
+}
+
+/// The first of these variables that is set.
+fn first<'a>(variables: &'a HashMap<String, String>, names: &[&str]) -> Option<&'a str> {
+    names.iter().filter_map(|name| variables.get(*name)).map(|value| value.trim()).find(|value| !value.is_empty())
 }
 
 /// Entries of a bypass list that concern an https host: no port, or 443.
@@ -339,19 +375,21 @@ pub fn settings_text(bytes: &[u8]) -> Option<String> {
 /// The proxy keys of Claude Code's own `settings.json` `env`
 /// (`%CLAUDE_CONFIG_DIR%\settings.json`, else `~\.claude\settings.json`).
 /// Only those keys are read; nothing is kept or logged.
-fn claude_settings_proxy_env() -> HashMap<String, String> {
-    let file = crate::services::diagnostics::claude_settings_file();
-    let Some(env) = std::fs::read(&file)
-        .ok()
-        .and_then(|bytes| settings_text(&bytes))
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|root| root.get("env").cloned())
-    else {
+pub fn claude_settings_proxy_env() -> HashMap<String, String> {
+    std::fs::read(crate::services::diagnostics::claude_settings_file()).map(|bytes| proxy_env_of(&bytes)).unwrap_or_default()
+}
+
+/// The proxy keys of these settings' `env`. Windows ignores the case of a
+/// variable's name: one in mixed case counts as its upper-case spelling.
+fn proxy_env_of(settings: &[u8]) -> HashMap<String, String> {
+    let root = settings_text(settings).and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+    let Some(env) = root.as_ref().and_then(|root| root.get("env")?.as_object()) else {
         return HashMap::new();
     };
-    PROXY_NAMES
-        .iter()
-        .filter_map(|name| env.get(*name).and_then(|value| value.as_str()).map(|value| (name.to_string(), value.to_string())))
+    let known = |name: &str| PROXY_NAMES.contains(&name);
+    env.iter()
+        .map(|(name, value)| (if known(name) { name.clone() } else { name.to_ascii_uppercase() }, value))
+        .filter_map(|(name, value)| Some((known(&name).then_some(name)?, value.as_str()?.to_string())))
         .collect()
 }
 
@@ -366,21 +404,16 @@ pub fn claude_child(inherited: &impl Fn(&str) -> Option<String>, proxy_env: &[(&
     child
 }
 
-/// The proxy variables Claude Code ends up with: those it is started with
-/// (`claude_child`), then the ones of its own `settings.json`.
-pub async fn claude_effective(child: HashMap<String, String>) -> HashMap<String, String> {
-    let claude_env = tokio::task::spawn_blocking(claude_settings_proxy_env).await.unwrap_or_default();
-    with_claude_settings(child, claude_env)
-}
-
-/// Claude Code's own proxy variables over the ones it is started with. To
-/// Windows both spellings of a name are one variable, so its own value takes
-/// the place of either: with `HTTPS_PROXY` emptied in its settings, an
-/// inherited `https_proxy` must not count as a proxy it still has. Its bypass
-/// list replaces the inherited one under the same spelling only; one left
-/// under the other spelling is read together with it (`claude_route`), so a
-/// host either names is not taken as proxied.
-fn with_claude_settings(mut child: HashMap<String, String>, claude_env: HashMap<String, String>) -> HashMap<String, String> {
+/// The proxy variables Claude Code ends up with: its own (the user's
+/// `claude_settings_proxy_env`, under an organization's managed ones) over the
+/// ones it is started with (`claude_child`). To Windows both spellings of a
+/// name are one variable, so its own value takes the place of either: with
+/// `HTTPS_PROXY` emptied in its settings, an inherited `https_proxy` must not
+/// count as a proxy it still has. Its bypass list replaces the inherited one
+/// under the same spelling only; one left under the other spelling is read
+/// together with it (`claude_route`), so a host either names is not taken as
+/// proxied.
+pub fn with_claude_settings(mut child: HashMap<String, String>, claude_env: HashMap<String, String>) -> HashMap<String, String> {
     child.retain(|name, _| name.eq_ignore_ascii_case("NO_PROXY") || !claude_env.keys().any(|own| own.eq_ignore_ascii_case(name)));
     child.extend(claude_env);
     child
@@ -395,7 +428,7 @@ pub fn claude_fails_closed(effective: &HashMap<String, String>) -> bool {
 }
 
 /// Before Claude Code is started with the user's login. `effective` holds the
-/// proxy variables it ends up with (`claude_effective`); `routes` the live
+/// proxy variables it ends up with (`with_claude_settings`); `routes` the live
 /// routes of its hosts.
 pub async fn check_claude(settings: Settings, effective: &HashMap<String, String>, routes: &[(String, Route)]) -> Result<(), Pause> {
     claude_decision(claude_route(effective, routes), settings, shared()).await
@@ -937,6 +970,7 @@ mod tests {
             "api.anthropic.com",
             "api.anthropic.com:8443,platform.claude.com:8443,claude.ai:8443",
             ".anthropic.com,.claude.com,.claude.ai",
+            ".anthropic.com,.claude.com,claude.ai",
         ] {
             assert_eq!(app(&[("ALL_PROXY", socks), ("NO_PROXY", list)]), ClaudeRoute::SocksUnusable, "{list}");
         }
@@ -1104,6 +1138,10 @@ mod tests {
         for bytes in [json.as_bytes().to_vec(), bom, le] {
             assert_eq!(settings_text(&bytes).as_deref(), Some(json));
         }
+        // Names count in any case, as they do to Windows.
+        let mixed = proxy_env_of(br#"{"env":{"No_Proxy":"claude.ai","https_proxy":"http://p:1","OTHER":"x"}}"#);
+        let expected = [("NO_PROXY", "claude.ai"), ("https_proxy", "http://p:1")].map(|(name, value)| (name.to_string(), value.to_string()));
+        assert_eq!(mixed, HashMap::from(expected));
         // Big-endian UTF-16: not read, as Claude Code does not read it either.
         let mut be = vec![0xFE, 0xFF];
         be.extend(json.encode_utf16().flat_map(u16::to_be_bytes));

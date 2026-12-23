@@ -1,4 +1,5 @@
 //! Service layer for the native Windows app. Call from the host's Tokio runtime.
+mod claude_relay;
 pub mod commands;
 mod egress_check;
 mod pac_script;
