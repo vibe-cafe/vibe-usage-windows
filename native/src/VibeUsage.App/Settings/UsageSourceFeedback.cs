@@ -82,8 +82,8 @@ public static class UsageSourceFeedback
     {
         var facts = input.Facts;
         var build = CliSyncHistory.Version(facts?.AppBuild) is { } number ? $" ({number})" : "";
-        return
-        [
+        return new[]
+        {
             $"App：{CliSyncHistory.Version(input.AppVersion) ?? Unread}{build}",
             $"系统：{(facts == null ? Unread : SystemText(facts.System))}",
             $"运行环境：{RuntimeText(facts?.Runtime)}",
@@ -91,7 +91,7 @@ public static class UsageSourceFeedback
             $"最近同步：{(input.AppSyncs == null ? Unread : input.AppSyncs.FirstOrDefault() is { } last ? SyncText(last) : "暂无记录")}",
             $"CLI 同步记录：{HistoryText(input.History)}",
             $"来源：{SourcesText(input)}",
-        ];
+        };
     }
 
     private static string SystemText(SystemFacts system)
@@ -198,7 +198,7 @@ public static class UsageSourceFeedback
         {
             var detected = (loaded ?? []).Where(s => s.Detected).Select(s => s.Id).ToArray();
             var state = "来源状态：" + Unread;
-            return detected.Length == 0 ? [state] : ["检测到：" + string.Join(" ", detected), state];
+            return detected.Length == 0 ? new[] { state } : new[] { "检测到：" + string.Join(" ", detected), state };
         }
         // No list: the sources the sync record names, whether detected or not.
         var listed = loaded ?? history.Entries.SelectMany(e => e.Tools.Keys).Distinct().Order(StringComparer.Ordinal)
