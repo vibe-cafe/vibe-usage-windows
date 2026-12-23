@@ -177,6 +177,8 @@ public static partial class DemoScenes
             State("win-desktop-timeout", "读取超时后显示桌面端记录：没有重置倒计时和套餐", "claudeCode", b => b.DesktopRecord("claudeTimedOut")),
             State("win-desktop-paused", "网络出口在中国大陆，已暂停读取：桌面端记录留着", "claudeCode", b => b.DesktopRecord("egressRegionUnsupported", "CN")),
             State("win-claude-account", "和 Claude 桌面端不是同一个账号：来源写 Claude Code 登录的账号", "claudeCode", b => b.ClaudeCodeAccount()),
+            State("win-claude-account-fold", "悬停其余 3 个，Claude 数字下标明与桌面端不同的账号来源", "claudeCode", b => b.ClaudeCodeAccount())
+                with { Subscriptions = ["codex", "cursor", "antigravity", "grok", "claudeCode", "opencode-go"], HoveredBadge = Provider.Grok },
 
             // The pauses (network-privacy rule 3).
             State("win-pause-hk", "网络出口在香港，已暂停读取", "codex", b => b.Empty("codex", failure: "egressRegionUnsupported", region: "HK")),

@@ -22,10 +22,12 @@ Codex 付费套餐（Plus / Pro / Prolite / Business / Business ProLite）没有
 - 组织策略禁止，或者没有可启动的 Claude Code：有记录就原样显示记录，包括它不能用的四种原因；没有记录才写策略或「未找到 Claude Code」。
 - 卡片上还没有数字、记录可用：先显示记录，再去读。
 - 实时读到就用实时的，记录过期、装了多份桌面端、涉及多个组织都不影响。
-- Claude Code 回答没有订阅额度（`sessionWithoutPlanLimits`）：记录可用就显示记录，不写失败原因，之后 30 分钟内不再自动启动 Claude Code（也不算线路、不做出口检测），点刷新照问，实时读到额度或关掉 Claude 卡片就重新计。没有可用的记录就写「未使用订阅登录」，每次照问，改用订阅登录后下次打开面板就能读到。
+- Claude Code 回答没有订阅额度（`sessionWithoutPlanLimits`）时，记录可用就显示记录，不写失败原因。之后 30 分钟内不再自动启动 Claude Code，也不算线路、不做出口检测。切换 ZCode 区域、保存或清除密钥、在经典面板重试其他产品时也遵守这个限制。手动刷新 Claude 或全部额度时照问，实时读到额度或关掉 Claude 卡片就重新计。没有可用的记录就写「未使用订阅登录」，每次照问，改用订阅登录后下次打开面板就能读到。
 - 读取失败或暂停：见下文「Claude 实时读取失败时」。
 
 **账号。**桌面端和 Claude Code 各自登录，可能不是同一个账号。桌面端记录最新一条样本（24 小时以内）的 `org`，和 `~/.claude.json` 的 `oauthAccount.organizationUuid` 都知道、而且不同时，Claude Code 的数在悬停里写「来源：Claude Code 登录的账号」（快照的 `sourceLabel`；经典在每一行的悬停末尾，卡面不写）。后者只有在读数的账号和这个文件里登录的账号对得上时才算数；任一边不知道就不写。组织编号只在内存里比（`OrganizationScope`），不进快照、日志和诊断。
+
+新版面板悬停「其余 N 个」时，Claude 数字下方也显示该行浮层的来源和记录时间（如有）。跨账号的旧数同时注明「缓存」或「上次实时读取」和读取失败原因。暂停原因在浮层上方只写一次。
 
 `src-tauri/src/services/claude_usage.rs` 启动 Claude Code 的参数与 macOS `ClaudeUsageProbe.processArguments` 相同，单元测试锁定：
 

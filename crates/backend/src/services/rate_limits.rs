@@ -91,6 +91,7 @@ pub async fn get_rate_limits(
     app: &Backend,
     force: bool,
     scope: Option<RateLimitProvider>,
+    retry_provider: Option<RateLimitProvider>,
 ) -> Vec<ProviderRateLimit> {
     let ctx = app.ctx();
     // The startup read owns the first pass after the proxy becomes ready.
@@ -105,7 +106,8 @@ pub async fn get_rate_limits(
         return cached_rate_limits(app).snapshots;
     };
     ctx.wait_launch_network().await;
-    read_selected(app, force, scope).await
+    let refresh = if force { Refresh::Manual(retry_provider) } else { Refresh::IfDue };
+    read_selected(app, refresh, scope).await
 }
 
 // A changed selection, credential or route must be evaluated after an older
@@ -125,24 +127,34 @@ pub(crate) async fn read_after_change(
         let cache = ctx.rate_limits.lock().unwrap();
         force && cache.completed_forced_reads == requested_after
     };
-    read_selected(app, effective_force, scope).await
+    let refresh = if effective_force { Refresh::SettingsChanged } else { Refresh::IfDue };
+    read_selected(app, refresh, scope).await
+}
+
+// A settings change and a classic retry can require every card to be read
+// again. Only an explicit refresh of Claude or all cards bypasses Claude's wait.
+enum Refresh {
+    IfDue,
+    SettingsChanged,
+    Manual(Option<RateLimitProvider>),
 }
 
 /// What one round of reads was asked for, and has read so far.
 #[derive(Clone, Copy)]
 pub(crate) struct Round {
     pub region: vibe_core::quota_product::ZCodeQuotaRegion,
-    pub force: bool,
+    pub manual: bool,
     /// Codex was read in this round (`display_rate_limits`).
     pub fresh_codex: bool,
 }
 
 async fn read_selected(
     app: &Backend,
-    force: bool,
+    refresh: Refresh,
     scope: Option<RateLimitProvider>,
 ) -> Vec<ProviderRateLimit> {
     let ctx = app.ctx();
+    let force = !matches!(refresh, Refresh::IfDue);
     // Lock order is settings -> cache, also used by credential mutation commands.
     let (region, generation, due) = {
         let settings = ctx.settings.lock().unwrap();
@@ -172,7 +184,11 @@ async fn read_selected(
             continue;
         }
         ctx.rate_limits.lock().unwrap().active_group.clone_from(&requested);
-        let round = Round { region, force, fresh_codex };
+        let manual = match refresh {
+            Refresh::Manual(target) => target.is_none_or(|p| requested.contains(&p)),
+            _ => false,
+        };
+        let round = Round { region, manual, fresh_codex };
         let snapshots = app.0.network.quotas(app, &requested, round).await;
         let mut cache = ctx.rate_limits.lock().unwrap();
         for row in snapshots {
@@ -241,7 +257,7 @@ pub(crate) async fn read_group(
             let _ = app.emit("rate-limits-updated", display_rate_limits(app, round.fresh_codex));
         };
         let cards = &app.ctx().rate_limits;
-        return vec![claude_usage::fetch(egress(), round.force, cards, pending, painted).await];
+        return vec![claude_usage::fetch(egress(), round.manual, cards, pending, painted).await];
     }
 
     match quota_cli::fetch(app, due, round.region).await {

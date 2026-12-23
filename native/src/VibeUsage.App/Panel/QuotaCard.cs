@@ -1195,7 +1195,7 @@ internal sealed partial class PanelWindow
     /// <summary>
     /// Mac <c>ModernQuotaRemainderPopoverContent</c>: the folded rows' alerts
     /// with their names, then one line each: name and its bars' numbers, or
-    /// its state.
+    /// its state. Claude's source goes directly under its numbers.
     /// </summary>
     private static FrameworkElement FoldPopover(QuotaRemainder fold)
     {
@@ -1212,13 +1212,13 @@ internal sealed partial class PanelWindow
         for (int i = 0; i <= slots; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         double height = Math.Max(Theme.LineHeight(12, Face.Mono), TextLine(12));
         double baseline = Theme.BaselineIn(height, (12, Face.Text), (12, Face.Mono), (11, Face.Mono));
-        for (int r = 0; r < fold.HiddenRows.Count; r++)
+        var culture = CultureInfo.GetCultureInfo("zh-CN");
+        foreach (var row in fold.HiddenRows)
         {
-            var row = fold.HiddenRows[r];
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             void Add(FrameworkElement e, int column)
             {
-                Grid.SetRow(e, r);
+                Grid.SetRow(e, grid.RowDefinitions.Count - 1);
                 Grid.SetColumn(e, column);
                 grid.Children.Add(e);
             }
@@ -1237,6 +1237,15 @@ internal sealed partial class PanelWindow
                 {
                     Add(PopoverLine(Theme.T(row.Comment ?? row.StateTitle ?? "", 11, Face.Text, Wt.Regular, Theme.Secondary), height, baseline), 1);
                 }
+            }
+            if (row.FoldSource(zone, culture) is { } source)
+            {
+                var lines = new StackPanel();
+                lines.Children.Add(PopoverText(source.Title, 11, Wt.Regular, Theme.Secondary));
+                if (source.Detail is { } time) lines.Children.Add(PopoverText(time, 11, Wt.Regular, Theme.Secondary));
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Grid.SetColumnSpan(lines, slots + 1);
+                Add(lines, 0);
             }
         }
         stack.Children.Add(grid);

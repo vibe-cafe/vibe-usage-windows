@@ -99,12 +99,22 @@ fn every_command_decodes_shared_input_and_encodes_the_typed_response() {
             .await
             .unwrap_err();
         assert_eq!(err.json(), sample["error"]);
+        // A classic retry still asks for all cards, naming the one clicked.
+        dispatch::dispatch(
+            app.clone(),
+            "get_rate_limits",
+            r#"{"force":true,"retryProvider":"grok"}"#,
+            Some(json!([])),
+        )
+        .await
+        .unwrap();
         for json in [
             "{",
             "[]",
             r#"{"force":"synthetic-secret"}"#,
             "{}",
             r#"{"force":true,"extra":1}"#,
+            r#"{"force":true,"retryProvider":"unknown"}"#,
         ] {
             let err = dispatch::run(app.clone(), "get_rate_limits", json)
                 .await

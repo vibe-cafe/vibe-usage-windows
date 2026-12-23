@@ -96,7 +96,7 @@ const EXIT_GRACE: Duration = Duration::from_millis(500);
 const MAX_CANDIDATES: usize = 3;
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the answer "no plan limits with this login" stands while Claude
-/// Desktop's record has numbers to show: until then only a forced refresh
+/// Desktop's record has numbers to show: until then only a manual refresh
 /// starts Claude Code again. With Bedrock and the like each start may send a
 /// tiny request on the user's cloud account.
 const WITHOUT_PLAN_AGE: Duration = Duration::from_secs(30 * 60);
@@ -261,7 +261,7 @@ struct Here {
 /// record was put there.
 pub async fn fetch(
     egress: crate::egress_check::Settings,
-    force: bool,
+    manual: bool,
     cards: &Mutex<RateLimitCache>,
     pending: impl Fn() -> bool,
     painted: impl Fn(),
@@ -295,7 +295,7 @@ pub async fn fetch(
         let allowed = crate::egress_check::check_claude(egress, &way.effective, &way.routes).await;
         (way, allowed)
     };
-    read(here, route, local_record, force, cards, pending, painted).await
+    read(here, route, local_record, manual, cards, pending, painted).await
 }
 
 /// One read. `route` is only polled when Claude Code is about to be started:
@@ -304,7 +304,7 @@ async fn read(
     here: Here,
     route: impl Future<Output = (WayOut, Result<(), Pause>)>,
     local: impl FnOnce() -> LocalRecord + Send + 'static,
-    force: bool,
+    manual: bool,
     cards: &Mutex<RateLimitCache>,
     pending: impl Fn() -> bool,
     painted: impl Fn(),
@@ -339,7 +339,7 @@ async fn read(
     {
         let mut cache = cards.lock().unwrap();
         let answered = cache.claude_without_plan.is_some_and(|at| at.elapsed() < WITHOUT_PLAN_AGE);
-        if let Some(found) = usable(desktop.as_ref()).filter(|_| answered && !force) {
+        if let Some(found) = usable(desktop.as_ref()).filter(|_| answered && !manual) {
             return found.clone();
         }
         // macOS `paintClaudeCache`: a card without numbers does not wait for
@@ -2472,7 +2472,7 @@ mod tests {
         }
 
         /// One read as `rate_limits::read_selected` runs it, the card stored.
-        async fn read(&self, force: bool, allowed: Result<(), Pause>) -> ProviderRateLimit {
+        async fn read(&self, manual: bool, allowed: Result<(), Pause>) -> ProviderRateLimit {
             let (blocked, installed) = self.here.get();
             let here = Here {
                 desktop: self.desktop(),
@@ -2494,7 +2494,7 @@ mod tests {
             self.routed.set(false);
             let reading = if self.closed.get() { vec![] } else { vec![RateLimitProvider::ClaudeCode] };
             self.cards.lock().unwrap().refreshing_providers = reading;
-            let card = super::read(here, route, local, force, &self.cards, || true, painted).await;
+            let card = super::read(here, route, local, manual, &self.cards, || true, painted).await;
             let mut cards = self.cards.lock().unwrap();
             if self.closed.get() {
                 return card;
@@ -2619,8 +2619,8 @@ mod tests {
         computer.record(&[(2.0, "one", 28.0)]);
         computer.answers(json!({"rate_limits_available": false}));
         let record = (28.0, RateLimitSource::DesktopRecord, None);
-        for (force, starts) in [(false, 1), (false, 1), (true, 2), (false, 2)] {
-            assert_eq!(facts(&computer.read(force, Ok(())).await), record);
+        for (manual, starts) in [(false, 1), (false, 1), (true, 2), (false, 2)] {
+            assert_eq!(facts(&computer.read(manual, Ok(())).await), record);
             assert_eq!(computer.starts(), starts);
         }
         assert!(!computer.routed.get(), "the route, and its egress check, wait too");
@@ -2709,8 +2709,8 @@ mod tests {
             computer.record(&[(2.0, "one", 28.0)]);
             let reason = Some(pause.live_failure());
             let record = (28.0, RateLimitSource::DesktopRecord, reason);
-            for force in [false, true] {
-                let card = computer.read(force, Err(pause)).await;
+            for manual in [false, true] {
+                let card = computer.read(manual, Err(pause)).await;
                 assert_eq!(facts(&card), record, "{pause:?}");
                 assert_eq!(card.data_as_of, computer.desktop().unwrap().snapshot.data_as_of);
             }

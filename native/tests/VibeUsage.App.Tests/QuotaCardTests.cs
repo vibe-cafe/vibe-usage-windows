@@ -306,6 +306,23 @@ public class DemoSceneTests
         Assert.Contains("重置  剩余 已重置", VibeUsage.App.Panel.ClassicClock.Tip(meters[0], D.QuotaDisplayMode.Used, now));
     }
 
+    [Fact]
+    public async Task FoldedClaudeShowsWhoseNumbersTheyAreBetweenTheOtherSubscriptions()
+    {
+        const string id = "win-claude-account-fold";
+        var (backend, display) = await Load(id);
+        using var _ = backend;
+        var scene = DemoScenes.For(new DemoScenario(id));
+        var fold = Assert.IsType<QuotaRemainder>(display.Overview.Remainder);
+        Assert.False(scene.FoldOpen);
+        Assert.Equal(fold.Providers[0], scene.HoveredBadge);
+        Assert.Equal([D.Provider.Grok, D.Provider.ClaudeCode, D.Provider.OpenCodeGo], fold.Providers);
+        var claude = fold.HiddenRows[1];
+        Assert.Equal(["5h", "7d"], claude.RowWindows.Select(m => m.Label));
+        var sources = fold.HiddenRows.Select(row => row.FoldSource(TimeZoneInfo.Utc, System.Globalization.CultureInfo.InvariantCulture));
+        Assert.Equal([null, new QuotaPopoverItem("来源：Claude Code 登录的账号", null), null], sources);
+    }
+
     /// <summary>The scenes of #224 carry what the backend sends, through the mapping.</summary>
     [Theory]
     [InlineData("win-desktop-timeout", "来源：Claude 桌面端记录 · 读取超时", "来源：Claude 桌面端记录 · 读取超时", null)]
@@ -430,6 +447,29 @@ public class DemoSceneTests
         Assert.Empty(reads);
         model.RefreshQuotas(card.Provider);
         Assert.Equal(new[] { "codex" }, reads);
+    }
+
+    [Theory]
+    [InlineData(D.Provider.Grok, "get_rate_limits", "grok")]
+    [InlineData(D.Provider.ClaudeCode, "get_rate_limits", "claudeCode")]
+    [InlineData(D.Provider.Codex, "refresh_quota", "codex")]
+    public async Task ClassicRetryKeepsItsScopeAndNamesTheRowTheUserClicked(D.Provider provider, string command, string rowId)
+    {
+        ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
+        var backend = DemoBackend.Create(DemoScenario.Subscriptions, new Inline());
+        var answer = backend.Respond!;
+        var reads = new List<(string, string?)>();
+        backend.Respond = (name, args) =>
+        {
+            if (name == "get_rate_limits" && args.GetProperty("force").GetBoolean())
+                reads.Add((name, args.TryGetProperty("retryProvider", out var row) ? row.GetString() : null));
+            if (name == "refresh_quota") reads.Add((name, args.GetProperty("provider").GetString()));
+            return answer(name, args);
+        };
+        using var model = new AppModel(backend);
+        await model.StartAsync();
+        model.RefreshQuotas(provider, classicRetry: true);
+        Assert.Equal((command, rowId), Assert.Single(reads));
     }
 
     [Fact]

@@ -88,7 +88,7 @@ commands! {
     collect_diagnostics() => |app| c::collect_diagnostics(app).await,
         |_fixture| "合成诊断摘要".to_owned();
     get_sync_state() => |app| c::get_sync_state(app);
-    get_rate_limits(force: "force") => |app| c::get_rate_limits(app, force).await,
+    get_rate_limits(force: "force", retry: "retryProvider" = Value::Null) => |app| c::get_rate_limits(app, force, retry).await,
         |sample| serde_json::from_value(sample).unwrap();
     refresh_quota(provider: "provider") => |app| c::refresh_quota(app, provider).await,
         |sample| serde_json::from_value(sample).unwrap();

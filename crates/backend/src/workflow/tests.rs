@@ -34,7 +34,7 @@ struct Fake {
     calls: Mutex<Vec<Call>>,
     wall_ms: AtomicU64,
     hold_quotas: AtomicBool,
-    last_round_forced: AtomicBool,
+    claude_user_refresh: AtomicBool,
     slow_quota: Mutex<Option<RateLimitProvider>>,
     finish_quotas: Notify,
     proxy: Notify,
@@ -106,7 +106,9 @@ impl Network for Fake {
         round: Round,
     ) -> Vec<ProviderRateLimit> {
         self.record(Call::Quotas(due.to_vec()));
-        self.last_round_forced.store(round.force, Ordering::SeqCst);
+        if due == [RateLimitProvider::ClaudeCode] {
+            self.claude_user_refresh.store(round.manual, Ordering::SeqCst);
+        }
         let slow = *self.slow_quota.lock().unwrap();
         if self.hold_quotas.load(Ordering::SeqCst) && slow.is_none_or(|p| due.contains(&p)) {
             self.finish_quotas.notified().await;
@@ -746,26 +748,42 @@ async fn completed_codex_quota_is_visible_while_the_reader_still_owes_claude() {
     assert_eq!(finished["refreshing"], false);
     assert_eq!(finished["snapshots"][1]["fiveHour"]["utilization"], 23.0);
     f.net.take();
-    commands::get_rate_limits(f.app.clone(), false).await;
+    commands::get_rate_limits(f.app.clone(), false, None).await;
     assert!(f.net.take().is_empty());
 }
 
 /// The readers are told whether the user asked for this read: Claude Code is
 /// left alone for a while after some answers, but not then (`claude_usage`).
 #[tokio::test(start_paused = true)]
-async fn only_a_refresh_the_user_asked_for_is_a_forced_round() {
+async fn only_a_user_refresh_can_bypass_claudes_wait() {
     use RateLimitProvider::ClaudeCode;
-    let f = Fixture::new(false, false, vec![ClaudeCode]);
+    let f = Fixture::new(false, false, vec![ClaudeCode, Grok]);
     settle().await;
-    let forced = || f.net.last_round_forced.load(Ordering::SeqCst);
-    assert!(!forced(), "the read at launch");
+    let manual = || f.net.claude_user_refresh.load(Ordering::SeqCst);
+    assert!(!manual(), "the read at launch");
     commands::refresh_quota(f.app.clone(), ClaudeCode).await;
-    assert!(forced());
+    assert!(manual());
     f.advance(65).await;
-    commands::get_rate_limits(f.app.clone(), false).await;
-    assert!(!forced(), "the panel opened");
-    commands::get_rate_limits(f.app.clone(), true).await;
-    assert!(forced());
+    commands::get_rate_limits(f.app.clone(), false, None).await;
+    assert!(!manual(), "the panel opened");
+    commands::get_rate_limits(f.app.clone(), true, None).await;
+    assert!(manual());
+
+    // The shared entry after changing ZCode's region, saving or clearing its
+    // key. Even fresh cards are read again, without asking Claude Code early.
+    f.net.take();
+    rate_limits::after_settings_change(&f.app, None).await;
+    assert_eq!(f.net.take(), [Call::Quotas(vec![ClaudeCode]), Call::Quotas(vec![Grok])]);
+    assert!(!manual(), "ZCode settings changed");
+    commands::refresh_quota(f.app.clone(), Grok).await;
+    assert_eq!(f.net.take(), [Call::Quotas(vec![Grok])]);
+
+    // Classic retries other than Codex still reread every card.
+    for target in [ClaudeCode, Grok] {
+        commands::get_rate_limits(f.app.clone(), true, Some(target)).await;
+        assert_eq!(f.net.take(), [Call::Quotas(vec![ClaudeCode]), Call::Quotas(vec![Grok])]);
+        assert_eq!(manual(), target == ClaudeCode, "classic retry of {target:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -776,7 +794,7 @@ async fn closing_cursor_while_codex_is_reading_omits_it_from_the_cli_batch() {
     f.net.take();
     f.net.hold_quotas.store(true, Ordering::SeqCst);
     *f.net.slow_quota.lock().unwrap() = Some(Codex);
-    let round = tokio::spawn(commands::get_rate_limits(f.app.clone(), true));
+    let round = tokio::spawn(commands::get_rate_limits(f.app.clone(), true, None));
     settle().await;
     assert_eq!(f.net.take(), [Call::Quotas(vec![Codex])]);
     let disable = tokio::spawn(commands::set_quota_product_selected(f.app.clone(), Cursor, false));
@@ -818,7 +836,7 @@ async fn reopening_an_in_flight_card_discards_its_old_answer_and_reads_it_once()
     f.net.take();
     f.advance(61).await;
     f.net.hold_quotas.store(true, Ordering::SeqCst);
-    let reading = tokio::spawn(commands::get_rate_limits(f.app.clone(), false));
+    let reading = tokio::spawn(commands::get_rate_limits(f.app.clone(), false, None));
     settle().await;
     assert_eq!(f.net.take(), [Call::Quotas(vec![Cursor])]);
     commands::set_quota_product_selected(f.app.clone(), Cursor, false).await.unwrap();
@@ -844,7 +862,7 @@ async fn refresh_events_name_only_the_products_due_in_this_read() {
     // Cursor's one-minute cache expires while Grok's five-minute cache is fresh.
     f.advance(61).await;
     f.net.hold_quotas.store(true, Ordering::SeqCst);
-    let read = tokio::spawn(commands::get_rate_limits(f.app.clone(), false));
+    let read = tokio::spawn(commands::get_rate_limits(f.app.clone(), false, None));
     settle().await;
     let current = serde_json::to_value(commands::get_cached_rate_limits(f.app.clone())).unwrap();
     assert_eq!(current["providers"], serde_json::json!(["cursor"]));
@@ -889,7 +907,7 @@ async fn autostart_blocks_every_reader_and_manual_sync_but_not_updates() {
     app.settings_shown();
     commands::update_setting(app.clone(), Setting::ShowCostInTray(false)).unwrap();
     let doctor = tokio::spawn(commands::collect_diagnostics(app.clone()));
-    let quota = tokio::spawn(commands::get_rate_limits(app.clone(), false));
+    let quota = tokio::spawn(commands::get_rate_limits(app.clone(), false, None));
     let detail = tokio::spawn(commands::refresh_quota(app.clone(), Cursor));
     let usage = tokio::spawn(commands::fetch_usage(app.clone(), today()));
     f.advance(90).await;
@@ -1018,7 +1036,7 @@ async fn clicks_during_startup_join_the_read_without_another_round() {
     f.net.hold_quotas.store(true, Ordering::SeqCst);
     settle().await;
     assert!(f.net.take().contains(&Call::Quotas(vec![Cursor])));
-    let first = tokio::spawn(commands::get_rate_limits(f.app.clone(), true));
+    let first = tokio::spawn(commands::get_rate_limits(f.app.clone(), true, None));
     let second = tokio::spawn(commands::refresh_quota(f.app.clone(), Cursor));
     settle().await;
     assert!(f.net.take().is_empty());
@@ -1046,7 +1064,7 @@ async fn detail_reads_only_its_provider_and_overview_still_reads_all() {
     assert_eq!(f.net.take(), [Call::Quotas(vec![Grok])]);
     let current = serde_json::to_value(commands::get_cached_rate_limits(f.app.clone())).unwrap();
     let other = tokio::spawn(commands::refresh_quota(f.app.clone(), Cursor));
-    let all = tokio::spawn(commands::get_rate_limits(f.app.clone(), true));
+    let all = tokio::spawn(commands::get_rate_limits(f.app.clone(), true, None));
     f.app.panel_opened(today(), Default::default());
     settle().await;
     f.net.hold_quotas.store(false, Ordering::SeqCst);
@@ -1059,7 +1077,7 @@ async fn detail_reads_only_its_provider_and_overview_still_reads_all() {
     // A stale detail for a disabled provider also leaves every reader alone.
     commands::refresh_quota(f.app.clone(), RateLimitProvider::Codex).await;
     assert!(f.net.take().is_empty());
-    commands::get_rate_limits(f.app.clone(), true).await;
+    commands::get_rate_limits(f.app.clone(), true, None).await;
     assert_eq!(f.net.take(), [Call::Quotas(vec![Cursor, Grok])]);
     settle().await;
     let events = f.host.quota_events.lock().unwrap();
@@ -1270,7 +1288,7 @@ async fn changed_egress_selection_and_cursor_login_refresh_selected_cards() {
         .await
         .unwrap();
     assert_eq!(f.net.take(), [Call::Quotas(vec![Grok])]);
-    commands::get_rate_limits(f.app.clone(), true).await;
+    commands::get_rate_limits(f.app.clone(), true, None).await;
     assert_eq!(f.net.take(), [Call::Quotas(vec![Cursor, Grok])]);
 }
 
