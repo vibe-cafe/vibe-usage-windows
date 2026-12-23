@@ -70,7 +70,9 @@ internal sealed partial class PanelWindow
             tick.HorizontalAlignment = HorizontalAlignment.Right;
             axis.Children.Add(tick);
         }
-        var plot = new Canvas { Width = plotWidth, Height = height + 24 };
+        // Less the gap after the last bar: this card's border does take room, rounded apart from its padding
+        // (150 %: 686 pixels left for the 687 of 44 + 6 + 408), and a row too wide by a pixel is clipped (#145).
+        var plot = new Canvas { Width = plotWidth - 2, Height = height + 24 };
         var count = data.Bars.Count;
         var interval = data.Hourly ? count <= 12 ? 3 : count <= 18 ? 4 : 6
             : count <= 7 ? 1 : count <= 15 ? 3 : count <= 45 ? 7 : count <= 100 ? 14 : 30;

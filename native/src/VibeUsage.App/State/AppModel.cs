@@ -116,12 +116,17 @@ internal sealed partial class AppModel : IDisposable
         // A reading reaches the quota card alone (Mac ModernQuotaCard); the sync state the footer alone (Mac ModernSyncStatus).
         watches.Add(await backend.WatchQuotasAsync(q => Set(() => { Quotas = q; LogQuotas(q); }, PanelArea.Quotas)));
         watches.Add(await backend.WatchAsync(backend.GetSyncStateAsync,
-            e => e is BackendEvent.SyncChanged s ? (true, s.Value) : (false, Sync), s => Set(() =>
+            e => e is BackendEvent.SyncChanged s ? (true, s.Value) : (false, Sync), s =>
             {
-                Sync = s;
-                if (s.Status is "success" or "error") waitingForStartupUsage = false;
-                LogSync(s);
-            }, PanelArea.Footer)));
+                Set(() =>
+                {
+                    Sync = s;
+                    if (s.Status is "success" or "error") waitingForStartupUsage = false;
+                    LogSync(s);
+                }, PanelArea.Footer);
+                // The backend now reads the usage of the account the CLI just synced (Mac: reloadConfig in fetchUsageData).
+                if (s.Status == "success" && !disposed) Run(SameAccountAsync, "account check");
+            }));
         watches.Add(await backend.WatchAsync<AppSettings?>(async () => await backend.GetSettingsAsync(),
             e => e is BackendEvent.SettingsChanged s ? (true, s.Value) : (false, null),
             s =>

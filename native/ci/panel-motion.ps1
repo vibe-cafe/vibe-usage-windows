@@ -46,7 +46,7 @@ try {
         # 「› 详情」 closes 近期消耗, its centre 64 DIP above the bottom (16 DIP card padding, the 38 DIP
         # footer). Open, the box grows under it: the row keeps its place from the panel's top.
         # 「› 其余 N 个」 is the fourth row of 订阅配额, its centre 211 DIP below the panel's top (40 DIP
-        # header, 4 DIP gap, the card's border, 15 DIP padding, 20 DIP title, 16 DIP spacing, three
+        # header, 4 DIP gap, 16 DIP card padding, 20 DIP title, 16 DIP spacing, three
         # 28 DIP rows and three 7 DIP gaps, half its 20 DIP height); the box opens under it.
         if ($disclosure -eq 'expand') {
             Move-Cursor ($reference.X + [int](48 * $Scale)) ($reference.Bottom - [int](64 * $Scale))

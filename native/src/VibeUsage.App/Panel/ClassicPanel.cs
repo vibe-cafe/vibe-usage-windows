@@ -314,14 +314,16 @@ internal sealed partial class PanelWindow
             update.MaxWidth = 180;
             title.Children.Add(update);
         }
-        Button Link(string label, string key, string page) => Bare(ClassicBox(Across(3,
-            ClassicText(label, 11, Classic.SecondaryText), Icons.ArrowUpRight(ClassicBrush(Classic.SecondaryText))),
-            new Thickness(8, 3, 8, 3), Classic.HeaderButton, 4, Classic.HeaderButtonBorder, .5), key, label, () => model.OpenWeb(page));
+        // All three buttons look alike, as in the frozen panel (HeaderBar's btnStyle).
+        Border HeaderBox(UIElement content) => ClassicBox(content, new Thickness(8, 3, 8, 3), Classic.HeaderButton, 4, Classic.HeaderButtonBorder, .5);
+        Button Link(string label, string key, string page) => Bare(HeaderBox(Across(3,
+            ClassicText(label, 11, Classic.SecondaryText), Icons.ArrowUpRight(ClassicBrush(Classic.SecondaryText)))), key, label, () => model.OpenWeb(page));
         var web = Link("详情", "web", "usage");
         var rank = Link("排行榜", "rank", "rank");
         web.IsEnabled = rank.IsEnabled = !string.IsNullOrEmpty(model.Status?.ApiUrl);
-        var row = Split(title, Across(6, web, rank, ClassicButton("设置", "settings",
-            () => SettingsRequested?.Invoke(SettingsDestination.Default), Classic.SecondaryText, Classic.SettingsButton)));
+        var settings = ClassicText("设置", 11, Classic.SecondaryText);
+        var row = Split(title, Across(6, web, rank, Bare(HeaderBox(settings), "settings", "设置",
+            () => SettingsRequested?.Invoke(SettingsDestination.Default), on => settings.Opacity = on ? .8 : 1)));
         // Centred between the window's top edge and the rule, as Mac PopoverView.headerBar after
         // vibe-usage-app#302 (10 and 10, not the frozen panel's pt-3 pb-2): the same 20 in all,
         // so the header and the scrolling middle keep their heights.

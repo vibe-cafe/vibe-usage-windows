@@ -72,7 +72,7 @@ internal sealed partial class SettingsWindow
 
     /// <summary>The panel's card (gradient, top highlight, tight shadow); 16 DIP sides, 6 top and bottom by default.</summary>
     private static Grid Card(UIElement content, double top = 6, double bottom = 6) =>
-        Theme.Card(content, new Thickness(15, top - 1, 15, bottom - 1));
+        Theme.Card(content, new Thickness(Theme.CardPadding, top, Theme.CardPadding, bottom));
 
     /// <summary>Rows inside a card: each 36 DIP (48 tall) under a 1 DIP slot the rule between rows is drawn in.</summary>
     private static StackPanel Rows() => new();
@@ -110,8 +110,8 @@ internal sealed partial class SettingsWindow
 
     /// <summary>
     /// The page's title line (Mac <c>SettingsPageHeader</c>, modern): 44 DIP, the
-    /// title at 28 from the column's edge; a detail on the title's baseline and a
-    /// button at the end, centred on the line.
+    /// title at 28 from the column's edge; a detail and an action at the end
+    /// (<see cref="HeaderAction"/>) on the title's baseline.
     /// </summary>
     private static Grid PageHeader(string title, string? detail = null, UIElement? trailing = null, bool advanced = false)
     {
@@ -131,8 +131,8 @@ internal sealed partial class SettingsWindow
         {
             t.HorizontalAlignment = HorizontalAlignment.Right;
             t.VerticalAlignment = VerticalAlignment.Center;
-            // A 24 DIP button overhangs the 20 DIP line evenly (and is not clipped to it).
-            t.Margin = new Thickness(0, -2, 0, -2);
+            // The action's 24 DIP click target overhangs the 20 DIP line evenly and its words by 4 (and is not clipped to either).
+            t.Margin = new Thickness(0, -2, -4, -2);
             g.Children.Add(t);
         }
         AutomationProperties.SetHeadingLevel(tb, AutomationHeadingLevel.Level1);
@@ -268,6 +268,33 @@ internal sealed partial class SettingsWindow
         b.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => pill.Opacity = 0.75), true);
         b.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => pill.Opacity = 1), true);
         b.PointerExited += (_, _) => pill.Opacity = 1;
+        return b;
+    }
+
+    /// <summary>
+    /// An action in the page's title line (Mac <c>.settingsHeader</c>): small
+    /// secondary text with an icon and no fill, like 「更新数据」 in the panel's
+    /// footer, so it stays quieter than the title. It lights under the pointer.
+    /// </summary>
+    /// <param name="icon">Drawn in the secondary colour, like the words at rest.</param>
+    private Button HeaderAction(string title, string key, Action click, Canvas icon, string tooltip)
+    {
+        var words = Theme.T(title, 11, Face.Text, Wt.Regular, Theme.Secondary);
+        var inside = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        inside.Children.Add(icon);
+        // The title's line box, so both sit on one baseline.
+        inside.Children.Add(TextLine(words, (13, Face.Text), (11, Face.Mono)));
+        var target = new Grid { Height = 24, Padding = new Thickness(4, 0, 4, 0), Background = Theme.Transparent };
+        target.Children.Add(inside);
+        var b = Bare(target, key, title, click, on =>
+        {
+            var brush = on ? Theme.Text : Theme.Secondary;
+            words.Foreground = brush;
+            QuotaIcons.Paint(icon, brush);
+        }, tooltip);
+        b.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => target.Opacity = 0.6), true);
+        b.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => target.Opacity = 1), true);
+        b.PointerExited += (_, _) => target.Opacity = 1;
         return b;
     }
 
@@ -530,10 +557,13 @@ internal sealed partial class SettingsWindow
         return c;
     }
 
-    /// <summary>A provider's mark in its 22 DIP slot, 15 DIP, at the start of the slot.</summary>
+    /// <summary>A provider's 15 DIP mark in its 22 DIP slot, drawn from the slot's start (Mac <c>QuotaRowMark</c>, modern).</summary>
     private static FrameworkElement Mark(Backend.Provider provider, Brush brush)
     {
-        var mark = Icons.Mark(State.DisplayMapping.Provider(provider), 15, brush);
+        var p = State.DisplayMapping.Provider(provider);
+        var mark = QuotaIcons.Glyph(p, 15, brush);
+        // Only as wide as what is drawn: centred in 15 it would start a DIP or two in.
+        mark.Width = mark.Height = 15 * ProviderMarks.DrawnSize(p, 22) / 18;
         var slot = new Grid { Width = 22, Height = 22, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false };
         mark.HorizontalAlignment = HorizontalAlignment.Left;
         mark.VerticalAlignment = VerticalAlignment.Center;

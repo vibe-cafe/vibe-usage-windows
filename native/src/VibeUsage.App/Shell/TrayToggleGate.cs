@@ -44,7 +44,7 @@ public sealed class TrayToggleGate
     public const long SwallowExpiryMs = 1500;
     public const long KeyRepeatMs = 250;
 
-    /// <summary><see cref="KeepOpen"/>: a double-click or its NIN_SELECT with the panel open; nothing to do.</summary>
+    /// <summary><see cref="KeepOpen"/>: a double-click or its NIN_SELECT with the panel open, or a click just after <see cref="OnEarlyOpen"/>; nothing to do.</summary>
     public enum Decision { Open, Close, Swallow, IgnoreRepeat, KeepOpen }
 
     private const long Never = long.MinValue / 2;
@@ -57,6 +57,7 @@ public sealed class TrayToggleGate
     private long _closedPressAt = Never;
     private long _openPressAt = Never;
     private long _doubleClickAt = Never;
+    private long _earlyOpenAt = Never;
     private bool _selectPending;
 
     /// <param name="doubleClickMs">The system's double-click time, read when needed (the user can change it).</param>
@@ -107,6 +108,13 @@ public sealed class TrayToggleGate
     public bool HoldsOpen(long now, bool? cursorOnIcon) =>
         cursorOnIcon != false && (now - _openPressAt <= doubleClickMs() || now - _doubleClickAt <= SwallowExpiryMs);
 
+    /// <summary>
+    /// The panel opens for a click made while the app was still starting (<see cref="EarlyOpen"/>), maybe seconds
+    /// ago. A user who saw nothing happen may be clicking again just as it comes up: for the double-click time
+    /// that is the same click repeated, not a close.
+    /// </summary>
+    public void OnEarlyOpen(long now) => _openPressAt = _earlyOpenAt = now;
+
     /// <summary>Right-click menu, explicit open or close: forget pending swallows.</summary>
     public void Reset()
     {
@@ -134,7 +142,7 @@ public sealed class TrayToggleGate
         if (panelVisible)
         {
             Reset();
-            return Decision.Close;
+            return now - _earlyOpenAt <= doubleClickMs() ? Decision.KeepOpen : Decision.Close;
         }
 
         if (now < _swallowUntil)

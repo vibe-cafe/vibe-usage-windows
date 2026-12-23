@@ -15,7 +15,7 @@ internal sealed partial class PanelWindow
     private FrameworkElement? classicAnchor;
     private FrameworkElement? classicFilterRow;
     /// <summary>Each filter button's box as drawn, to put the open one's look back in place when a click elsewhere closes its list.</summary>
-    private readonly Dictionary<ClassicDimension, Border> classicFilterBoxes = [];
+    private readonly Dictionary<ClassicDimension, (Border Box, Canvas Chevron)> classicFilterBoxes = [];
     private DateOnly? classicFrom, classicTo;
     private bool editingClassicDates;
     private double classicListOffset;
@@ -37,8 +37,7 @@ internal sealed partial class PanelWindow
             bool active = pick.Period == (editingClassicDates ? Period.Custom : range.Period);
             var b = ClassicButton(name, "classic-period-" + name, () => {
                 editingClassicDates = pick.Period == Period.Custom;
-                if (editingClassicDates || pick == model.Panel.Range) Render();
-                else model.SelectPeriod(pick);
+                if (!model.ClickClassicPeriod(pick)) Render();
             },
                 active ? Classic.Text : Classic.PeriodLabel, active ? Classic.SelectedPeriod : Classic.PeriodStrip, 12, 12);
             b.IsEnabled = !model.ClassicLoading;
@@ -73,13 +72,14 @@ internal sealed partial class PanelWindow
         {
             var count = model.ClassicFilters[d].Count;
             var value = count > 0 ? $"{count} 项" : "全部";
+            var chevron = Icons.ClassicChevron(8, classicDropdown == d, ClassicBrush(Classic.FilterChevron));
             var content = Split(Across(4, Icons.Fluent(DimensionIcon(d), 11, ClassicBrush(Classic.FilterIcon)),
                 ClassicText(DimensionLabel(d), 12, Classic.FilterLabel), ClassicText(value, 12, count > 0 ? Classic.ActiveFilterSummary : Classic.FilterSummary)),
-                ClassicText("⌄", 10, Classic.FilterChevron));
+                chevron);
             bool active = count > 0 || classicDropdown == d;
             var box = ClassicBox(content, new Thickness(8, 3, 8, 3), active ? Classic.Chip : Classic.Card, 14,
                 active ? Classic.ActiveFilterBorder : Classic.FilterBorder);
-            classicFilterBoxes[d] = box;
+            classicFilterBoxes[d] = (box, chevron);
             var b = Bare(box, "filter-" + d, DimensionLabel(d) + " " + value, () =>
             {
                 if (classicDropdown == d) { CloseMenu(); return; }
@@ -112,11 +112,12 @@ internal sealed partial class PanelWindow
         // Let the underlying button receive the same click that dismissed the list: no redraw,
         // so the open button takes its closed look back in place (no later redraw comes to fix
         // it: the panel's clock changes words in place, #161).
-        if (classicDropdown is { } open && classicFilterBoxes.TryGetValue(open, out var box))
+        if (classicDropdown is { } open && classicFilterBoxes.TryGetValue(open, out var drawn))
         {
             bool active = model.ClassicFilters[open].Count > 0;
-            box.Background = ClassicBrush(active ? Classic.Chip : Classic.Card);
-            box.BorderBrush = ClassicBrush(active ? Classic.ActiveFilterBorder : Classic.FilterBorder);
+            drawn.Box.Background = ClassicBrush(active ? Classic.Chip : Classic.Card);
+            drawn.Box.BorderBrush = ClassicBrush(active ? Classic.ActiveFilterBorder : Classic.FilterBorder);
+            drawn.Chevron.RenderTransform = null;
         }
         CloseMenu(redraw: false);
     }
@@ -175,12 +176,17 @@ internal sealed partial class PanelWindow
                     Render();
                 });
                 toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
-                var expand = ClassicButton(expandedFamilies.Contains(family.Key) ? "⌃" : "⌄", $"expand-{rows.Children.Count}", () => {
+                bool expanded = expandedFamilies.Contains(family.Key);
+                var chevron = Icons.ClassicChevron(9, expanded, ClassicBrush(Classic.FamilyChevron));
+                // The frozen panel's 28 × 28 target: a drawn arrow alone is too small to hit.
+                var target = new Grid { Width = 28, Height = 28, Background = Theme.Transparent };
+                target.Children.Add(chevron);
+                var expand = Bare(target, $"expand-{rows.Children.Count}", (expanded ? "收起 " : "展开 ") + family.Label, () => {
                     if (!expandedFamilies.Remove(family.Key)) expandedFamilies.Add(family.Key);
                     Render();
-                }, Classic.FamilyChevron, tip: family.Label);
+                }, on => chevron.Opacity = on ? .8 : 1, family.Label);
                 rows.Children.Add(Split(toggle, expand));
-                if (expandedFamilies.Contains(family.Key)) foreach (var name in family.Models) Option(name, name, 19);
+                if (expanded) foreach (var name in family.Models) Option(name, name, 19);
             }
         }
         else

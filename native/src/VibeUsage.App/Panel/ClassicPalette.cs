@@ -46,7 +46,7 @@ internal sealed record ClassicPalette
         // Windows only: each takes the light value of the Mac paint its comment below names. The loading
         // pill is a material on the Mac (regularMaterial); opaque here, as in dark, in Mac light's menu
         // colour, the filter menu's above.
-        LoadingFill = 0xF9F9FB, RefreshError = 0xC21F28, QuotaError = 0xC21F28, SettingsButton = 0xF2F2F6,
+        LoadingFill = 0xF9F9FB, RefreshError = 0xC21F28, QuotaError = 0xC21F28,
         EmptyTitle = 0x525258, CodeLabel = 0x525258, DateRange = 0xDFDFE6, DateSeparator = 0x5D5D64,
         FilterChevron = 0x5D5D64, FamilyChevron = 0x5D5D64, TabWarning = 0xAD5700, PlanFill = 0xDCDCE3,
         RetryFill = 0xDCDCE3, MeterDisclosure = 0x4E4E55, EmptyWindowMessage = 0x5F5F66, SourceNote = 0x5F5F66,
@@ -146,7 +146,6 @@ internal sealed record ClassicPalette
     public uint LoadingFill { get; init; } = 0x282828;        // loadingMaterial
     public uint RefreshError { get; init; } = 0xFF6B6B;       // 用量刷新失败; none, error
     public uint QuotaError { get; init; } = 0xF87171;         // none, error
-    public uint SettingsButton { get; init; } = 0x292929;     // headerButton (no border here)
     public uint EmptyTitle { get; init; } = 0xA1A1A1;         // 暂无数据; secondaryText
     public uint CodeLabel { get; init; } = 0xA1A1A1;          // 验证码; secondaryText
     public uint DateRange { get; init; } = 0x171717;          // inset

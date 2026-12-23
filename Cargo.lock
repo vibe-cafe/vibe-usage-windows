@@ -4648,9 +4648,11 @@ version = "0.7.11"
 dependencies = [
  "async-trait",
  "auto-launch",
+ "base64 0.22.1",
  "chrono",
  "dirs 5.0.1",
  "gethostname",
+ "getrandom 0.4.3",
  "hex",
  "iana-time-zone",
  "log",

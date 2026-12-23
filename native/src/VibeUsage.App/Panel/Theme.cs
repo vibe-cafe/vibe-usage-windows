@@ -23,9 +23,9 @@ public enum Wt { Light, Regular, Medium, SemiBold }
 internal static partial class Theme
 {
     // -- metrics (ModernTheme) ------------------------------------------------------------
-    public const double PanelWidth = 520;
-    public const double CardInset = 12;
-    public const double CardPadding = 16;
+    public const double PanelWidth = Display.PanelLayout.PanelWidth;
+    public const double CardInset = Display.PanelLayout.CardInset;
+    public const double CardPadding = Display.PanelLayout.CardPadding;
     public const double TextInset = 28;
     public const double CardSpacing = 8;
     public const double CardCornerRadius = 10;
@@ -341,17 +341,21 @@ internal static partial class Theme
             Background = Solid(CardShadow),
             Margin = new Thickness(0, 1, 0, -1),
         });
-        var card = new Border
+        host.Children.Add(new Border
         {
             CornerRadius = new CornerRadius(CardCornerRadius),
             // Light (ModernCardBackground): the gradient runs over the top 260 DIP whatever the card's height.
             Background = Palette.IsDark ? VerticalGradient(CardTop, CardBottom) : AbsoluteVerticalGradient(CardTop, CardBottom, 0, 260),
-            BorderThickness = new Thickness(1),
-            BorderBrush = AbsoluteVerticalGradient(CardHighlight, Clear(CardHighlight), 0, CardCornerRadius),
-            Padding = padding ?? new Thickness(CardPadding - 1),
+            Padding = padding ?? new Thickness(CardPadding),
             Child = content,
-        };
-        host.Children.Add(card);
+        });
+        // The line lies over the surface and takes no room: as the surface's own border it was rounded
+        // apart from the padding (150 %: 2 + 22.5 pixels a side), and 464 DIP of text no longer fitted (#145).
+        host.Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(CardCornerRadius), BorderThickness = new Thickness(1), IsHitTestVisible = false,
+            BorderBrush = AbsoluteVerticalGradient(CardHighlight, Clear(CardHighlight), 0, CardCornerRadius),
+        });
         return host;
     }
 

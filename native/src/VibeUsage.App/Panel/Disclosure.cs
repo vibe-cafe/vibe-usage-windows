@@ -15,7 +15,7 @@ internal static class Disclosure
     /// <summary>The disclosure row's height.</summary>
     public const double RowHeight = 20;
 
-    /// <summary>SF "chevron.right" at 10 pt semibold in a 10 DIP column, turned down when open (Mac: rotated 90°).</summary>
+    /// <summary>SF "chevron.right" at 10 pt semibold (its ink 5.1 × 8.9) in a 10 DIP column, turned down when open (Mac: rotated 90°).</summary>
     public static Canvas Chevron(bool expanded, Brush brush)
     {
         var c = new Canvas
@@ -23,7 +23,7 @@ internal static class Disclosure
             Width = 10, Height = 10, VerticalAlignment = VerticalAlignment.Center, IsHitTestVisible = false,
             RenderTransform = new RotateTransform { CenterX = 5, CenterY = 5, Angle = expanded ? 90 : 0 },
         };
-        c.Children.Add(Geo.Stroke(Geo.Geometry(Geo.Poly(false, 2.8, 0.6, 7.2, 5, 2.8, 9.4)), brush, 1.5));
+        c.Children.Add(Geo.Stroke(Geo.Geometry(Geo.Poly(false, 3.5, 1.2, 7.3, 5, 3.5, 8.8)), brush, 1.3));
         return c;
     }
 

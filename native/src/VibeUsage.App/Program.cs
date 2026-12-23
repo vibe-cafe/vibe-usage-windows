@@ -17,6 +17,8 @@ public static class Program
     {
         var options = LaunchOptions.Parse(args);
         ShellLog.UseDirectory(options.LogDir);
+        // Every ordinary way out: a second start, 退出, the end of the session.
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => ShellLog.Flush();
         using var instance = new SingleInstance();
         if (!instance.IsFirst)
         {

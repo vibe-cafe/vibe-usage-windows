@@ -336,13 +336,21 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 
 // ---------------------------------------------------------------------------
 // Live resolution (registry + WinHTTP). PAC scripts and the answers worked
-// out from them are kept together for 60 s (`pac_script::PacCache`); each
-// request, and each batch of hosts, is one `PacBatch`.
+// out from them are kept together for 60 s, on the network they were read on
+// (`pac_script::PacCache`); each request, and each batch of hosts, is one
+// `PacBatch`.
 
 /// A batch of PAC answers from the live chain: the app's read of the script,
-/// and WinHTTP on the batch's copy.
+/// and WinHTTP on the batch's copy, kept for the network the computer is on
+/// (the same addresses the egress check goes by).
 fn live_batch() -> crate::pac_script::PacBatch<'static> {
-    crate::pac_script::PacBatch::new(&crate::pac_script::PAC_CACHE, Instant::now(), &crate::pac_script::read_script, &winhttp_answer)
+    crate::pac_script::PacBatch::new(
+        &crate::pac_script::PAC_CACHE,
+        Instant::now(),
+        &crate::pac_script::read_script,
+        &winhttp_answer,
+        &crate::egress_check::network_fingerprint,
+    )
 }
 
 /// The route for `url` right now.
@@ -904,6 +912,34 @@ pub fn proxy_variables(
         .collect();
     push_no_proxy(&mut out, lookup, &direct);
     out
+}
+
+/// The variables that send Claude Code through the relay at `relay`
+/// (`claude_relay`): it takes the place of the SOCKS proxy in `routes`, and of
+/// an `ALL_PROXY` of the app's own.
+pub fn relay_variables(
+    relay: &str,
+    routes: &[(String, Route)],
+    lookup: &impl Fn(&str) -> Option<String>,
+) -> Vec<(&'static str, String)> {
+    let routes: Vec<(String, Route)> = routes
+        .iter()
+        .map(|(host, route)| {
+            let route = if let Route::Socks(_) = route { Route::Http(relay.to_string()) } else { route.clone() };
+            (host.clone(), route)
+        })
+        .collect();
+    let lookup = |name: &str| if name.eq_ignore_ascii_case("ALL_PROXY") { None } else { lookup(name) };
+    proxy_variables(&routes, &lookup, false, false)
+}
+
+/// `host:port` of a SOCKS proxy an `ALL_PROXY` value names, when the relay can
+/// follow it: SOCKS5 without a user name or password.
+pub fn socks5_endpoint(value: &str) -> Option<String> {
+    let url = Url::parse(value.trim()).ok()?;
+    let plain = matches!(url.scheme(), "socks5" | "socks5h" | "socks") && url.username().is_empty() && url.password().is_none();
+    let host = url.host_str().filter(|host| plain && !host.is_empty())?;
+    Some(format!("{host}:{}", url.port().unwrap_or(1080)))
 }
 
 /// Whether a child with these proxy variables (`proxy_variables`) reaches

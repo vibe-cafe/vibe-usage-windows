@@ -118,11 +118,11 @@ internal sealed partial class PanelWindow
         };
     }
 
-    private void SelectPeriod(UsageRange range)
+    private async void SelectPeriod(UsageRange range)
     {
         var watch = options.RectFile == null ? null : System.Diagnostics.Stopwatch.StartNew();
         CloseMenu(redraw: model.Panel.Range == range);
-        model.SelectPeriod(range);
+        await model.SelectPeriodAsync(range);
         if (watch == null) return;
         var state = model.Figures(model.Now).State;
         bool activity = model.Activity().Report != null;
@@ -181,12 +181,13 @@ internal sealed partial class PanelWindow
         return b;
     }
 
-    /// <summary>SF "line.3.horizontal.decrease" at 12 pt: three lines that shorten downwards.</summary>
+    /// <summary>SF "line.3.horizontal.decrease" at 12 pt (measured on the Mac render): 12, 9.4 and 7 wide with their round ends, 3 apart, 7 tall.</summary>
     private static Canvas FilterIcon(Brush brush)
     {
         var c = new Canvas { Width = 14, Height = 20, IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Center };
-        foreach (var (y, w) in new[] { (6.4, 12.4), (10.0, 8.2), (13.6, 4.0) })
-            c.Children.Add(Geo.Stroke(Geo.Geometry(Geo.Poly(false, 7 - w / 2, y, 7 + w / 2, y)), brush, 1.2));
+        // On half DIPs each line fills one row of pixels at 100 %.
+        foreach (var (y, w) in new[] { (6.5, 10.8), (9.5, 8.4), (12.5, 6.0) })
+            c.Children.Add(Geo.Stroke(Geo.Geometry(Geo.Poly(false, 7 - w / 2, y, 7 + w / 2, y)), brush, 1));
         return c;
     }
 

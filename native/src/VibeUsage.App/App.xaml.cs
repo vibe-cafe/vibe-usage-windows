@@ -33,6 +33,8 @@ public partial class ShellApp : Application
     private DispatcherQueueTimer? iconFileTimer;
     private DispatcherQueueTimer? tooltipClock;
     private bool quitting;
+    /// <summary>The last open asked for before the panel exists (#225).</summary>
+    private EarlyOpen? earlyOpen;
 
     public ShellApp(LaunchOptions options)
     {
@@ -40,7 +42,11 @@ public partial class ShellApp : Application
         InitializeComponent();
         // Windows are only hidden, never closed, until Quit; nothing else ends the app.
         DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown;
-        UnhandledException += (_, e) => ShellLog.Write("unhandled: " + e.Exception);
+        UnhandledException += (_, e) =>
+        {
+            ShellLog.Write("unhandled: " + e.Exception);
+            ShellLog.Flush();
+        };
     }
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
@@ -52,6 +58,7 @@ public partial class ShellApp : Application
         catch (Exception ex)
         {
             ShellLog.Write("launch failed: " + ex);
+            ShellLog.Flush();
             throw;
         }
     }
@@ -66,6 +73,16 @@ public partial class ShellApp : Application
         tray = new TrayIcon(options.TrayAddFailures);
         tray.SessionEnding += EndSession;
         tray.QuitRequested += Quit;
+        // The panel comes only after the backend's first answers: until then these note what is asked (#225).
+        // A double-click brings its clicks' Selected as well.
+        tray.Selected += (at, _) => NoteEarlyOpen(at, OpenSource.TrayMouse);
+        tray.ContextMenuRequested += OnEarlyContextMenu;
+        tray.OpenRequested += activate =>
+        {
+            ShellLog.Write($"open request from a second start activate={activate}");
+            if (flyout is null) NoteEarlyOpen(null, OpenSource.Relaunch);
+            else flyout.Show(null, OpenSource.Relaunch);
+        };
 
         var context = SynchronizationContext.Current ?? new DispatcherQueueSynchronizationContext(dispatcher);
         var (roaming, local) = options.DataFolders(AppIdentity.RoamingConfig, AppIdentity.LocalData);
@@ -97,6 +114,11 @@ public partial class ShellApp : Application
         model.ExitRequested += () => dispatcher.TryEnqueue(Quit);
         try
         {
+            if (options.StartDelayMs > 0)
+            {
+                StartIconFile(dispatcher);
+                await Task.Delay(options.StartDelayMs);
+            }
             await model.StartAsync();
         }
         catch (Exception ex)
@@ -110,23 +132,52 @@ public partial class ShellApp : Application
         flyout.Opening += _ => model.PanelOpening();
         flyout.Hidden += panel.OnHidden;
         tray.ContextMenuRequested += OnTrayContextMenu;
-        tray.OpenRequested += activate =>
-        {
-            ShellLog.Write($"open request from a second start activate={activate}");
-            flyout.Show(null, OpenSource.Relaunch);
-        };
         panel.QuitRequested += Quit;
         panel.SettingsRequested += destination =>
         {
             flyout.Hide("open-settings");
             OpenSettings(destination);
         };
-        if (options.IconFile is string file) StartIconFile(file, dispatcher);
+        StartIconFile(dispatcher);
 
         // Started by the user: open the panel so they see where the app went.
         // --autostart (the sign-in entry) stays in the tray. A settings scene (CI) opens Settings instead.
         flyout.WarmUp(openAfterwards: !options.Autostart && options.SettingsScene == null);
+        // One open for all that was asked during the start, at the end of the warm-up; the panel a start by the user opened is that one.
+        if (earlyOpen is { } early) flyout.ShowEarly(early);
+        earlyOpen = null;
         if (options.SettingsScene is string scene) OpenSettingsScene(scene);
+    }
+
+    /// <summary>A click on the icon, or a second start of the exe, before the panel exists: the last one is kept for it.</summary>
+    private void NoteEarlyOpen(Win32.POINT? at, OpenSource source)
+    {
+        if (flyout != null || quitting) return;
+        earlyOpen = EarlyOpen.Take(at, source);
+        ShellLog.Write($"early open noted during the start: source={source} anchor={(at?.ToString() ?? "none")} " +
+                       $"fg={earlyOpen.ForegroundClass} clicked={earlyOpen.ClickedClass ?? "none"}");
+    }
+
+    /// <summary>
+    /// The right-click menu before the panel exists: 打开面板, noted like a click on the icon, and 退出. The start
+    /// goes on while the menu is up, so the panel may be there by the time an item is picked.
+    /// </summary>
+    private void OnEarlyContextMenu(Win32.POINT anchor, bool keyboard)
+    {
+        if (tray is null || flyout != null || quitting) return;
+        earlyOpen = null; // a right click closes the open panel, so it drops one still to come too
+        uint cmd = tray.ShowMenu(anchor, FlyoutController.EdgeAt(anchor), TrayMenu.Starting, defaultId: TrayMenu.Open);
+        if (quitting) return;
+        if (cmd == TrayMenu.Quit)
+        {
+            Quit();
+            return;
+        }
+        // Not when a start by the user has given the panel the keyboard meanwhile.
+        if (Win32.GetForegroundWindow() == tray.Hwnd) tray.RestoreForegroundAfterMenu();
+        if (cmd != TrayMenu.Open) return;
+        if (flyout is null) NoteEarlyOpen(anchor, OpenSource.Menu);
+        else flyout.Show(anchor, OpenSource.Menu);
     }
 
     /// <summary>Light or dark changed: every window repaints in the new palette, the tray menu follows.</summary>
@@ -164,7 +215,7 @@ public partial class ShellApp : Application
             }
             if (tray is null || flyout is null || quitting) return;
         }
-        uint cmd = tray.ShowMenu(anchor, flyout.EdgeAt(anchor), TrayMenu.Items(yearReview), defaultId: TrayMenu.Open);
+        uint cmd = tray.ShowMenu(anchor, FlyoutController.EdgeAt(anchor), TrayMenu.Items(yearReview), defaultId: TrayMenu.Open);
 
         // Dismissed, 打开面板 and 立即同步 hand the foreground back to where it
         // was; 设置 and 退出 don't need it, nor does 打开面板 from the keyboard:
@@ -232,21 +283,26 @@ public partial class ShellApp : Application
     /// so the tray job reads the icon's rectangle (it moves when the 「^」
     /// overflow opens) from a file written here.
     /// </summary>
-    private void StartIconFile(string file, DispatcherQueue dispatcher)
+    private void StartIconFile(DispatcherQueue dispatcher)
     {
+        if (options.IconFile is not string file || iconFileTimer != null) return;
         iconFileTimer = dispatcher.CreateTimer();
         iconFileTimer.Interval = TimeSpan.FromMilliseconds(500);
         iconFileTimer.Tick += (_, _) =>
         {
             var r = tray?.TryGetIconRect("ci-icon-file");
-            try
+            string text = r is Win32.RECT x ? $"{x.Left} {x.Top} {x.Width} {x.Height}" : "none";
+            ShellLog.Files.Post("icon rect file", () =>
             {
-                File.WriteAllText(file, r is Win32.RECT x ? $"{x.Left} {x.Top} {x.Width} {x.Height}" : "none");
-            }
-            catch (IOException)
-            {
-                // The test script may be reading it; next tick writes again.
-            }
+                try
+                {
+                    File.WriteAllText(file, text);
+                }
+                catch (Exception)
+                {
+                    // The test script may be reading it; next tick writes again.
+                }
+            });
         };
         iconFileTimer.Start();
     }

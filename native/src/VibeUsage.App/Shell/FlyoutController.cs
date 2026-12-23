@@ -50,6 +50,7 @@ internal sealed partial class FlyoutController : IDisposable
     private readonly TrayIcon tray;
     private readonly LaunchOptions options;
     private readonly TrayToggleGate gate = new(() => Win32.GetDoubleClickTime());
+    private readonly TrayPressTracker press = new();
     private readonly Win32.WinEventProc foregroundProc; // must stay referenced: native code calls them
     private readonly Win32.WinEventProc shellProc;
     private readonly Win32.WinEventProc appProc;
@@ -66,7 +67,8 @@ internal sealed partial class FlyoutController : IDisposable
     private bool visible;
     private bool warmingUp;
     private bool relayoutQueued;
-    private (Win32.POINT? Anchor, OpenSource Source)? pendingShow;
+    /// <summary>The last open asked for during the warm-up, for its end.</summary>
+    private Action? pendingShow;
     private (OpenSource Source, TaskbarEdge Edge, uint Dpi)? pendingReveal;
     private readonly OpeningFrame openingFrame;
     /// <summary>Logs a UI thread that stops answering between an open and the next close (#158).</summary>
@@ -79,7 +81,7 @@ internal sealed partial class FlyoutController : IDisposable
     private bool openedFromOverflow;
     /// <summary>The window in front when this open began: for a tray click usually the taskbar or the overflow, but a click elsewhere before the open began (a busy UI thread) leaves that window here.</summary>
     private IntPtr openedWith;
-    /// <summary>A tray click's: the class of the root window under it when this open began (the taskbar, the open overflow, another shell's tray); null otherwise.</summary>
+    /// <summary>A tray click's: the class of the root window under it when this open began (the taskbar, the open overflow, another shell's tray); null otherwise, and for a click noted during the start.</summary>
     private string? clickedClass;
     private readonly PanelMotion motion;
     private bool ticking;
@@ -175,10 +177,10 @@ internal sealed partial class FlyoutController : IDisposable
                 panel.AppWindow.Hide();
                 Win32.SetDwmInt(panel.Hwnd, Win32.DWMWA_CLOAK, 0);
             }
-            if (pendingShow is { } p)
+            if (pendingShow is { } show)
             {
                 pendingShow = null;
-                Show(p.Anchor, p.Source);
+                show();
             }
         };
         warmUpTimer.Start();
@@ -186,16 +188,36 @@ internal sealed partial class FlyoutController : IDisposable
 
     // -- tray events ----------------------------------------------------------------------
 
-    private void OnTraySelected(Win32.POINT at, bool keyboard)
+    private void OnTraySelected(Win32.POINT at, bool keySelect)
     {
-        // CI: the UI thread busy when the tray's click comes, so a click elsewhere lands before the open (tray-smoke B4).
+        // CI: the UI thread busy when the tray's click comes, so a click elsewhere lands before the open (tray-smoke B4),
+        // or the pointer has left the icon (B6).
         if (options.TraySelectDelayMs > 0) System.Threading.Thread.Sleep(options.TraySelectDelayMs);
-        var decision = gate.OnSelect(Now, visible, keyboard);
-        ShellLog.Write($"tray select keyboard={keyboard} anchor={at} visible={visible} -> {decision}");
+        // The gate goes by the message alone. Who opens is looked up now, before anything slow: the pointer moves on.
+        var decision = gate.OnSelect(Now, visible, keySelect);
+        bool pressedOnIcon = press.TakeOnIcon(Now);
+        bool? cursorSuppressed = Win32.CursorSuppressed;
+        Win32.RECT? icon = null;
+        bool? cursorOnIcon = keySelect || pressedOnIcon || decision != TrayToggleGate.Decision.Open ? null : CursorOnIcon("select", at, out icon);
+        bool? anchorAtCentre = null;
+        int? tolerance = null;
+        if (icon is Win32.RECT r)
+        {
+            var box = ToBox(r);
+            var centre = new Win32.POINT((int)box.Cx, (int)box.Cy);
+            double scale = Win32.DpiOfMonitor(Win32.MonitorFromPoint(centre, Win32.MONITOR_DEFAULTTONEAREST)) / 96.0; // 1 when unknown
+            anchorAtCentre = OpenPolicy.AnchorAtCentre(at.X, at.Y, box, scale);
+            tolerance = OpenPolicy.CentreTolerancePx(scale);
+        }
+        string front = Win32.ClassName(Win32.GetForegroundWindow());
+        var source = OpenPolicy.TraySource(keySelect, pressedOnIcon, cursorOnIcon, anchorAtCentre, cursorSuppressed, front);
+        ShellLog.Write($"tray select keyboard={source == OpenSource.TrayKeyboard} message={(keySelect ? "NIN_KEYSELECT" : "NIN_SELECT")} " +
+                       $"pressedOnIcon={pressedOnIcon} cursorOnIcon={cursorOnIcon} anchorAtCentre={anchorAtCentre} " +
+                       $"cursorSuppressed={cursorSuppressed} fg={front} anchor={at} icon={icon} tolerance={tolerance} visible={visible} -> {decision}");
         switch (decision)
         {
             case TrayToggleGate.Decision.Open:
-                Show(at, keyboard ? OpenSource.TrayKeyboard : OpenSource.TrayMouse);
+                Show(at, source);
                 break;
             case TrayToggleGate.Decision.Close:
                 Hide("tray-click");
@@ -205,8 +227,15 @@ internal sealed partial class FlyoutController : IDisposable
 
     private void OnTrayPressed()
     {
-        ShellLog.Write($"tray press visible={visible}");
-        gate.OnButtonDown(Now, visible, visible ? null : CursorOnIcon("press"));
+        // CI: the UI thread already busy when the click comes, so its press is handled late too (tray-smoke B7).
+        if (options.TrayPressDelayMs > 0) System.Threading.Thread.Sleep(options.TrayPressDelayMs);
+        // The pointer is looked up before the log line: a slow disk must not give it time to leave the icon.
+        long now = Now;
+        bool open = visible;
+        bool? cursorOnIcon = open ? null : CursorOnIcon("press");
+        press.OnPress(Now, cursorOnIcon);
+        ShellLog.Write($"tray press visible={open} cursorOnIcon={cursorOnIcon}");
+        gate.OnButtonDown(now, open, cursorOnIcon);
     }
 
     /// <summary>A double-click's second press: the panel ends open (<see cref="TrayToggleGate.OnDoubleClick"/>).</summary>
@@ -217,14 +246,15 @@ internal sealed partial class FlyoutController : IDisposable
         if (decision == TrayToggleGate.Decision.Open) Show(at, OpenSource.TrayMouse);
     }
 
-    /// <summary>Right-click: the panel closes and the menu opens, like system flyouts.</summary>
+    /// <summary>Right-click: the panel closes and the menu opens, like system flyouts. An open still waiting for the warm-up is dropped too.</summary>
     public void PrepareForMenu()
     {
+        pendingShow = null;
         Hide("context-menu");
         gate.Reset();
     }
 
-    public TaskbarEdge EdgeAt(Win32.POINT at)
+    public static TaskbarEdge EdgeAt(Win32.POINT at)
     {
         var mon = Win32.MonitorFromPoint(at, Win32.MONITOR_DEFAULTTONEAREST);
         if (!Win32.TryMonitorInfo(mon, out var mi)) return TaskbarEdge.Bottom;
@@ -234,11 +264,12 @@ internal sealed partial class FlyoutController : IDisposable
     // -- show / hide ----------------------------------------------------------------------
 
     /// <param name="alreadyShown">The startup warm-up already showed (cloaked) and activated the window.</param>
-    public void Show(Win32.POINT? at, OpenSource source, bool alreadyShown = false)
+    /// <param name="early">From <see cref="ShowEarly"/>.</param>
+    public void Show(Win32.POINT? at, OpenSource source, bool alreadyShown = false, bool early = false)
     {
         if (warmingUp)
         {
-            pendingShow = (at, source);
+            pendingShow = () => Show(at, source);
             return;
         }
         bool activate = OpenPolicy.Activates(source);
@@ -256,7 +287,7 @@ internal sealed partial class FlyoutController : IDisposable
         stallWatch.Start();
         try
         {
-            Open(at, source, alreadyShown, activate);
+            Open(at, source, alreadyShown, activate, early);
         }
         catch
         {
@@ -270,8 +301,31 @@ internal sealed partial class FlyoutController : IDisposable
         }
     }
 
+    /// <summary>
+    /// What was asked while the app was starting: the panel opens for it at the end of the warm-up, unless a
+    /// start by the user has opened it already or the user has gone elsewhere since (<see cref="EarlyOpen.WentElsewhere"/>).
+    /// </summary>
+    public void ShowEarly(EarlyOpen early)
+    {
+        if (warmingUp)
+        {
+            pendingShow = () => ShowEarly(early);
+            return;
+        }
+        var fg = Win32.GetForegroundWindow();
+        string cls = Win32.ClassName(fg);
+        string? elsewhere = visible ? null
+            : early.WentElsewhere(fg, cls, fg == panel.Hwnd || IsOwnTransient(fg), Win32.IsWindowVisible(early.Foreground));
+        string outcome = visible ? "finds the panel already open" : elsewhere == null ? "opens now" : "dropped, " + elsewhere;
+        ShellLog.Write($"early open {outcome}: source={early.Source} asked {Now - early.At}ms ago, fg={cls}");
+        if (elsewhere != null) return;
+        if (early.Source == OpenSource.TrayMouse) gate.OnEarlyOpen(Now);
+        Show(early.Anchor, early.Source, early: true);
+    }
+
     /// <summary><see cref="Show"/> past its early returns, with the stall watch running.</summary>
-    private void Open(Win32.POINT? at, OpenSource source, bool alreadyShown, bool activate)
+    /// <param name="early">The click came during the start, and what is in front was judged by it just now (<see cref="ShowEarly"/>): only a change from here on counts.</param>
+    private void Open(Win32.POINT? at, OpenSource source, bool alreadyShown, bool activate, bool early)
     {
         if (motion.Closing)
         {
@@ -287,14 +341,14 @@ internal sealed partial class FlyoutController : IDisposable
 
         openedWith = Win32.GetForegroundWindow();
         clickedClass = null;
-        if (source == OpenSource.TrayMouse && at is Win32.POINT click
+        if (!early && source == OpenSource.TrayMouse && at is Win32.POINT click
             && Win32.GetAncestor(Win32.WindowFromPoint(click), Win32.GA_ROOT) is var clickedRoot && clickedRoot != IntPtr.Zero)
             clickedClass = Win32.ClassName(clickedRoot);
         // Each step's time on the UI thread, logged when one or all of them are slow (#158).
         var steps = new StepTimes(step => openPhase = "open step " + step);
         steps.Begin("overflow");
         anchor = at;
-        openedFromOverflow = source == OpenSource.TrayMouse && IconInOverflow(at);
+        openedFromOverflow = source is OpenSource.TrayMouse or OpenSource.TrayKeyboard && IconInOverflow(at);
         steps.Begin("opening");
         Opening?.Invoke(source);
         steps.Begin("prepare");
@@ -680,10 +734,17 @@ internal sealed partial class FlyoutController : IDisposable
         foregroundHook = captureHook = focusHook = appCaptureHook = IntPtr.Zero;
     }
 
-    private bool? CursorOnIcon(string caller)
+    private bool? CursorOnIcon(string caller) => CursorOnIcon(caller, null, out _);
+
+    /// <param name="anchor">The anchor a tray message carried: a rectangle elsewhere is the 「^」 button's (the overflow has closed), not the icon's.</param>
+    /// <param name="icon">The rectangle Windows gave, wherever it is.</param>
+    private bool? CursorOnIcon(string caller, Win32.POINT? anchor, out Win32.RECT? icon)
     {
+        icon = null;
         if (!Win32.GetCursorPos(out var p)) return null;
-        if (tray.TryGetIconRect(caller) is not Win32.RECT r) return null;
+        icon = tray.TryGetIconRect(caller);
+        if (icon is not Win32.RECT r) return null;
+        if (anchor is Win32.POINT a && !r.Contains(a)) return null;
         return p.X >= r.Left - 2 && p.X < r.Right + 2 && p.Y >= r.Top - 2 && p.Y < r.Bottom + 2;
     }
 
@@ -849,15 +910,19 @@ internal sealed partial class FlyoutController : IDisposable
 
     private void WriteRectFile()
     {
-        if (string.IsNullOrEmpty(options.RectFile)) return;
-        try
+        if (options.RectFile is not { Length: > 0 } file) return;
+        string text = $"{(long)panel.Hwnd} {(int)card.X} {(int)card.Y} {(int)card.W} {(int)card.H}";
+        ShellLog.Files.Post("panel rect file", () =>
         {
-            File.WriteAllText(options.RectFile, $"{(long)panel.Hwnd} {(int)card.X} {(int)card.Y} {(int)card.W} {(int)card.H}");
-        }
-        catch (Exception ex)
-        {
-            ShellLog.Write("rect file: " + ex.Message);
-        }
+            try
+            {
+                File.WriteAllText(file, text);
+            }
+            catch (Exception ex)
+            {
+                ShellLog.Write("rect file: " + ex.Message);
+            }
+        });
     }
 
     public void Dispose()
