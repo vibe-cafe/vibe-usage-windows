@@ -307,6 +307,9 @@ pub struct AppCtx {
     pub launch_network: tokio::sync::watch::Sender<bool>,
     /// The Cursor sign-in this app keeps (`services::cursor_login`).
     pub cursor_login: crate::services::cursor_login::CursorLogin,
+    /// The newest 「用量来源」 request (`services::usage_sources`): a change ends
+    /// the one before it.
+    pub source_request: tokio::sync::watch::Sender<u64>,
 }
 
 impl AppCtx {
@@ -405,6 +408,7 @@ impl AppCtx {
             }),
             launch_network: tokio::sync::watch::channel(network_ready).0,
             cursor_login: Default::default(),
+            source_request: tokio::sync::watch::channel(0).0,
         }
     }
 

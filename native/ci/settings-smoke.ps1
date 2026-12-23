@@ -4,7 +4,8 @@
 # focus, ↑ ↓ between pages, 显示订阅配额 and 浅色 / 深色 / 跟随系统 on 外观
 # (switching Windows' app mode while following it), a card switch moving its row, the 「没检测到代理时」
 # menu by keyboard and Esc, ZCode's key saved and removed, the Cursor sign-in
-# started and cancelled, dragging a row, the reset confirmation, 复制诊断信息
+# started and cancelled, dragging a row, 用量来源's 重新检测 and 反馈问题 (the
+# fake backend opens no browser), the reset confirmation, 复制诊断信息
 # (the clipboard holds what the preview shows), 检查更新…, and the panel's
 # entry points landing on the right page. Runner only (see common.ps1).
 param(
@@ -79,10 +80,10 @@ function Show-Ui($Ui) {
 $proc = Start-Settings 'quotas'
 $ui = Elements $proc.Id
 Show-Ui $ui
-$names = @('^通用$', '^外观$', '^订阅配额$', '^数据同步$', '^数据目录$', '^关于$', '^重新检测$', '^Claude 面板卡片$', '^Codex 面板卡片$', '^Cursor 面板卡片$',
+$names = @('^通用$', '^外观$', '^订阅配额$', '^用量来源$', '^数据同步$', '^数据目录$', '^关于$', '^重新检测$', '^Claude 面板卡片$', '^Codex 面板卡片$', '^Cursor 面板卡片$',
     '^Grok 面板卡片$', '^ZCode 面板卡片$', '^OpenCode Go 面板卡片$', '^展开 Cursor$', '^展开 ZCode$', '^没检测到代理时，自动判断（推荐）$')
 $missing = @($names | Where-Object { -not (Find $ui $_) })
-Add-Result "S1 讲述人名字：六个页面、重新检测、每家的面板卡片开关、ZCode 和 Cursor 的展开、没检测到代理时，缺 $($missing.Count) 个" ($missing.Count -eq 0) $missing
+Add-Result "S1 讲述人名字：七个页面、重新检测、每家的面板卡片开关、ZCode 和 Cursor 的展开、没检测到代理时，缺 $($missing.Count) 个" ($missing.Count -eq 0) $missing
 $unfocusable = @($names | ForEach-Object { Ctl $ui $_ } | Where-Object { -not $_ -or -not $_.Focusable } | ForEach-Object { if ($_) { $_.Name } else { '(not a control)' } })
 Add-Result 'S2 这些控件都能用键盘聚焦' ($unfocusable.Count -eq 0) $unfocusable
 $texts = @($ui | Where-Object { $_.Type -eq 'Text' } | ForEach-Object { $_.Name })
@@ -165,6 +166,38 @@ $l1 = New-LogLines
 Key 0x26; Pump 800
 $l2 = New-LogLines
 Add-Result 'S12 侧边栏：点数据同步，↓ 到数据目录，↑ 回来' ((Any $l1 'settings page sync') -and (Any $l1 'settings page directories') -and (Any $l2 'settings page sync')) ($l1 + $l2)
+
+# --- 用量来源: the list, 重新检测, 反馈问题 ---------------------------------------------------
+$proc = Start-Settings 'sources'
+$ui = Elements $proc.Id
+Show-Ui $ui
+$feedback = Ctl $ui '^反馈问题$'; $redetect = Ctl $ui '^重新检测$'
+$texts = @($ui | Where-Object { $_.Type -eq 'Text' } | ForEach-Object { $_.Name })
+$wanted = @('9 / 15 已检测到', '本机数据', 'Claude Code', 'claude-code', '已检测到', '未检测到')
+$missing = @($wanted | Where-Object { -not ($texts -join '|').Contains($_) })
+Add-Result "U1 用量来源：数量、列名、名称、ID、两种状态都读得到，缺 $($missing.Count) 个" ($missing.Count -eq 0) $missing
+Add-Result 'U2 「反馈问题」在「重新检测」左边、同一行，都能用键盘聚焦' ($feedback -and $redetect -and $feedback.Focusable -and $redetect.Focusable -and
+    $feedback.Y -eq $redetect.Y -and ($feedback.X + $feedback.W) -le $redetect.X)
+Tap $redetect
+$l = New-LogLines
+Key 0x0D; Pump 900
+$l2 = New-LogLines
+Add-Result 'U3 点「重新检测」检测一次；键盘焦点还在按钮上，回车再检测一次' ((Count $l 'settings: detect usage sources') -eq 1 -and (Any $l 'settings: usage sources loaded') -and
+    (Count $l2 'settings: detect usage sources') -eq 1) ($l + $l2)
+Tap (Ctl (Elements $proc.Id) '^反馈问题$')
+$l = New-LogLines
+$again = Ctl (Elements $proc.Id) '^反馈问题$'
+Add-Result 'U4 点「反馈问题」：收集一次，把链接交给后端打开，不另外检测，按钮恢复可用' ((Count $l 'settings: usage feedback collecting') -eq 1 -and
+    (Count $l 'settings: open link usage feedback') -eq 1 -and -not (Any $l 'detect usage sources') -and $again -and $again.Enabled) $l
+Shot 'sources'
+$proc = Start-Settings 'sources-outdated'
+$ui = Elements $proc.Id
+Add-Result 'U5 CLI 版本较旧：提示点「重新检测」更新，两个按钮都能点' ((Find $ui '^CLI 版本较旧，点「重新检测」更新$') -and -not (Find $ui '已检测到') -and
+    (Ctl $ui '^反馈问题$').Enabled -and (Ctl $ui '^重新检测$').Enabled)
+$proc = Start-Settings 'sources-detecting'
+$ui = Elements $proc.Id
+Add-Result 'U6 正在检测：「重新检测」不能点，「反馈问题」能点' ((Find $ui '^正在检测…$') -and (Ctl $ui '^反馈问题$').Enabled -and
+    (Ctl $ui '^重新检测$') -and -not (Ctl $ui '^重新检测$').Enabled)
 
 # --- 外观: 样式, 订阅额度显示 and 显示订阅配额 in one card -------------------------------------------
 $proc = Start-Settings 'appearance-picker'
@@ -325,8 +358,8 @@ Add-Result 'S19b 面板开着、跟随系统：只把 Windows 应用模式切到
     (Count $l 'appearance: system theme changed') -eq 2) $l
 # The tray window's procedure catches what a theme broadcast throws and only logs it, so the log is where it shows.
 if ((Get-Content $log -Encoding utf8 | Where-Object { $_ -match 'unhandled|launch failed|tray: callback error' }).Count -gt 0) { Add-Result 'S20 日志里没有未处理的异常' $false }
-$valuePattern = 'settings:?.* (?:on|off)$|settings.*egress.*\b(?:Auto|Pause|Allow)\b|settings.*zcode region.*\b(?:BigModel|ZAi)\b|fixturekey|WDJB-MJHT'
-Add-Result 'S21 外壳日志不含开关值、出口策略、ZCode 区域、样例 Key 或验证码' (-not (Select-String -Path $log -Pattern $valuePattern -Quiet))
+$valuePattern = 'settings:?.* (?:on|off)$|settings.*egress.*\b(?:Auto|Pause|Allow)\b|settings.*zcode region.*\b(?:BigModel|ZAi)\b|fixturekey|WDJB-MJHT|issues/new'
+Add-Result 'S21 外壳日志不含开关值、出口策略、ZCode 区域、样例 Key、验证码或反馈链接' (-not (Select-String -Path $log -Pattern $valuePattern -Quiet))
 Stop-App
 
 Write-Summary (Join-Path $shots 'settings-smoke.json')

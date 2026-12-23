@@ -14,4 +14,5 @@ pub mod sync_engine;
 pub mod sync_history;
 pub mod test_diagnostics;
 pub mod updater;
+pub mod usage_sources;
 pub mod zcode_credentials;
