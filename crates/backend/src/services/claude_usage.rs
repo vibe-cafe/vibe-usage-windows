@@ -406,8 +406,8 @@ async fn read(
         let mut cache = cards.lock().unwrap();
         let shown = cache.snapshots.get(&RateLimitProvider::ClaudeCode).map(|(row, _)| row);
         if let Some(found) = usable(desktop.as_ref()).filter(|_| waiting && !manual) {
-            // No route was checked. Keep a manual refresh's pause only on
-            // that same desktop sample, never copy Claude Code's numbers.
+            // Keep a manual refresh's failure or pause only on the same
+            // desktop sample. Never copy Claude Code's numbers.
             let mut card = found.clone();
             card.live_failure = shown
                 .filter(|row| {
@@ -415,8 +415,7 @@ async fn read(
                         && row.data_as_of == found.data_as_of
                         && row.meters == found.meters
                 })
-                .and_then(|row| row.live_failure)
-                .filter(|reason| reason.is_pause());
+                .and_then(|row| row.live_failure);
             return card;
         }
         // macOS `paintClaudeCache`: a card without numbers does not wait for
@@ -2631,6 +2630,27 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn turning_claude_off_during_route_evaluation_prevents_launch() {
+        let computer = Computer::new();
+        computer.answers_live();
+        let here = Here {
+            desktop: None,
+            wait: &computer.wait,
+            blocked: false,
+            candidates: stand_in(computer.dir.path(), COUNTED),
+        };
+        let route = async {
+            computer.closed.set(true);
+            let way = WayOut { proxy_env: vec![], effective: HashMap::new(), routes: vec![], relay: None };
+            (way, Ok(()))
+        };
+        let pending = || !computer.closed.get();
+        let card = super::read(here, route, LocalRecord::default, false, &computer.cards, pending, || ()).await;
+        assert!(computer.closed.get());
+        assert_eq!((card.status, computer.starts()), (RateLimitStatus::NoData, 0));
+    }
+
     /// A read that ends after Claude was turned off leaves nothing behind.
     #[tokio::test]
     async fn a_read_nobody_waits_for_keeps_nothing() {
@@ -2824,6 +2844,24 @@ mod tests {
         computer.answers_live();
         assert_eq!(facts(&computer.read(false, Ok(())).await), (14.0, RateLimitSource::Live, None));
         assert_eq!(computer.starts(), 3);
+    }
+
+    #[tokio::test]
+    async fn waiting_keeps_a_manual_failure_on_the_same_desktop_reading_only() {
+        let computer = Computer::new();
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers(json!({"rate_limits_available": false}));
+        computer.read(false, Ok(())).await;
+
+        computer.forget("answer.json");
+        let failed = (28.0, RateLimitSource::DesktopRecord, Some(RateLimitLiveFailure::ClaudeNoResponse));
+        assert_eq!(facts(&computer.read(true, Ok(())).await), failed);
+        assert_eq!(facts(&computer.read(false, Ok(())).await), failed);
+        assert!(!computer.routed.get());
+
+        computer.record(&[(1.0, "one", 28.0)]);
+        assert_eq!(facts(&computer.read(false, Ok(())).await), (28.0, RateLimitSource::DesktopRecord, None));
+        assert_eq!((computer.starts(), computer.routed.get()), (2, false));
     }
 
     #[tokio::test]
