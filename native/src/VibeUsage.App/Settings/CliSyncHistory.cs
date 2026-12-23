@@ -105,7 +105,8 @@ public sealed record CliSyncHistory(IReadOnlyList<CliSyncEntry> Entries)
             return new(entries.EnumerateArray().TakeLast(Limit).Reverse()
                 .Where(e => e.ValueKind == JsonValueKind.Object).Select(Entry).ToArray());
         }
-        catch (JsonException)
+        // InvalidOperationException: a string with a broken escape.
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
             return null;
         }

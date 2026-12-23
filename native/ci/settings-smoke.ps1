@@ -175,7 +175,9 @@ $feedback = Ctl $ui '^反馈问题$'; $redetect = Ctl $ui '^重新检测$'
 $texts = @($ui | Where-Object { $_.Type -eq 'Text' } | ForEach-Object { $_.Name })
 $wanted = @('9 / 15 已检测到', '本机数据', 'Claude Code', 'claude-code', '已检测到', '未检测到')
 $missing = @($wanted | Where-Object { -not ($texts -join '|').Contains($_) })
-Add-Result "U1 用量来源：数量、列名、名称、ID、两种状态都读得到，缺 $($missing.Count) 个" ($missing.Count -eq 0) $missing
+# Each row says its state; 「未检测到」 is also the title of the second group.
+$rows = @($texts | Where-Object { $_ -eq '已检测到' }).Count, @($texts | Where-Object { $_ -eq '未检测到' }).Count
+Add-Result "U1 用量来源：数量、列名、名称、ID 都读得到，缺 $($missing.Count) 个；每行都有状态（9 行已检测到、6 行未检测到加一个组标题）" ($missing.Count -eq 0 -and $rows[0] -eq 9 -and $rows[1] -eq 7) ($missing + "$rows")
 Add-Result 'U2 「反馈问题」在「重新检测」左边、同一行，都能用键盘聚焦' ($feedback -and $redetect -and $feedback.Focusable -and $redetect.Focusable -and
     $feedback.Y -eq $redetect.Y -and ($feedback.X + $feedback.W) -le $redetect.X)
 Tap $redetect

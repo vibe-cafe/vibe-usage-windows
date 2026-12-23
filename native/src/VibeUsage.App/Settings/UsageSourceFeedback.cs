@@ -20,8 +20,9 @@ public static class UsageSourceFeedback
 {
     /// <summary>
     /// Longest address, percent-encoded (one Chinese character takes nine).
-    /// The Mac allows 3600; on Windows the address reaches the browser
-    /// through ShellExecute, which takes at most 2081.
+    /// The Mac allows 3600. Windows documents about 2083 for an address handed
+    /// to the browser; 3600 did arrive whole on build 26100 with Edge
+    /// (2026-12-23), older versions were not tried.
     /// </summary>
     public const int MaxUrlLength = 2000;
 

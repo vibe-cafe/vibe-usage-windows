@@ -392,7 +392,8 @@ public class UsageSourceFeedbackTests
     [InlineData("serverStatus")]
     public void TheFixedLinesAlwaysFit(string reason)
     {
-        const string version = "12345678901234567890-1234567890123456789", synced = "98765432109876543210-9876543210987654321";
+        // The longest version kept as it is: Redact masks an opaque string of 40.
+        const string version = "1234567890123456789-1234567890123456789", synced = "9876543210987654321-9876543210987654321";
         var record = new SyncRecord(1, "manual", "cliStartupFailed", 1, new(reason, "network", null, -1073741510), "download");
         var warnings = new JsonObject();
         foreach (var code in CliSyncHistory.WarningCodes) warnings[code] = 20;
@@ -403,6 +404,7 @@ public class UsageSourceFeedbackTests
         var url = UsageSourceFeedback.Url(input);
         Assert.InRange(url.Length, 1, UsageSourceFeedback.MaxUrlLength);
         Assert.Equal(UsageSourceFeedback.Body(input, 0), Form(url).Body);
+        Assert.DoesNotContain("***", Form(url).Body);
     }
 
     // -- the CLI's sync record ------------------------------------------------------------------
@@ -416,6 +418,7 @@ public class UsageSourceFeedbackTests
     [InlineData("""{"schemaVersion":2,"entries":[]}""")]
     [InlineData("""{"schemaVersion":1}""")]
     [InlineData("""{"schemaVersion":1,"entries":{}}""")]
+    [InlineData("""{"schemaVersion":1,"entries":[{"cliVersion":"\uD800"}]}""")]
     public void ReadsOnlyTheKnownSchema(string? text) => Assert.Null(CliSyncHistory.Parse(text));
 
     [Fact]
