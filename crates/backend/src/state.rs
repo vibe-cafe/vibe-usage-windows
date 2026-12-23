@@ -213,8 +213,6 @@ pub struct RateLimitCache {
     pub completed_forced_reads: u64,
     pub snapshots: HashMap<RateLimitProvider, (ProviderRateLimit, Instant)>,
     last_claude_models: Option<LiveModelHistory>,
-    /// When Claude Code last said its login has no plan limits (`claude_usage`).
-    pub claude_without_plan: Option<Instant>,
     claude_generation: u64,
     zcode_generation: u64,
     cursor_generation: u64,
@@ -242,7 +240,6 @@ impl RateLimitCache {
     pub fn invalidate_claude(&mut self) {
         self.claude_generation += 1;
         self.last_claude_models = None;
-        self.claude_without_plan = None;
         self.snapshots.remove(&RateLimitProvider::ClaudeCode);
     }
 

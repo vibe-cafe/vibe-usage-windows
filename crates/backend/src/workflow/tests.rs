@@ -787,6 +787,39 @@ async fn only_a_user_refresh_can_bypass_claudes_wait() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn closing_claude_drops_the_wait_and_reopening_discards_the_old_read() {
+    use RateLimitProvider::ClaudeCode;
+    let f = Fixture::new(false, false, vec![ClaudeCode]);
+    settle().await;
+    f.app.ctx().save_settings();
+    let file = f.app.options().local_data.join("claude-wait-until.json");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let until = f.net.now_ms() + 900_000;
+    std::fs::write(&file, until.to_string()).unwrap();
+    let app = f.restart(&f.app);
+    settle().await;
+    assert!(file.exists());
+    f.net.take();
+
+    f.net.hold_quotas.store(true, Ordering::SeqCst);
+    let read = tokio::spawn(commands::refresh_quota(app.clone(), ClaudeCode));
+    settle().await;
+    assert_eq!(f.net.take(), [Call::Quotas(vec![ClaudeCode])]);
+    commands::set_quota_product_selected(app.clone(), ClaudeCode, false).await.unwrap();
+    assert!(!file.exists());
+    let reopen = tokio::spawn(commands::set_quota_product_selected(app, ClaudeCode, true));
+    settle().await;
+    assert!(f.net.take().is_empty());
+    f.net.hold_quotas.store(false, Ordering::SeqCst);
+    f.net.finish_quotas.notify_one();
+    assert!(read.await.unwrap()[0].five_hour.is_none());
+    assert!(reopen.await.unwrap().unwrap()[0].five_hour.is_some());
+    assert_eq!(f.net.take(), [Call::Quotas(vec![ClaudeCode])]);
+    assert!(!f.net.claude_user_refresh.load(Ordering::SeqCst));
+    assert!(!file.exists());
+}
+
+#[tokio::test(start_paused = true)]
 async fn closing_cursor_while_codex_is_reading_omits_it_from_the_cli_batch() {
     use RateLimitProvider::Codex;
     let f = Fixture::new(false, false, vec![Codex, Cursor, Grok]);

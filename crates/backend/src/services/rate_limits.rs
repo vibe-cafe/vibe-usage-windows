@@ -257,7 +257,8 @@ pub(crate) async fn read_group(
             let _ = app.emit("rate-limits-updated", display_rate_limits(app, round.fresh_codex));
         };
         let cards = &app.ctx().rate_limits;
-        return vec![claude_usage::fetch(egress(), round.manual, cards, pending, painted).await];
+        let wait = &app.0.claude_wait;
+        return vec![claude_usage::fetch(egress(), round.manual, cards, wait, pending, painted).await];
     }
 
     match quota_cli::fetch(app, due, round.region).await {

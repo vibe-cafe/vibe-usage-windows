@@ -209,6 +209,9 @@ pub async fn set_quota_product_selected(
             }
         }
         drop(settings);
+        if !selected && provider == RateLimitProvider::ClaudeCode {
+            app.0.claude_wait.clear();
+        }
         ctx.save_settings();
         let settings = ctx.settings.lock().unwrap().clone();
         test_diagnostics::record_selection_changed(

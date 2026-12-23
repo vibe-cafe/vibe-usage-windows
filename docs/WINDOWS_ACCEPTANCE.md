@@ -282,7 +282,9 @@ Do not mark full acceptance passed: report each remaining gap and prerequisite.
 
 1. 两边同一个账号，重启 App 打开面板：先出现桌面端记录的数，随后换成实时的数，多出重置倒计时和套餐；没有弹出窗口，读完任务管理器里没有留下的 `claude.exe`。记下从打开到换数用了几秒。悬停不写来源。
 2. 在 Claude Code 里换成另一个组织的账号，点「刷新额度」：显示 Claude Code 账号的数，悬停写「来源：Claude Code 登录的账号」，经典卡面上不写。新版启用至少 5 家，把 Claude 排在第 4 位或之后，悬停「其余 N 个」。来源应紧跟 Claude 的数字，展开后悬停该行也能看到，不显示邮箱或组织编号。对照 CI 场景 `win-claude-account-fold` 检查上下行和浮层边缘。
-3. 让 Claude Code 用 API Key（只为它设 `ANTHROPIC_API_KEY`），点「刷新额度」后显示桌面端记录的数和「记录时间」，没有失败字样。30 分钟内再打开面板、切换 ZCode 区域、保存或清除 ZCode 测试密钥、在经典面板重试其他产品，都不启动 Claude Code。点「刷新额度」会启动。
+3. 让 Claude Code 用 API Key（只为它设 `ANTHROPIC_API_KEY`），点「刷新额度」后显示桌面端记录的数和「记录时间」，没有失败字样。确认应用的 `%LOCALAPPDATA%\ai.vibecafe.vibe-usage.windows\claude-wait-until.json` 只有一个截止时间。
+   - 记录可用时，30 分钟内退出再开 App、重启 Windows、打开面板、切换 ZCode 区域、保存或清除 ZCode 测试密钥、在经典面板重试其他产品，Claude 额度读取都不启动 Claude Code、不算线路、不查出口。登录自启仍有全应用的代理就绪检查，可能解析 Claude 域名的 PAC 规则。截止时间不变，到期后下一次正常读取恢复。
+   - 等待中手动刷新 Claude 或全部额度可以提前尝试。若暂停，再打开面板仍显示同一份桌面旧数时应保留暂停提示。改用订阅登录并手动读到实时额度，或关闭 Claude 卡片，文件应删除。重新启用卡片时照常读。
 4. 退出代理，让出口落在不支持的地区，或在「没检测到代理时」选「暂停读取」：数字还在，新版变淡、悬停写暂停原因，经典把原因写在卡片的来源行；不启动 Claude Code。恢复后再打开面板，自动变回来。
 5. 只装桌面端：和以前一样显示记录。装过在 PATH 上放 `WindowsApps\Claude.exe` 的旧版桌面端时，刷新不会弹出桌面应用；「复制诊断信息」的候选程序里没有它。
 

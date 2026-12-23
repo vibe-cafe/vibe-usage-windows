@@ -64,6 +64,7 @@ pub struct Backend(Arc<Inner>);
 
 struct Inner {
     codex_cache: services::codex_usage::SnapshotCache,
+    claude_wait: services::claude_usage::PlanWait,
     options: Options,
     host: Arc<dyn Host>,
     events: tokio::sync::mpsc::UnboundedSender<(&'static str, Value)>,
@@ -140,6 +141,7 @@ impl Backend {
             codex_cache: services::codex_usage::SnapshotCache::new(
                 options.local_data.join("codex-rate-limits.json"),
             ),
+            claude_wait: services::claude_usage::PlanWait::load(&options.local_data, network.now_ms()),
             options,
             host: host.clone(),
             events,
