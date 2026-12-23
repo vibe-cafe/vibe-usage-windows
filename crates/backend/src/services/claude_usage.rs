@@ -343,6 +343,7 @@ async fn read_live(
     pending: impl Fn() -> bool,
     mut record: ProbeRecord,
 ) -> Result<ProviderRateLimit, RateLimitLiveFailure> {
+    use crate::egress_check::Pause;
     // Claude Code may reach Anthropic direct with that environment: confirm
     // the egress before it starts with the user's login (`egress_check`).
     match crate::egress_check::check_claude(egress, &way.effective, &way.routes).await {
@@ -351,7 +352,7 @@ async fn read_live(
         // until the user changes it, so Claude Code's own cache would only grow
         // older. The card says why, without numbers (and, as for any pause,
         // without a retry; the next refresh checks again).
-        Err(pause @ crate::egress_check::Pause::SocksUnusable) => {
+        Err(pause @ (Pause::SocksUnusable | Pause::ProxyUnsupported)) => {
             remember(record);
             return Ok(after_live_failure(pause.live_failure(), LocalRecord::default(), None, now_epoch()));
         }
@@ -1446,6 +1447,7 @@ mod tests {
             RateLimitLiveFailure::EgressRegionUnsupported { region: vibe_core::EgressRegion::CN },
             RateLimitLiveFailure::EgressUnconfirmed,
             RateLimitLiveFailure::ProxyNotDetected,
+            RateLimitLiveFailure::ProxyUnsupported,
             RateLimitLiveFailure::ProxyUnresolved,
         ] {
             let shown = after_live_failure(paused, LocalRecord::default(), None, 0.0);
@@ -2096,30 +2098,33 @@ mod tests {
         assert_eq!(read(dir.path(), way).await, Err(RateLimitLiveFailure::ProxyUnresolved));
     }
 
-    /// What the relay cannot carry stays paused, and Claude Code unstarted.
+    /// What the relay cannot help with stays paused, and Claude Code unstarted.
+    /// The card names the proxy when the proxy is why.
     #[tokio::test]
     async fn what_the_relay_cannot_carry_stays_paused() {
+        use RateLimitLiveFailure::{EgressUnconfirmed, ProxyUnsupported};
         let dir = tempfile::tempdir().unwrap();
         let proxy = SocksServer::start(Behavior::Answer(USAGE)).await;
         let at = |scheme: &str| format!("{scheme}{}", proxy.address);
         let (socks5, http) = (at("socks5://"), "http://127.0.0.1:9");
         let mixed = || system([Route::Socks(proxy.address.clone()), Route::Http(http.into()), Route::Http(http.into())]);
         let paused = [
-            ("SOCKS4", way(Vec::new(), &[("ALL_PROXY", &at("socks4://"))], &[]).await, false),
-            ("password", way(Vec::new(), &[("ALL_PROXY", &at("socks5://user:pass@"))], &[]).await, false),
-            ("system password", way(all_socks(&at("user:pass@")), &[], &[]).await, false),
-            ("an HTTP proxy for the others", way(mixed(), &[], &[("NO_PROXY", "api.anthropic.com")]).await, false),
+            ("SOCKS4", way(Vec::new(), &[("ALL_PROXY", &at("socks4://"))], &[]).await, false, ProxyUnsupported),
+            ("own SOCKS4", way(system([0; 3].map(|_| Route::Direct)), &[], &[("ALL_PROXY", &at("socks4://"))]).await, false, ProxyUnsupported),
+            ("password", way(Vec::new(), &[("ALL_PROXY", &at("socks5://user:pass@"))], &[]).await, false, ProxyUnsupported),
+            ("system password", way(all_socks(&at("user:pass@")), &[], &[]).await, false, ProxyUnsupported),
+            ("an HTTP proxy for the others", way(mixed(), &[], &[("NO_PROXY", "api.anthropic.com")]).await, false, EgressUnconfirmed),
             // Claude Code's own bypass list, or proxy, takes a host past the relay.
-            ("own list", way(all_socks(&proxy.address), &[], &[("NO_PROXY", "api.anthropic.com")]).await, true),
-            ("own list, ALL_PROXY", way(Vec::new(), &[("ALL_PROXY", &socks5)], &[("NO_PROXY", ".claude.com")]).await, true),
-            ("own SOCKS address", way(all_socks(&proxy.address), &[], &[("HTTPS_PROXY", &socks5)]).await, true),
+            ("own list", way(all_socks(&proxy.address), &[], &[("NO_PROXY", "api.anthropic.com")]).await, true, EgressUnconfirmed),
+            ("own list, ALL_PROXY", way(Vec::new(), &[("ALL_PROXY", &socks5)], &[("NO_PROXY", ".claude.com")]).await, true, EgressUnconfirmed),
+            ("own SOCKS address", way(all_socks(&proxy.address), &[], &[("HTTPS_PROXY", &socks5)]).await, true, EgressUnconfirmed),
         ];
         let lookup = |_: &str| None;
         let failed = way_out(all_socks(&proxy.address), &lookup, HashMap::new(), async |_| Err(std::io::ErrorKind::AddrInUse.into())).await;
-        for (name, way, relayed) in paused.into_iter().chain([("the relay cannot start", failed, false)]) {
+        for (name, way, relayed, reason) in paused.into_iter().chain([("the relay cannot start", failed, false, EgressUnconfirmed)]) {
             assert_eq!(way.relay.is_some(), relayed, "{name}");
             let card = read(dir.path(), way).await.unwrap();
-            assert_eq!(card.live_failure, Some(RateLimitLiveFailure::EgressUnconfirmed), "{name}");
+            assert_eq!((card.status, card.live_failure), (RateLimitStatus::NoData, Some(reason)), "{name}");
             assert!(card.five_hour.is_none(), "{name}");
         }
         assert!(proxy.hosts().is_empty());

@@ -73,16 +73,18 @@ pub(super) fn pending(app: &Backend, provider: RateLimitProvider) -> bool {
 // A read the egress check paused is read again at the next refresh, whatever
 // its status (numbers kept from a local record included). `ProxyUnsupported`
 // and `ProxyUnresolved` are pauses too, but keep the interval their read had
-// before it was named (#190, #210).
+// before it was named (#190, #210): Claude's `ProxyUnsupported` comes from the
+// egress check, the other products' from the CLI.
 fn recheck_egress(snapshot: &ProviderRateLimit) -> bool {
-    matches!(
-        snapshot.live_failure,
+    match snapshot.live_failure {
         Some(
             RateLimitLiveFailure::EgressRegionUnsupported { .. }
-                | RateLimitLiveFailure::EgressUnconfirmed
-                | RateLimitLiveFailure::ProxyNotDetected
-        )
-    )
+            | RateLimitLiveFailure::EgressUnconfirmed
+            | RateLimitLiveFailure::ProxyNotDetected,
+        ) => true,
+        Some(RateLimitLiveFailure::ProxyUnsupported) => snapshot.provider == RateLimitProvider::ClaudeCode,
+        _ => false,
+    }
 }
 
 pub async fn get_rate_limits(
@@ -383,6 +385,12 @@ mod tests {
         )));
         assert!(!recheck_egress(&snapshot(
             RateLimitProvider::Antigravity,
+            RateLimitStatus::NoData,
+            ProxyUnsupported
+        )));
+        // Claude's own pause for a SOCKS proxy, read again as before it was named.
+        assert!(recheck_egress(&snapshot(
+            RateLimitProvider::ClaudeCode,
             RateLimitStatus::NoData,
             ProxyUnsupported
         )));

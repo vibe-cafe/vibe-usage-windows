@@ -9,6 +9,13 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
     /// <summary>The new panel's row when an organization policy stops Claude Code's quota read.</summary>
     internal const string PolicyBlocksReading = "组织策略关闭了 Claude Code 非必要流量 · 无法读取";
 
+    /// <summary>
+    /// The popover's second line for a proxy that cannot be followed (SOCKS4,
+    /// or one with a password): the way out. Windows only; the Mac popover
+    /// stops at the reason.
+    /// </summary>
+    internal const string ProxyRemedy = "改用 http:// 开头的代理地址（HTTP 端口或混合端口）";
+
     internal static QuotaReading Resolve(QuotaSnapshot s, bool refreshing, bool detected, ZCodeRegion region)
     {
         var reason = FailureText(s);
@@ -16,7 +23,8 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
             return new(ReadState.OrganizationPolicy, reason, "组织策略");
         if (s.LiveFailure is Failure.ProxyUnsupported or Failure.ProxyUnresolved or Failure.ProxyNotDetected
             or Failure.EgressUnconfirmed or Failure.EgressRegionUnsupported)
-            return new(ReadState.Paused, reason, "已暂停读取");
+            return new(ReadState.Paused, reason, "已暂停读取",
+                Reason: s.LiveFailure == Failure.ProxyUnsupported ? ProxyRemedy : null);
         if (s.Status != QuotaStatus.Ok && refreshing && s.EmptyReason != EmptyReason.LimitReached)
             return new(ReadState.Loading, "正在读取…");
         if (s.Provider == Provider.Cursor && s.Status is QuotaStatus.NoData or QuotaStatus.Unauthorized && s.SignIn is { } signIn)
