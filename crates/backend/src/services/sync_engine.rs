@@ -542,6 +542,12 @@ fn held_by_proxy(route: &CliRoute, reason: &SyncReason, final_line: &str) -> boo
 const SETTINGS_UNREAD: &str = "暂时无法读取上传设置";
 const REQUEST_TIMED_OUT: &str = "Request timed out";
 const CODEX_HELD: &str = "Codex 本次未上传";
+/// How the CLI's reason starts on its `✗` line when the account was changed or
+/// reset under the running sync and it stopped midway (its `config_changed`).
+const STOPPED_MIDWAY: &str = "同步期间";
+/// In the CLI's `✗` line for a proxy the environment names and it cannot follow
+/// (SOCKS4, an address it does not recognise): it sent nothing (vibe-usage#290).
+const PROXY_NOT_FOLLOWED: &str = "无法照着走";
 
 /// Markers of a request that never reached the sync server (Node's error
 /// codes and messages), read from the run's final error line only: an earlier
@@ -620,6 +626,13 @@ fn cli_exit_detail(exit_code: i32, final_line: &str, output: &str) -> String {
     if output.contains("RangeError: Invalid string length") || output.contains("node:internal/readline")
     {
         "CLI 读取本机历史记录时崩溃".into()
+    } else if let Some(start) = final_line.find(STOPPED_MIDWAY).filter(|_| final_line.contains('✗')) {
+        // The CLI's own sentence, as macOS shows it. What may follow the first
+        // one is advice about `reset`, too long for the tray tooltip.
+        final_line[start..].split('。').next().unwrap_or_default().into()
+    } else if final_line.contains('✗') && final_line.contains(PROXY_NOT_FOLLOWED) {
+        // The quota card's reason for the same proxy, and the CLI's own way out.
+        "代理无法照着走，请改用 http:// 开头的代理地址".into()
     } else if final_line.contains(SETTINGS_UNREAD) {
         "暂时读不到上传设置，未上传数据，请稍后重试".into()
     } else if final_line.contains(REQUEST_TIMED_OUT) {
@@ -1042,6 +1055,44 @@ mod tests {
             bar("file:///x/parser.js:10\nRangeError: Invalid string length\n    at JSON.stringify (<anonymous>)\nNode.js v22.23.1"),
             "同步失败: CLI 读取本机历史记录时崩溃"
         );
+    }
+
+    /// The CLI's `config_changed` lines (`src/sync.js`, vibe-usage#308), word
+    /// for word: the reason is the CLI's own, not 「退出码 1」.
+    #[test]
+    fn a_sync_stopped_by_an_account_change_says_so_in_the_clis_words() {
+        let replaced = "同步期间配置被重置或换了账号，已停止上传，剩下的由下一次同步上传";
+        assert_eq!(bar(&format!("✗ 同步未完成: {replaced}")), format!("同步失败: {replaced}"));
+        // Batches had gone up before it stopped.
+        assert_eq!(
+            bar(&format!("✗ 部分完成（已上传 12345 buckets · 678 sessions）: {replaced}")),
+            format!("同步部分完成: {replaced}")
+        );
+        assert_eq!(
+            bar("✗ 同步未完成: 同步期间上传进度被清空（运行了 reset），已停止上传，历史会重新上传"),
+            "同步失败: 同步期间上传进度被清空（运行了 reset），已停止上传，历史会重新上传"
+        );
+        assert_eq!(
+            bar("✗ 同步期间配置被重置或换了账号，本次未上传。reset 删掉的用量，重新链接原账号后下一次同步会补传；Magpie 的模型名不对时，在原账号下再运行一次同样的 reset 命令"),
+            "同步失败: 同步期间配置被重置或换了账号，本次未上传"
+        );
+        // A tool's warning with the same words is not the reason.
+        let warning = "codex: 会话文件读取失败（同步期间被 Codex 压缩、还原或归档），已保留上次同步数据";
+        assert_eq!(bar(&format!("{warning}\n✗ 同步失败: fetch failed")), "同步失败: 连不上同步服务器");
+        assert_eq!(bar(warning), "同步失败: 退出码 1");
+    }
+
+    /// The CLI's lines for a proxy it cannot follow (`src/env-proxy.js`), word
+    /// for word.
+    #[test]
+    fn a_sync_held_by_a_proxy_the_cli_cannot_follow_names_the_way_out() {
+        let rest = "本次未上传，下次自动重试；请把 HTTPS_PROXY 和 HTTP_PROXY 都设成 http:// 代理地址";
+        for cause in [
+            "设置的 SOCKS 代理无法照着走（只支持 SOCKS5，Bun 下不支持）",
+            "设置了代理但无法照着走（代理地址无法识别，或在 Bun 下没有写成完整的 HTTPS_PROXY=http://…）",
+        ] {
+            assert_eq!(bar(&format!("✗ {cause}，{rest}")), "同步失败: 代理无法照着走，请改用 http:// 开头的代理地址");
+        }
     }
 
     #[test]
