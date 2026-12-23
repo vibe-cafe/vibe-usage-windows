@@ -336,13 +336,21 @@ fn wildcard_match(pattern: &str, text: &str) -> bool {
 
 // ---------------------------------------------------------------------------
 // Live resolution (registry + WinHTTP). PAC scripts and the answers worked
-// out from them are kept together for 60 s (`pac_script::PacCache`); each
-// request, and each batch of hosts, is one `PacBatch`.
+// out from them are kept together for 60 s, on the network they were read on
+// (`pac_script::PacCache`); each request, and each batch of hosts, is one
+// `PacBatch`.
 
 /// A batch of PAC answers from the live chain: the app's read of the script,
-/// and WinHTTP on the batch's copy.
+/// and WinHTTP on the batch's copy, kept for the network the computer is on
+/// (the same addresses the egress check goes by).
 fn live_batch() -> crate::pac_script::PacBatch<'static> {
-    crate::pac_script::PacBatch::new(&crate::pac_script::PAC_CACHE, Instant::now(), &crate::pac_script::read_script, &winhttp_answer)
+    crate::pac_script::PacBatch::new(
+        &crate::pac_script::PAC_CACHE,
+        Instant::now(),
+        &crate::pac_script::read_script,
+        &winhttp_answer,
+        &crate::egress_check::network_fingerprint,
+    )
 }
 
 /// The route for `url` right now.

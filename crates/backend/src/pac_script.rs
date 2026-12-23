@@ -29,8 +29,10 @@
 //!   407) has WinHTTP read the script at its own address instead, not
 //!   rewritten, as before (option B, approved 2026-12-16).
 //! - Kept 60 s with the answers worked out from it (`PacCache`): both go
-//!   together. Read at most once per batch of route decisions, a failure
-//!   included, and once for callers that ask while a read is in flight.
+//!   together, and count only on the network they were read on
+//!   (vibe-usage-windows#134). Read at most once per batch of route
+//!   decisions, a failure included, and once for callers that ask while a
+//!   read is in flight.
 //! - Served to WinHTTP from 127.0.0.1, at a random port and name (`Served`),
 //!   one copy per batch (`PacBatch`): dropping the batch stops the listener.
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -39,7 +41,7 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -469,7 +471,8 @@ enum Found {
     Failed,
 }
 
-/// Scripts by PAC address, and the reads in flight.
+/// Scripts by network and PAC address (`PacBatch::cache_key`), and the reads
+/// in flight.
 #[derive(Default)]
 pub struct PacCache {
     scripts: Mutex<HashMap<String, Cached>>,
@@ -575,6 +578,9 @@ pub struct PacBatch<'a> {
     // WinHTTP's answer for a target from the script at a URL (the batch's
     // copy, or the PAC address itself), with the script's marks.
     evaluate: &'a dyn Fn(&str, &str, &PacMarks) -> Option<String>,
+    // The network the computer is on, asked once, when a PAC is first needed.
+    network: &'a dyn Fn() -> String,
+    on_network: OnceCell<String>,
     scripts: RefCell<HashMap<String, Found>>,
     copies: RefCell<HashMap<String, Option<Served>>>,
 }
@@ -585,15 +591,33 @@ impl<'a> PacBatch<'a> {
         now: Instant,
         read: &'a dyn Fn(&str) -> ScriptRead,
         evaluate: &'a dyn Fn(&str, &str, &PacMarks) -> Option<String>,
+        network: &'a dyn Fn() -> String,
     ) -> Self {
-        PacBatch { cache, now, read, evaluate, scripts: RefCell::default(), copies: RefCell::default() }
+        PacBatch {
+            cache,
+            now,
+            read,
+            evaluate,
+            network,
+            on_network: OnceCell::new(),
+            scripts: RefCell::default(),
+            copies: RefCell::default(),
+        }
+    }
+
+    /// The cache's key for `pac` on this network. The same address may serve
+    /// other rules on another one, and a script may look at the computer's own
+    /// address, so after a change of network nothing kept from the old one
+    /// counts, not even a read still in flight there.
+    fn cache_key(&self, pac: &str) -> String {
+        format!("{} {pac}", self.on_network.get_or_init(self.network))
     }
 
     /// The PAC's answer for `target` (`""` for direct), or `None` when it
     /// cannot be worked out.
     pub fn answer(&self, pac: &str, target: &Url) -> Option<String> {
         let key = target_key(target);
-        if let Some(answer) = self.cache.answer(pac, &key, self.now) {
+        if let Some(answer) = self.cache.answer(&self.cache_key(pac), &key, self.now) {
             return Some(answer);
         }
         let script = match self.script(pac) {
@@ -603,7 +627,7 @@ impl<'a> PacBatch<'a> {
         };
         let copy = self.copy(pac, &script)?;
         let answer = (self.evaluate)(&copy, target.as_str(), &script.marks)?;
-        self.cache.remember(pac, &script, key, answer.clone());
+        self.cache.remember(&self.cache_key(pac), &script, key, answer.clone());
         Some(answer)
     }
 
@@ -611,7 +635,7 @@ impl<'a> PacBatch<'a> {
         if let Some(known) = self.scripts.borrow().get(pac) {
             return known.clone();
         }
-        let script = self.cache.script(pac, self.now, self.read);
+        let script = self.cache.script(&self.cache_key(pac), self.now, &|_| (self.read)(pac));
         self.scripts.borrow_mut().insert(pac.to_string(), script.clone());
         script
     }
@@ -898,6 +922,10 @@ mod tests {
 
     const PAC: &str = "http://127.0.0.1:33331/proxy.pac";
 
+    fn one_network() -> String {
+        "net-a".to_string()
+    }
+
     /// An answer lives and dies with the script it came from (#208 review):
     /// replaced rules are used as soon as the script is read again, never an
     /// answer kept from the old one.
@@ -919,7 +947,7 @@ mod tests {
             Some(if body.contains("\"DIRECT\"") { String::new() } else { "127.0.0.1:7890".to_string() })
         };
         let start = Instant::now();
-        let at = |seconds: u64| PacBatch::new(&cache, start + Duration::from_secs(seconds), &read, &evaluate);
+        let at = |seconds: u64| PacBatch::new(&cache, start + Duration::from_secs(seconds), &read, &evaluate, &one_network);
         assert_eq!(at(0).answer(PAC, &target("a")).as_deref(), Some(""));
         assert_eq!(at(30).answer(PAC, &target("a")).as_deref(), Some(""));
         assert_eq!(at(59).answer(PAC, &target("b")).as_deref(), Some(""));
@@ -929,6 +957,49 @@ mod tests {
         assert_eq!(at(61).answer(PAC, &target("b")).as_deref(), Some("127.0.0.1:7890"));
         assert_eq!(at(61).answer(PAC, &target("a")).as_deref(), Some("127.0.0.1:7890"));
         assert_eq!(reads.load(SeqCst), 2);
+    }
+
+    /// vibe-usage-windows#134: a script and its answers count only on the
+    /// network they came from. A batch asks for the network once; one that
+    /// began on the old network leaves nothing for the new one.
+    #[test]
+    fn a_change_of_network_reads_the_script_again() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+        let cache = PacCache::default();
+        // The rules of the network the computer is on, by the same address.
+        let network = Mutex::new("home");
+        let (reads, asked) = (AtomicUsize::new(0), AtomicUsize::new(0));
+        let read = |pac: &str| {
+            assert_eq!(pac, PAC);
+            reads.fetch_add(1, SeqCst);
+            let rule = if *network.lock().unwrap() == "home" { "DIRECT" } else { "PROXY 127.0.0.1:7890" };
+            ScriptRead::Script(format!("function FindProxyForURL(u, h) {{ return \"{rule}\"; }}"))
+        };
+        let evaluate = |copy: &str, _: &str, _: &PacMarks| {
+            let copy = Url::parse(copy).ok()?;
+            let body = get(copy.port()?, copy.path()).ok()?;
+            Some(if body.contains("\"DIRECT\"") { String::new() } else { "127.0.0.1:7890".to_string() })
+        };
+        let on = || {
+            asked.fetch_add(1, SeqCst);
+            network.lock().unwrap().to_string()
+        };
+        let start = Instant::now();
+        let at = |seconds: u64| PacBatch::new(&cache, start + Duration::from_secs(seconds), &read, &evaluate, &on);
+        let home = at(0);
+        assert_eq!(asked.load(SeqCst), 0, "not asked before a PAC is needed");
+        assert_eq!(home.answer(PAC, &target("a")).as_deref(), Some(""));
+        assert_eq!(home.answer(PAC, &target("b")).as_deref(), Some(""));
+        assert_eq!((reads.load(SeqCst), asked.load(SeqCst)), (1, 1));
+        // Another network, well within the 60 s.
+        *network.lock().unwrap() = "office";
+        assert_eq!(at(5).answer(PAC, &target("a")).as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(reads.load(SeqCst), 2);
+        // The batch from home still has its own script; what it works out now
+        // is not the office's answer.
+        assert_eq!(home.answer(PAC, &target("c")).as_deref(), Some(""));
+        assert_eq!(at(6).answer(PAC, &target("c")).as_deref(), Some("127.0.0.1:7890"));
+        assert_eq!(reads.load(SeqCst), 2, "the office's own script is reused as before");
     }
 
     /// A read that fails is shared by every host of the batch, and the next
@@ -943,12 +1014,12 @@ mod tests {
             ScriptRead::Failed
         };
         let evaluate = |_: &str, _: &str, _: &PacMarks| -> Option<String> { panic!("no script to evaluate") };
-        let batch = PacBatch::new(&cache, Instant::now(), &read, &evaluate);
+        let batch = PacBatch::new(&cache, Instant::now(), &read, &evaluate, &one_network);
         for host in ["a", "b", "c", "d", "e"] {
             assert_eq!(batch.answer(PAC, &target(host)), None);
         }
         assert_eq!(reads.load(SeqCst), 1);
-        assert_eq!(PacBatch::new(&cache, Instant::now(), &read, &evaluate).answer(PAC, &target("a")), None);
+        assert_eq!(PacBatch::new(&cache, Instant::now(), &read, &evaluate, &one_network).answer(PAC, &target("a")), None);
         assert_eq!(reads.load(SeqCst), 2);
     }
 
@@ -1003,7 +1074,7 @@ mod tests {
             copies.lock().unwrap().push(copy.to_string());
             None
         };
-        let batch = PacBatch::new(&cache, Instant::now(), &read, &evaluate);
+        let batch = PacBatch::new(&cache, Instant::now(), &read, &evaluate, &one_network);
         for host in ["a", "b", "c"] {
             assert_eq!(batch.answer(PAC, &target(host)), None);
         }
@@ -1014,7 +1085,7 @@ mod tests {
         assert!(get(copy.port().unwrap(), copy.path()).unwrap().contains("\"SOCKS a:1\""));
         drop(batch);
         assert!(get(copy.port().unwrap(), copy.path()).is_err(), "closed with the batch");
-        assert_eq!(PacBatch::new(&cache, Instant::now(), &read, &evaluate).answer(PAC, &target("a")), None);
+        assert_eq!(PacBatch::new(&cache, Instant::now(), &read, &evaluate, &one_network).answer(PAC, &target("a")), None);
         assert_ne!(copies.lock().unwrap().last(), Some(&first[0]));
     }
 
@@ -1036,7 +1107,7 @@ mod tests {
             asked.lock().unwrap().push((url.to_string(), target.to_string(), marks.clone()));
             Some("127.0.0.1:7890".to_string())
         };
-        let batch = PacBatch::new(&cache, Instant::now(), &read, &evaluate);
+        let batch = PacBatch::new(&cache, Instant::now(), &read, &evaluate, &one_network);
         assert_eq!(batch.answer(PAC, &target("a")).as_deref(), Some("127.0.0.1:7890"));
         assert_eq!(batch.answer(PAC, &target("b")).as_deref(), Some("127.0.0.1:7890"));
         assert_eq!(reads.load(SeqCst), 1);
@@ -1049,7 +1120,7 @@ mod tests {
         );
         assert!(batch.copies.borrow().is_empty(), "no rewritten copy");
         drop(batch);
-        PacBatch::new(&cache, Instant::now(), &read, &evaluate).answer(PAC, &target("a"));
+        PacBatch::new(&cache, Instant::now(), &read, &evaluate, &one_network).answer(PAC, &target("a"));
         assert_eq!(reads.load(SeqCst), 2);
     }
 
@@ -1095,8 +1166,8 @@ mod tests {
             copies.lock().unwrap().push(Url::parse(copy).unwrap());
             None
         };
-        let first = PacBatch::new(&cache, Instant::now(), &read, &evaluate);
-        let second = PacBatch::new(&cache, Instant::now(), &read, &evaluate);
+        let first = PacBatch::new(&cache, Instant::now(), &read, &evaluate, &one_network);
+        let second = PacBatch::new(&cache, Instant::now(), &read, &evaluate, &one_network);
         first.answer(PAC, &target("a"));
         second.answer(PAC, &target("a"));
         let (one, two) = {
