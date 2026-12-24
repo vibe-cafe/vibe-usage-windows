@@ -28,7 +28,8 @@ $logDir = Join-Path $OutDir "logs-$set-$Tag"
 $lightNames = @{
     'general' = '通用'; 'appearance-picker' = '外观-皮肤关闭'; 'appearance-picker-classic' = '外观-皮肤关闭选了经典'
     'quotas' = '订阅配额'; 'quotas-status' = '订阅配额-各种状态'
-    'quotas-cursor' = '订阅配额-展开Cursor'; 'quotas-menu' = '订阅配额-下拉菜单'; 'sync' = '数据同步'; 'sync-error' = '数据同步-出错'
+    'quotas-cursor' = '订阅配额-展开Cursor'; 'quotas-menu' = '订阅配额-下拉菜单'
+    'sources' = '用量来源'; 'sources-feedback' = '用量来源-正在收集反馈'; 'sync' = '数据同步'; 'sync-error' = '数据同步-出错'
     'directories-roots' = '数据目录'; 'about' = '关于'
 }
 # Dark states the Mac renders under another name (renderEveryPageInBothStyles): the picker with

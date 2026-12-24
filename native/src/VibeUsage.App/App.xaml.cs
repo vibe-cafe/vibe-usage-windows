@@ -244,8 +244,8 @@ public partial class ShellApp : Application
 
     /// <summary>
     /// Shows Settings at the entry point's page. Opening it reads nothing
-    /// over the network: the pages read local state, and only 订阅配额 and
-    /// 数据目录 start the CLI when they are shown (see <see cref="SettingsModel"/>).
+    /// over the network: the pages read local state, and only 订阅配额,
+    /// 用量来源 and 数据目录 start the CLI when they are shown (see <see cref="SettingsModel"/>).
     /// </summary>
     private void OpenSettings(SettingsDestination destination, double? height = null)
     {
@@ -276,6 +276,12 @@ public partial class ShellApp : Application
         settings.ShowInFront(destination, scene.Height);
         if (scene.Relinking) settingsModel.StartRelink();
         if (scene.Copied) settings.CollectDiagnosticsForScene();
+        if (scene.Sources == "rediscovering") settingsModel.RedetectSources();
+        if (scene.Sources == "feedback")
+        {
+            settingsModel.FeedbackLimit = Timeout.InfiniteTimeSpan;
+            settingsModel.OpenSourceFeedback();
+        }
     }
 
     /// <summary>

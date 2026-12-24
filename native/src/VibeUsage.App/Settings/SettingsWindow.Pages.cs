@@ -219,14 +219,7 @@ internal sealed partial class SettingsWindow
     private FrameworkElement PathLine(RootSource source, string path)
     {
         const double width = CardInner - 22 - 8 - 22 - 16;
-        var (family, weight) = Theme.Font(Face.Mono, Wt.Regular);
-        double Measure(string s)
-        {
-            var probe = new TextBlock { Text = s, FontFamily = family, FontWeight = weight, FontSize = 11, IsTextScaleFactorEnabled = false };
-            probe.Measure(new Windows.Foundation.Size(double.PositiveInfinity, double.PositiveInfinity));
-            return probe.DesiredSize.Width;
-        }
-        var text = Theme.T(SettingsRules.MiddleTruncate(path, width, Measure), 11, Face.Mono, Wt.Regular, Theme.Text);
+        var text = Theme.T(CutInMiddle(path, width, 11, Face.Mono, Wt.Regular), 11, Face.Mono, Wt.Regular, Theme.Text);
         var field = new Grid { Height = 24 };
         field.Children.Add(new Border { CornerRadius = new CornerRadius(6), Background = Inset });
         var line = TextLine(text, (11, Face.Mono));

@@ -3,7 +3,7 @@
 use crate::services::api_client::UsageQuery;
 use crate::services::{
     auto_launch, cursor_login, device_link, rate_limits, scheduler, sync_engine, test_diagnostics,
-    updater, zcode_credentials,
+    updater, usage_sources, zcode_credentials,
 };
 use crate::state::{
     AppCtx, AppSettings, RecentUsageMetric, SyncState, UpdateChannel, UpdateInfo, UpdatePreferences,
@@ -497,6 +497,20 @@ pub fn reset_config(app: Backend) -> Result<(), String> {
     drop(generation);
     let _ = app.emit("sync-state", get_sync_state(app.clone()));
     Ok(())
+}
+
+// -- Usage sources ------------------------------------------------------------
+
+pub async fn discover_usage_sources(app: Backend) -> usage_sources::Discovery {
+    usage_sources::discover(&app).await
+}
+
+pub fn cancel_usage_sources(app: Backend) {
+    usage_sources::cancel(&app);
+}
+
+pub async fn get_usage_feedback_facts(app: Backend) -> usage_sources::Facts {
+    usage_sources::facts(&app).await
 }
 
 // -- Shell / windows ---------------------------------------------------------------

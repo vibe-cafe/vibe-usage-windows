@@ -54,6 +54,18 @@ internal sealed partial class SettingsWindow
 
     private static Grid Caption(string text, Brush? brush = null) => TextLine(Theme.T(text, 11, Face.Text, Wt.Regular, brush ?? Theme.Secondary), (11, Face.Text));
 
+    /// <summary>The text in one line of <paramref name="width"/>, cut in the middle when it is longer.</summary>
+    private static string CutInMiddle(string text, double width, double size, Face face, Wt weight)
+    {
+        var (family, fontWeight) = Theme.Font(face, weight);
+        return SettingsRules.MiddleTruncate(text, width, s =>
+        {
+            var probe = new TextBlock { Text = s, FontFamily = family, FontWeight = fontWeight, FontSize = size, IsTextScaleFactorEnabled = false };
+            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            return probe.DesiredSize.Width;
+        });
+    }
+
     /// <summary>A line that may wrap (errors, the Cursor waiting text).</summary>
     private static TextBlock Wrapping(string text, double size, Brush brush, double lineSpacing = 0)
     {
@@ -277,11 +289,21 @@ internal sealed partial class SettingsWindow
     /// footer, so it stays quieter than the title. It lights under the pointer.
     /// </summary>
     /// <param name="icon">Drawn in the secondary colour, like the words at rest.</param>
-    private Button HeaderAction(string title, string key, Action click, Canvas icon, string tooltip)
+    /// <param name="busy">A spinner takes the icon's place; nothing moves.</param>
+    private Button HeaderAction(string title, string key, Action click, Canvas icon, string tooltip, bool enabled = true, bool busy = false)
     {
         var words = Theme.T(title, 11, Face.Text, Wt.Regular, Theme.Secondary);
         var inside = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
-        inside.Children.Add(icon);
+        var slot = new Grid { VerticalAlignment = VerticalAlignment.Center };
+        slot.Children.Add(icon);
+        if (busy)
+        {
+            icon.Opacity = 0;
+            var spin = Icons.Spinner(12);
+            spin.HorizontalAlignment = HorizontalAlignment.Center;
+            slot.Children.Add(spin);
+        }
+        inside.Children.Add(slot);
         // The title's line box, so both sit on one baseline.
         inside.Children.Add(TextLine(words, (13, Face.Text), (11, Face.Mono)));
         var target = new Grid { Height = 24, Padding = new Thickness(4, 0, 4, 0), Background = Theme.Transparent };
@@ -295,6 +317,10 @@ internal sealed partial class SettingsWindow
         b.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => target.Opacity = 0.6), true);
         b.AddHandler(UIElement.PointerReleasedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler((_, _) => target.Opacity = 1), true);
         b.PointerExited += (_, _) => target.Opacity = 1;
+        b.IsEnabled = enabled;
+        b.Opacity = enabled ? 1 : 0.45;
+        // The button that was just pressed keeps the keyboard while it works.
+        b.AllowFocusWhenDisabled = true;
         return b;
     }
 

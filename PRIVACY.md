@@ -1,6 +1,6 @@
 # 隐私政策：Vibe Usage for Windows
 
-最后更新：2026-12-09
+最后更新：2026-12-23
 
 本文说明 Vibe Usage Windows 版（下称「App」），以及它在你电脑上运行的命令行组件 `@vibe-cafe/vibe-usage`（下称「CLI」），会读取什么、保存什么、把什么发到哪里。本文按代码的实际行为编写；代码改变时会同步更新，历史版本见本仓库的提交记录。
 
@@ -17,7 +17,7 @@
 | 什么时候 | 发给谁 | 发送的内容 |
 |---|---|---|
 | App 启动、自动检查结束 24 小时后，或手动点「检查更新」 | GitHub 和附件分发服务器 | 每次只取所选通道的清单，稳定版读 `https://github.com/vibe-cafe/vibe-usage-windows/releases/latest/download/latest.json`，预览版读 `https://github.com/vibe-cafe/vibe-usage-windows/releases/latest/download/preview.json`。点「发现更新」或「安装更新」才下载并校验安装包。 |
-| 需要运行 CLI 时（同步，或读取 Kimi Code、ZCode、Grok、OpenCode Go、Cursor、Antigravity / AGY 的配额） | npm 官方源（`registry.npmjs.org`，或 `~/.npmrc` 指定的镜像） | 查询 `@vibe-cafe/vibe-usage` 的最新版本，下载、校验后缓存在本机。走你的代理：HTTP 代理照常；代理只有 SOCKS5 时，启动器自己经 SOCKS5 代理连过去（主机名交给代理解析，本机不查），代理连不上、握手失败或超时都不会改走直连，而是改用本机缓存；跟不了的代理（比如 SOCKS4）不发请求。不带任何账号。连不上时改用本机缓存。 |
+| 需要运行 CLI 时（同步，或读取 Kimi Code、ZCode、Grok、OpenCode Go、Cursor、Antigravity / AGY 的配额，或打开设置的「用量来源」） | npm 官方源（`registry.npmjs.org`，或 `~/.npmrc` 指定的镜像） | 查询 `@vibe-cafe/vibe-usage` 的最新版本，下载、校验后缓存在本机。走你的代理：HTTP 代理照常；代理只有 SOCKS5 时，启动器自己经 SOCKS5 代理连过去（主机名交给代理解析，本机不查），代理连不上、握手失败或超时都不会改走直连，而是改用本机缓存；跟不了的代理（比如 SOCKS4）不发请求。不带任何账号。连不上时改用本机缓存。 |
 | 安装 Tauri 版（0.7.11 及更早，以及回退包）时，仅在电脑缺少 WebView2 时 | 微软 | 安装程序下载微软的 WebView2 引导程序。原生版（0.8.0 起）不用 WebView2，安装程序不联网。 |
 | 订阅配额卡开启时 | 见下文 | 用你本机已有的登录信息查询额度。 |
 | 开机自启、系统设了代理、有同步或配额要读时 | 系统代理设置里的 PAC 地址和代理端口 | 同步、读取配额和面板读取 Vibe 用量之前（更新检查不等），每 2 秒读一次系统代理设置（会读 PAC 文件，见下一行），并试连代理端口，确认代理已就绪，最多 2 分钟。试连只建立连接，不发送任何数据，不带任何账号。系统没设代理时不等。 |
@@ -49,6 +49,8 @@
 - **保存**：存在 Windows 凭据管理器里 Vibe Usage 自己的一条（名称以 `ai.vibecafe.vibe-usage.windows/cursor/login` 开头，内容长时分成两三条），同一个 Windows 用户下的程序都能读到，这是 Windows 本身的限制。每次同步或查额度时，App 通过标准输入交给 CLI，不放进命令行参数和环境变量，CLI 只在内存里用。登录和续期命令的输出不写进日志和诊断。它只发给 Cursor，不上传到 VibeCafé 服务器。App 不读 Cursor 自己保存的任何登录信息。
 - **检查 CLI 支不支持**：Windows 原生版进入设置的「订阅配额」页时，按现有缓存规则在本机运行 CLI 的帮助命令，确认支持 Cursor 登录才显示「登录」。旧版在打开设置时检测。运行帮助命令时，启动器会查一次 npm 上的最新版本。
 - **退出和撤销**：在设置里点「退出」，会删掉本机保存的这份登录，之后不再发带它的请求；下次读取时，CLI 按上面「Cursor」一条的顺序找登录。Cursor 没有公开的注销接口，Cursor 官网上的这条登录会留到自然过期（最多约 60 天）。你可以在 cursor.com 设置的 Sessions 里撤销：它显示为「Desktop App」，每续期一次多一条，按时间认，别撤正在用的 Cursor 编辑器那条；撤销最多 10 分钟生效。撤销后，Vibe Usage 下次读取时显示「登录已失效」。
+
+**用量来源。** Windows 原生版打开设置的「用量来源」页时，在本机运行一次 CLI，看各工具的数据目录或数据库在不在，列出名称和有没有检测到。之后点「重新检测」，或者增删扫描目录、重新链接、重置配置时再查一次；不打开这一页就不查。检测本身不联网，不读对话、用量和登录信息，结果只留在内存里。启动器照上表的 npm 一行，先查一次 CLI 的最新版本。
 
 ## 2. 登录之后，上传什么
 
@@ -110,6 +112,8 @@
 
 设置「关于」里的「复制诊断信息」，只在你点击时才收集，结果复制到剪贴板，由你自己决定发给谁，App 不会自动上传。收集时，CLI 会测试一次能不能连上 VibeCafé 服务器和 npm 官方源。报告只含固定字段和错误代码，不含路径、Key、对话内容和任何原文，详见 [docs/DIAGNOSTICS.md](docs/DIAGNOSTICS.md)。
 
+设置「用量来源」里的「反馈问题」，点了才用默认浏览器打开 GitHub 的新建 Issue 页面，标题和正文已填好。App 自己不发请求；填好的内容写在网址里，浏览器打开时发给 GitHub，走浏览器自己的代理设置，你检查后自己提交才会公开。填进去的诊断信息只有：App、Windows、运行环境和 CLI 的版本，最近一次同步的结果，检测到的和最近同步记录里的来源的固定名称（ID），以及出问题的来源的固定代码和次数。不含路径、用户名、计算机名、账号、Key、代理地址和用量数字。
+
 ## 6. 你可以怎么控制
 
 - **不想上传**：不要登录。已经登录的，在设置里点「重置配置」，会删除本机的 API Key 和上传记录，并停止自动同步；本机的设备名和模型归属起点会留在 `config.json`，下次链接时沿用。因为 App 和 CLI 共用登录配置，这样做也会让这台电脑上的 CLI 退出登录。
@@ -163,5 +167,6 @@ The production app uses `https://vibefriends.com` for device linking and usage d
 - **Stored locally:** `%USERPROFILE%\.vibe-usage\` (shared with the CLI: API key in plain text, server address, computer name, extra scan folders; `state.json` with an index of uploaded records keyed by plain-text tool, model, project name, computer name and time slot plus content hashes, the server address and API key fingerprint, a masked Cursor account label and sync progress; CLI cache and other caches), `%APPDATA%\ai.vibecafe.vibe-usage.windows\` (settings, last 10 sync summaries, and interface preferences: panel style, appearance, main window size), `%LOCALAPPDATA%\ai.vibecafe.vibe-usage.windows\logs\` (CLI output log, capped at 512 KB), `%LOCALAPPDATA%\ai.vibecafe.vibe-usage.windows\codex-rate-limits.json` (the last good Codex quota snapshot with a hash of account and endpoint, no tokens, kept at most 7 days), and Windows Credential Manager (ZCode keys and the separate Cursor sign-in only).
 - Native updates default to stable. Settings → About → 自动检查更新 turns off startup and 24-hour checks. Manual checks remain available. Switching channels is local. GitHub and its asset hosts can see the egress IP, client version and requested file name. Update requests carry no credentials or cookies.
 - **Controls:** don't sign in, or use 「重置配置」 (reset configuration), which removes the API key and stops syncing, and also signs out the CLI on this computer; turn off individual quota cards; keep project-name upload off (the default); turn off leaderboard display and the profile heatmap on the website. To clear uploaded data, first stop syncing on every device, then use 「清空全部云端数据」 (clear all cloud data) on the website's Vibe Usage settings page; it deletes all usage and session records of the account and cannot be undone. The CLI's `reset` command deletes cloud data and then re-uploads from local logs, so it is not suitable for permanently clearing cloud data. Uninstall from Windows Settings; the shared `%USERPROFILE%\.vibe-usage\` folder is kept and can be deleted manually.
+- **Usage sources (native app):** opening Settings → 用量来源 runs the CLI once on this computer to see which tools' data folders or databases exist; it makes no request itself and reads no conversations, usage or sign-ins (the launcher first checks npm for the latest CLI, as always). 「反馈问题」 (report a problem) opens GitHub's new-issue page in your browser with the form filled in; the filled-in text is part of the address, so GitHub receives it when the page opens, and it becomes public only when you submit it. It contains versions, the last sync result, the ids of the sources found or in recent sync records, and fixed error codes with counts: no paths, user or computer names, accounts, keys, proxy addresses or usage numbers.
 - **Third-party privacy policies:** listed in section 7 above.
 - **Contact:** open an issue in this repository.

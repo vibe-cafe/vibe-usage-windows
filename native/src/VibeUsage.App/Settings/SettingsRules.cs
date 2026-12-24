@@ -10,11 +10,12 @@ using D = VibeUsage.Display;
 namespace VibeUsage.App.Settings;
 
 /// <summary>
-/// The six sidebar pages, in the Mac's order (<c>SettingsPage</c>: the
+/// The seven sidebar pages, in the Mac's order (<c>SettingsPage</c>: the
 /// maintainer's 2026-11-19 「常规、订阅配额、数据同步、数据目录（高级）、关于」,
-/// 常规 later renamed 通用, and 外观 after it since 0.10.0).
+/// 常规 later renamed 通用, 外观 after it since 0.10.0, and 用量来源 after
+/// 订阅配额 since 0.10.3).
 /// </summary>
-public enum SettingsPage { General, Appearance, Quotas, Sync, Directories, About }
+public enum SettingsPage { General, Appearance, Quotas, Sources, Sync, Directories, About }
 
 /// <summary>
 /// Where an entry point wants the window to land (Mac <c>SettingsDestination</c>).
@@ -58,13 +59,14 @@ public sealed record SyncLine(StatusKind? Kind, string Text, bool Spinning = fal
 /// </summary>
 public static class SettingsRules
 {
-    public static readonly SettingsPage[] Pages = [SettingsPage.General, SettingsPage.Appearance, SettingsPage.Quotas, SettingsPage.Sync, SettingsPage.Directories, SettingsPage.About];
+    public static readonly SettingsPage[] Pages = [SettingsPage.General, SettingsPage.Appearance, SettingsPage.Quotas, SettingsPage.Sources, SettingsPage.Sync, SettingsPage.Directories, SettingsPage.About];
 
     public static string Title(SettingsPage page) => page switch
     {
         SettingsPage.General => "通用",
         SettingsPage.Appearance => "外观",
         SettingsPage.Quotas => "订阅配额",
+        SettingsPage.Sources => "用量来源",
         SettingsPage.Sync => "数据同步",
         SettingsPage.Directories => "数据目录",
         _ => "关于",
@@ -76,6 +78,7 @@ public static class SettingsRules
         SettingsPage.General => "general",
         SettingsPage.Appearance => "appearance",
         SettingsPage.Quotas => "quotas",
+        SettingsPage.Sources => "sources",
         SettingsPage.Sync => "sync",
         SettingsPage.Directories => "directories",
         _ => "about",

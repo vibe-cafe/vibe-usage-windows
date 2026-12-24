@@ -204,7 +204,7 @@ public class SettingsRulesTests
     [Fact]
     public void PagesHaveTheMacOrderAndNames()
     {
-        Assert.Equal(["通用", "外观", "订阅配额", "数据同步", "数据目录", "关于"], SettingsRules.Pages.Select(SettingsRules.Title));
+        Assert.Equal(["通用", "外观", "订阅配额", "用量来源", "数据同步", "数据目录", "关于"], SettingsRules.Pages.Select(SettingsRules.Title));
         foreach (var p in SettingsRules.Pages) Assert.Equal(p, SettingsRules.ParsePage(SettingsRules.Key(p)));
         Assert.Null(SettingsRules.ParsePage("nope"));
     }
@@ -239,7 +239,7 @@ public class SettingsModelTests
         "get_launch_at_login", "get_sync_history", "get_update_info", "get_zcode_credential_status", "get_cursor_login",
     ];
 
-    private static (AppModel App, SettingsModel Settings, ConcurrentQueue<string> Sent) Start(string? scene = null,
+    internal static (AppModel App, SettingsModel Settings, ConcurrentQueue<string> Sent) Start(string? scene = null,
         SynchronizationContext? eventContext = null)
     {
         ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
@@ -259,7 +259,7 @@ public class SettingsModelTests
         return (app, settings, sent);
     }
 
-    private static void WaitFor(Func<bool> done)
+    internal static void WaitFor(Func<bool> done)
     {
         for (int i = 0; i < 300 && !done(); i++) Thread.Sleep(10);
         Assert.True(done());

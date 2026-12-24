@@ -453,7 +453,6 @@ fn collect_local(app: &Backend) -> DiagnosticsReport {
     let system_names = registry::environment_names(registry::Scope::System);
     let system_proxy = crate::process_utils::system_proxy_url();
     let app_has = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
-    let (windows_build, display_version) = registry::windows_version();
 
     DiagnosticsReport {
         schema_version: SCHEMA_VERSION,
@@ -469,20 +468,8 @@ fn collect_local(app: &Backend) -> DiagnosticsReport {
                 BuildKind::Release
             },
         },
-        system: SystemInfo {
-            windows_release: windows_build.map(windows_release),
-            display_version: display_version.and_then(|value| short_token(&value)),
-            build: windows_build,
-            architecture: std::env::consts::ARCH,
-        },
-        runtime: sync_engine::detect_runtime(app).map(|runtime| RuntimeInfo {
-            kind: match runtime.kind {
-                RuntimeKind::BundledNode => RuntimeName::BundledNode,
-                RuntimeKind::Node => RuntimeName::SystemNode,
-                RuntimeKind::Bun => RuntimeName::Bun,
-            },
-            version: sync_engine::runtime_version(&runtime),
-        }),
+        system: system_info(),
+        runtime: runtime_info(app),
         cli: CliInfo {
             launcher_present: sync_engine::cli_entry(app).is_some(),
             cached_version: cached_cli_version(&config_dir.join("cli-cache")),
@@ -527,6 +514,28 @@ fn collect_local(app: &Backend) -> DiagnosticsReport {
         },
         doctor: None,
     }
+}
+
+pub(crate) fn system_info() -> SystemInfo {
+    let (build, display_version) = registry::windows_version();
+    SystemInfo {
+        windows_release: build.map(windows_release),
+        display_version: display_version.and_then(|value| short_token(&value)),
+        build,
+        architecture: std::env::consts::ARCH,
+    }
+}
+
+/// Runs `node -v`, so call it off the async threads.
+pub(crate) fn runtime_info(app: &Backend) -> Option<RuntimeInfo> {
+    sync_engine::detect_runtime(app).map(|runtime| RuntimeInfo {
+        kind: match runtime.kind {
+            RuntimeKind::BundledNode => RuntimeName::BundledNode,
+            RuntimeKind::Node => RuntimeName::SystemNode,
+            RuntimeKind::Bun => RuntimeName::Bun,
+        },
+        version: sync_engine::runtime_version(&runtime),
+    })
 }
 
 fn now_ms() -> u64 {

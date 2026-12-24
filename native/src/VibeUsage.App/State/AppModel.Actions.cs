@@ -17,6 +17,8 @@ internal sealed partial class AppModel
     public bool Linking => linkAttempt != null;
     public string? LinkCode { get; private set; }
     public string? LinkError { get; private set; }
+    /// <summary>A link succeeded, from either window, and the account was read again.</summary>
+    public event Action? Linked;
 
     public async Task StartLinkAsync()
     {
@@ -59,6 +61,7 @@ internal sealed partial class AppModel
         if (disposed) return;
         if (linkAttempt == attempt) EndLink(null);
         else NotifyChanged(); // cancelled meanwhile: the account may still have changed
+        Linked?.Invoke();
         if (IsConfigured) ReadUsage(SelectionRead());
     }
 
