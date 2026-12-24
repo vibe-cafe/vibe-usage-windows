@@ -124,6 +124,11 @@ commands! {
         |_fixture| ();
     remove_extra_root(source: "source", path: "path") => |app| c::remove_extra_root(app, source, path).await?,
         |_fixture| ();
+    discover_usage_sources() => |app| c::discover_usage_sources(app).await,
+        |_fixture| c::wire_fixtures::source_discovery();
+    cancel_usage_sources() => |app| c::cancel_usage_sources(app);
+    get_usage_feedback_facts() => |app| c::get_usage_feedback_facts(app).await,
+        |_fixture| c::wire_fixtures::feedback_facts();
     reset_config() => |app| c::reset_config(app)?;
     open_external(url: "url") => |_app| c::open_external(url)?,
         |_fixture| ();

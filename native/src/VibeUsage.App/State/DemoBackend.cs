@@ -79,7 +79,7 @@ internal sealed class DemoData
     private string? selectedTab;
     private UsageQuery? firstUsageRead;
     private JsonElement? cachedUsage;
-    private int linkStarts, installStarts, refreshesDone, usageResyncs;
+    private int linkStarts, installStarts, refreshesDone, usageResyncs, sourceRuns;
     private bool autoSyncStarted;
     /// <summary>136j-land: the account read after the success is answered 1.5 s late.</summary>
     private bool slowAccount;
@@ -163,6 +163,10 @@ internal sealed class DemoData
                     break;
             }
         }
+        // 用量来源's states that wait for the CLI or for the computer's facts stay as they are for the screenshot.
+        if (name == "discover_usage_sources" && (settingsScene?.Sources == "detecting" || settingsScene?.Sources == "rediscovering" && ++sourceRuns > 1)
+            || name == "get_usage_feedback_facts" && settingsScene?.Sources == "feedback")
+            return new TaskCompletionSource<JsonElement>().Task;
         if (name == "install_update" && scene.Id == "136b")
             return ++installStarts == 1
                 ? Task.FromException<JsonElement>(new BackendException(new("backend", "安装包校验失败")))
@@ -624,6 +628,10 @@ internal sealed class DemoData
                     else if (name == "remove_extra_root") list.Remove(path);
                 }
                 return Element(null);
+            case "discover_usage_sources":
+                return Element(settingsScene?.Sources == "outdated"
+                    ? new JsonObject { ["kind"] = "failed", ["error"] = "Unknown command: source" }
+                    : new JsonObject { ["kind"] = "ok", ["output"] = DemoSettings.SourceList });
             case "start_device_link":
                 return Element(new JsonObject { ["userCode"] = "WDJB-MJHT" });
             case "reset_config":

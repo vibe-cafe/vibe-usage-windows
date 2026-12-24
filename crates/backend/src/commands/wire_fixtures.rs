@@ -50,3 +50,28 @@ pub fn login(waiting: bool) -> cursor_login::LoginStatus {
         error: None,
     }
 }
+
+pub fn source_discovery() -> usage_sources::Discovery {
+    usage_sources::Discovery::Ok {
+        output: r#"{"schemaVersion":1,"sources":[]}"#.into(),
+    }
+}
+
+pub fn feedback_facts() -> usage_sources::Facts {
+    use crate::services::diagnostics::{RuntimeInfo, RuntimeName, SystemInfo};
+    usage_sources::Facts {
+        app_build: Some("321".into()),
+        system: SystemInfo {
+            windows_release: Some(11),
+            display_version: Some("25H2".into()),
+            build: Some(26200),
+            architecture: "x86_64",
+        },
+        runtime: usage_sources::RuntimeReading::Found(RuntimeInfo {
+            kind: RuntimeName::BundledNode,
+            version: Some("22.23.1".into()),
+        }),
+        cached_cli_version: Some("0.15.22".into()),
+        cli_sync_history: Some(r#"{"schemaVersion":1,"entries":[]}"#.into()),
+    }
+}

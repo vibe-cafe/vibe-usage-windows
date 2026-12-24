@@ -44,7 +44,7 @@
 | `BarChartView` | `components/TrendChart.tsx`（自绘 div 堆叠条） |
 | `DistributionChartsView` | `components/DistributionGrid.tsx`（自绘 SVG donut） |
 | 长名字 `.truncationMode(.middle)` + `.help()`（分布图例/筛选选项，同前缀项目名区分信息在尾部） | `components/MiddleTruncateLabel.tsx`（head 截断 + tail 6 字符不收缩 + `title` 悬浮全名；两段都 `whitespace-pre`，否则拆分处的空格会被 flex 子元素吞掉，显示成「Gemini 4Carbon」） |
-| `SettingsView`（NSWindow 700×460，宽度固定、可以拉高，深色，左侧边栏六页：通用 / 外观 / 订阅配额 / 数据同步 / 数据目录（高级）/ 关于） | `SettingsApp`（独立 WebView 窗口，默认 460×620、可调整；仍是改版前的单页竖排：数据同步 → 订阅配额 → 隐私保护 → 常规 → 数据目录（高级）→ 测试诊断（仅测试构建）→ 关于 → 危险操作。Tauri 版冻结，不跟进；原生外壳的六页见「原生外壳」一节） |
+| `SettingsView`（NSWindow 700×460，宽度固定、可以拉高，深色，左侧边栏七页：通用 / 外观 / 订阅配额 / 用量来源 / 数据同步 / 数据目录（高级）/ 关于） | `SettingsApp`（独立 WebView 窗口，默认 460×620、可调整；仍是改版前的单页竖排：数据同步 → 订阅配额 → 隐私保护 → 常规 → 数据目录（高级）→ 测试诊断（仅测试构建）→ 关于 → 危险操作。Tauri 版冻结，不跟进；原生外壳的七页见「原生外壳」一节） |
 | `SettingsQuotaStatus.status` / `AppState.quotaWarningSnapshot` | `SettingsApp` + `lib/quotaProducts.ts:quotaProductStatusText`。启用且刷新结束后显示读取原因短词。有数但暂停时也显示「已暂停」。设置窗口只读面板内存快照，监听 `rate-limits-updated`。ZCode 行保留按区域的 Key 配置状态。 |
 | `AppState`（面板和设置共用一份内存状态） | `state/AppStateContext.tsx` + Rust `AppCtx`。面板和设置是两个 WebView，各存一份设置，靠 `settings-updated` 事件跟上对方；设置窗口改开关时在最新那份上改，不会把面板刚拖好的图标顺序冲掉（#53） |
 | `APIClient` | `services/api_client.rs` |
@@ -158,7 +158,7 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 | `ModernRecentUsage`、`RecentUsageStrip`（近期消耗：费用、Token、缓存、活跃四个数字并排，一位小数，四个同一字号在 30 到 20 之间一起缩；点哪个画哪个，再点切单位；整行宽的曲线，峰值标签跟着峰顶，不画虚线和竖线；悬停、读取中灰块、换周期变淡、「—」、「暂无数据」）、`ModernUsageFilters`（标题行的订阅胶囊和条件胶囊、筛选菜单、自定义日期）、`ModernDetailsToggleRow`、`ModernDisclosureBox`、`ModernDetailsCards`（曲线下面「› 详情」一行，展开后是嵌进卡片的盒子：第一行 AI 工时，下面模型分布、Token 构成、终端分布、工具分布 2×2；一个 Token / 费用 总开关在「› 详情」行右边，本次运行内记住；72 刻度环、「其余 N 个」列表；Token 数每个按自己的量级写，和环心同一写法：K / M / B，三位有效数字，不到一千写整数，1.22B 的卡里写 1.20B、12.2M、5.50M、40.0K，vibe-usage-app#307；数值除以环心和右边的整数百分比通常差 1 个百分点左右，几处舍入碰在一起时略多；「其余 N 个」按真值求和，和子行显示的数相加可能差末位） | `Panel/RecentUsage.cs`、`Panel/UsageMenu.cs`、`Panel/DetailsCards.cs`：尺寸、字号和画法照抄；数字、字号、曲线点、刻度和坐标、峰值标签和悬停块的位置、悬停内容、排名、份额、格式、筛选胶囊和模型家族全部取自展示库（`UsageDisplaySnapshot`、`RecentUsageChart`、`RecentUsageStrip`、`UsageFiguresKeeper` 等）。AI 工时和活跃时长来自同一次活跃时长读取，不另外请求。打开面板用 `panel_opened`、切换周期用 `select_period`，均传入当前周期和生效的工具、终端。后端分别缓存完整用量桶和服务端时长，时长以 `activity-updated` 事件交付。`change_filters` 只重读对应时长，切换模型在本地筛选。面板开着跨过午夜时重读所选周期。打开时先核对账号（`get_app_status`，本地），核对完之前卡片画加载块；换账号或服务器时清掉全部筛选。CI 场景用 Mac 同编号（近期消耗 14–25、51–54、57–64，详情和页脚 11–13、30–31、55–56）和同一组样例数（`State/DemoUsage.cs`，时钟从今天 15:42 起，默认不走，CI 带 `--test-clock-rate=` 时按倍数走） |
 | `AppState.panelWillOpen`、`ModernPanelState.hero`（macOS 0.9.3，#180） | 每次真正打开时 `UsagePanelState.PanelDidOpen()` 取消已选的订阅并收起详情，保留近期消耗主指标；「其余 N 个」也收起。点选费用、Token、缓存或活跃时写入原生 `settings.json` 的 `recentUsageMetric`（`cost`、`token`、`cached`、`activeTime`），重启后恢复，缺省为费用；旧版读到 `cached` 退回费用。时间范围、手动筛选和单位仍随会话保留，经典面板使用自己的趋势指标。CLI 换了账号或服务器时，两种面板的手动筛选和已选的订阅都恢复默认（vibe-usage-app#214）。切换周期，以及新版面板里要发请求的筛选（改终端或工具、点订阅行），先在本机重读账号，不画上一个账号的缓存（#134）；同步成功后也重读一次。只改模型和经典面板的筛选在本机算，不重读。预热不算打开，也不触发读取 |
 | `MenuBarController`（菜单栏面板的开合） | `Shell/FlyoutController.cs`、`Shell/TrayIcon.cs`，行为照 Windows，见下 |
-| `SettingsView` + `SettingsTheme.modern`（700 宽、180 侧边栏六页、520 页面列；卡片、36 行、组标题、30×18 开关、24 胶囊按钮、标题行右端的动作用 11 号次要色小字加图标（Mac #322）、区域胶囊、24 输入框、6 点状态、菜单） | `Settings/SettingsWindow*.cs`：数值照抄；页面规则（状态列短词、告警快照、表格顺序和拖放、同步行和十条记录、Cursor 一行的字和按钮、版本、链接）在 `Settings/SettingsRules.cs`，窗口自己的状态和动作在 `Settings/SettingsModel.cs`，都能在 macOS 上单测。读取跟着页面走：默认打开「通用」，「外观」什么都不读，「数据同步」（同步记录 `get_sync_history`）和「关于」也只读本机状态；进入「订阅配额」时发 `settings_shown`（后端让 CLI 看支不支持 Cursor 登录），进入「数据目录」时用本机 CLI 读隔离目录。目录读取失败会显示原因，下次进页再试。成功后切页或重开窗口都复用结果。增删目录成功后立即重读，重置配置成功后等下次进页再读。收集诊断、检查更新、打开链接都等点击。CI 的 `settings` 作业把每个状态（`State/DemoSettings.cs`，和 Mac `SettingsRenderTests` 同名）和 Mac 离屏渲染并排；`chain` 作业在真后端上断言打开通用设置、同步记录和关于不发请求 |
+| `SettingsView` + `SettingsTheme.modern`（700 宽、180 侧边栏七页、520 页面列；卡片、36 行、组标题、30×18 开关、24 胶囊按钮、标题行右端的动作用 11 号次要色小字加图标（Mac #322）、区域胶囊、24 输入框、6 点状态、菜单） | `Settings/SettingsWindow*.cs`：数值照抄；页面规则（状态列短词、告警快照、表格顺序和拖放、同步行和十条记录、Cursor 一行的字和按钮、版本、链接）在 `Settings/SettingsRules.cs`，窗口自己的状态和动作在 `Settings/SettingsModel.cs`，都能在 macOS 上单测。读取跟着页面走：默认打开「通用」，「外观」什么都不读，「数据同步」（同步记录 `get_sync_history`）和「关于」也只读本机状态；进入「订阅配额」时发 `settings_shown`（后端让 CLI 看支不支持 Cursor 登录），第一次进入「用量来源」时跑一次 CLI 的 `source discover --json`，进入「数据目录」时用本机 CLI 读隔离目录。目录读取失败会显示原因，下次进页再试。成功后切页或重开窗口都复用结果。增删目录成功后立即重读，重置配置成功后等下次进页再读。收集诊断、检查更新、打开链接都等点击。CI 的 `settings` 作业把每个状态（`State/DemoSettings.cs`，和 Mac `SettingsRenderTests` 同名）和 Mac 离屏渲染并排；`chain` 作业在真后端上断言打开通用设置、同步记录和关于不发请求 |
 
 原生设置与 Mac 按 2026-12-01 的约定对齐。面板和托盘的「设置」在窗口关闭后从「通用」打开，窗口已经开着时只前置并保留当前页。配额齿轮、经典面板的灰色产品标签和配额卡入口直达「订阅配额」；「想换回经典」提示直达「外观」，路径写「设置 → 外观 → 样式」。Cursor 卡片的登录入口滚到 Cursor 行并短暂高亮，未登录时等 CLI 确认支持后展开登录。
 
@@ -166,7 +166,13 @@ Windows CI 的托盘冒烟 M3b–M3d 等待实际的「设置」菜单项可点�
 
 新版的筛选胶囊、菜单当前值和选项同 Mac `ModernUsageFilters` 一样从中间省略长名称，沿用经典面板保留尾部的布局。悬停可查看全名。
 
-设置窗口的六个侧边栏图标按 Mac 的 SF Symbols 绘制。通用页图标的横线在顶部，外观用左半实心的圆，订阅配额用开口朝下、指向约 33% 的仪表盘。数据同步和「重新检测」共用双箭头，关于页的网站链接用地球，复制诊断用双方框。
+设置窗口的七个侧边栏图标按 Mac 的 SF Symbols 绘制。通用页图标的横线在顶部，外观用左半实心的圆，订阅配额用开口朝下、指向约 33% 的仪表盘，用量来源用从左到右变高的三根空心柱（「反馈问题」是带感叹号的气泡）。数据同步和「重新检测」共用双箭头，关于页的网站链接用地球，复制诊断用双方框。
+
+**用量来源（#227，对齐 Mac 0.10.3 的 vibe-usage-app#282、#318）**
+
+设置 →「用量来源」只读列出 CLI 能采集的全部工具：名称、「并入」提示、ID、本机有没有数据，检测到的在前。解析、排序和文案照 `UsageSourceCLIBridge`、`SettingsUsageSourcesPage`，在 `Settings/UsageSources.cs`；CLI 由后端启动（`services/usage_sources.rs`），运行环境、扫描目录和代理与同步相同，CLI 启动后最多等 30 秒（开机自启后要先等代理就绪，最多约 2 分钟）。每次打开设置窗口后，第一次进这一页才检测；此后点「重新检测」、增删隔离目录、重新链接或重置配置后再检测，已有的列表留在屏幕上。同一时刻最多一个检测进程，后来的取代先前的，关闭窗口即结束。CLI 的错误输出只用来认「不认识这个命令」，不显示也不进日志。
+
+「反馈问题」用默认浏览器打开 GitHub 的新建 Issue 页面，标题、三个小标题和诊断信息已填好，由用户检查后自己提交。它最多等 8 秒，读不到的写「没取到」，不启动检测，也不跑 `doctor`。诊断信息是固定的几行（`Settings/UsageSourceFeedback.cs`）：App 版本和构建号、Windows 版本和架构、运行环境和版本、CLI 版本、App 最近一次同步的结果、CLI 最近一次同步的结果代码、来源个数，以及有问题的来源的代码（取自 CLI 自己的 `sync-history.json`，只留固定代码、来源 ID、版本号和计数，规则在 `Settings/CliSyncHistory.cs`）。整段文字最后再过一遍脱敏。
 
 **登录、更新与托盘（#97 界面部分）**
 
@@ -207,6 +213,7 @@ Windows CI 的托盘冒烟 M3b–M3d 等待实际的「设置」菜单项可点�
 5. 「没检测到代理时」的菜单是 Windows 的弹出层（点外面、Esc 收起，↑ ↓ 回车选），长相照 Mac 新版菜单。确认「重置配置」和「退出 Cursor 登录」用 Windows 的对话框。
 6. 表格行除了拖动，还能在开关上按 Alt+↑ / Alt+↓ 调整顺序；侧边栏 ↑ ↓ 切页。
 7. App 图标（关于页和侧边栏底部）：Windows 的图标文件是透明底上的黑色图形，深色窗口上看不清，所以照 Mac 图标的样子垫一块浅色圆角底板（按 Apple 图标网格的比例），图形用 `Assets\AppIcon.ico` 本身。
+8. 「用量来源」的「反馈问题」：网址最长 2000 个字符（Mac 是 3600），因为 Windows 文档给交给浏览器的网址写的上限约 2083 个（2026-12-23 在 CI 的 build 26100 加 Edge 上实测，2000 和 3600 个字符都原样收到；更早的系统没测）；放不下时从最后一行来源开始省略，用户要填的部分和固定的几行一直保留。系统一行写 Windows 的版本，脱敏规则认 Windows 的路径。CLI 同步失败的代码多认一个 `config_changed`，跟 CLI 现行的代码表一致。
 
 外壳自己不联网：工程用禁用接口清单（`BannedSymbols.txt`）挡住 HTTP、套接字、网页控件、远程图片和启动外部程序，打开网页交给后端的 `open_external`。
 

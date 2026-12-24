@@ -1,0 +1,19 @@
+{
+  "args": {},
+  "value": {
+    "appBuild": "321",
+    "system": {
+      "windowsRelease": 11,
+      "displayVersion": "25H2",
+      "build": 26200,
+      "architecture": "x86_64"
+    },
+    "runtime": {
+      "state": "found",
+      "kind": "bundledNode",
+      "version": "22.23.1"
+    },
+    "cachedCliVersion": "0.15.22",
+    "cliSyncHistory": "{\"schemaVersion\":1,\"entries\":[]}"
+  }
+}

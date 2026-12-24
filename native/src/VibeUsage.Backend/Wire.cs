@@ -53,6 +53,8 @@ internal sealed record DestinationArgs(string Destination);
 [JsonSerializable(typeof(SyncRecord[]))]
 [JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(ExtraRoots))]
+[JsonSerializable(typeof(SourceDiscovery))]
+[JsonSerializable(typeof(UsageFeedbackFacts))]
 [JsonSerializable(typeof(UpdateInfo))]
 [JsonSerializable(typeof(DeviceLinkState))]
 [JsonSerializable(typeof(UsageError))]

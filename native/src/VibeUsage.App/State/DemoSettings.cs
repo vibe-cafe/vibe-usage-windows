@@ -35,6 +35,8 @@ public sealed record DemoSettingsScene(string Id, string Title, string Page, dou
     public int Failures { get; init; }
     public Dictionary<string, string[]> Roots { get; init; } = [];
     public string? RootsError { get; init; }
+    /// <summary>用量来源: 「ready」, 「outdated」 (a CLI without the command), 「detecting」, 「rediscovering」 (over a list) or 「feedback」 (collecting).</summary>
+    public string Sources { get; init; } = "ready";
     /// <summary>「复制诊断信息」 clicked once the page is up (the preview is the collected text).</summary>
     public bool Copied { get; init; }
     /// <summary>A test build: 「导出诊断日志」 is on 关于 (the Mac renders from a Debug build, which has it).</summary>
@@ -77,6 +79,12 @@ public static class DemoSettings
             Selected = ["claudeCode", "codex", "cursor", "grok", "antigravity", "kimi-code"], Warnings = true,
         },
         new("win-quotas-from-cursor-card", "从面板的 Cursor 登录行进来", "quotas", 600) { FromCursorSignIn = true },
+        // 用量来源 (Mac 0.10.3, vibe-usage-app#282 and #318)
+        new("sources", "用量来源", "sources", 560),
+        new("sources-outdated", "用量来源：CLI 版本较旧", "sources") { Sources = "outdated" },
+        new("sources-detecting", "用量来源：正在检测", "sources") { Sources = "detecting" },
+        new("sources-rediscovering", "用量来源：重新检测", "sources", 560) { Sources = "rediscovering" },
+        new("sources-feedback", "用量来源：正在收集反馈", "sources", 560) { Sources = "feedback" },
         // 数据同步 (Mac 138c, 141)
         new("sync", "数据同步", "sync"),
         new("sync-unlinked", "没链接", "sync") { Linked = false },
@@ -116,6 +124,27 @@ public static class DemoSettings
         if (failed) record["reason"] = new JsonObject { ["code"] = "keyRejected" };
         return (JsonNode)record;
     }).ToArray());
+
+    /// <summary>The CLI's answer behind 用量来源: the Mac render's fifteen sources.</summary>
+    public const string SourceList = """
+        {"schemaVersion":1,"sources":[
+          {"id":"claude-code","name":"Claude Code","detected":true,"mergedInto":null},
+          {"id":"codex","name":"Codex CLI","detected":true,"mergedInto":null},
+          {"id":"cursor","name":"Cursor","detected":true,"mergedInto":null},
+          {"id":"grok","name":"Grok","detected":true,"mergedInto":null},
+          {"id":"kilo","name":"Kilo","detected":true,"mergedInto":null},
+          {"id":"mcode","name":"MiniMax Code","detected":true,"mergedInto":null},
+          {"id":"qwen-code","name":"Qwen Code","detected":true,"mergedInto":null},
+          {"id":"dsh","name":"DeepSeek Harness","detected":true,"mergedInto":null},
+          {"id":"workbuddy","name":"WorkBuddy","detected":true,"mergedInto":null},
+          {"id":"alma","name":"Alma","detected":false,"mergedInto":null},
+          {"id":"cindy","name":"Cindy","detected":false,"mergedInto":["codex","pi-coding-agent"]},
+          {"id":"cline","name":"Cline","detected":false,"mergedInto":null},
+          {"id":"hermes","name":"Hermes","detected":false,"mergedInto":null},
+          {"id":"omp","name":"Oh My Pi","detected":false,"mergedInto":null},
+          {"id":"pi-coding-agent","name":"pi","detected":false,"mergedInto":null}
+        ]}
+        """;
 
     /// <summary>A made-up report in the native backend's format (services/diagnostics.rs <c>text</c>).</summary>
     public const string Diagnostics =

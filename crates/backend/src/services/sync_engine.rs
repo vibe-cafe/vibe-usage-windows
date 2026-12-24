@@ -186,6 +186,12 @@ pub(super) fn doctor_command(app: &Backend) -> Result<tokio::process::Command, S
     cli_command(app, &["doctor", "--json"]).map(|(command, _)| command)
 }
 
+/// `source discover --json` for 「用量来源」 in Settings, with the same runtime,
+/// directories and proxy as a sync (`services::usage_sources`).
+pub(super) fn source_discover_command(app: &Backend) -> Result<tokio::process::Command, String> {
+    cli_command(app, &["source", "discover", "--json"]).map(|(command, _)| command)
+}
+
 /// Run a short config command against the same bundled CLI and config directory
 /// used by sync.
 pub async fn run_config_command(app: &Backend, args: &[&str]) -> Result<String, String> {

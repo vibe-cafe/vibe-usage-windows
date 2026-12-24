@@ -56,6 +56,9 @@
     <Compile Include="../../src/VibeUsage.App/State/DemoSettings.cs" Link="App/DemoSettings.cs" />
     <Compile Include="../../src/VibeUsage.App/Settings/SettingsRules.cs" Link="App/SettingsRules.cs" />
     <Compile Include="../../src/VibeUsage.App/Settings/SettingsModel.cs" Link="App/SettingsModel.cs" />
+    <Compile Include="../../src/VibeUsage.App/Settings/UsageSources.cs" Link="App/UsageSources.cs" />
+    <Compile Include="../../src/VibeUsage.App/Settings/CliSyncHistory.cs" Link="App/CliSyncHistory.cs" />
+    <Compile Include="../../src/VibeUsage.App/Settings/UsageSourceFeedback.cs" Link="App/UsageSourceFeedback.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />

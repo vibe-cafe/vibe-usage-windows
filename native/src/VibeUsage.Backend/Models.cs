@@ -87,6 +87,16 @@ public sealed record SyncRecord(ulong StartedAt, string Trigger, string Outcome,
     SyncReason? Reason = null, string? CliFallback = null);
 public sealed record UpdateInfo(string Version, string Url, string? Notes = null, string? Sha256 = null);
 public sealed record ExtraRoots(string[]? Codex = null, string[]? Grok = null, string[]? Antigravity = null);
+/// <summary>One run of the CLI's <c>source discover --json</c>, unread: <paramref name="Output"/> (stdout) for <c>ok</c>, <paramref name="Error"/> (stderr, never shown or logged) for <c>failed</c>.</summary>
+/// <param name="Kind"><c>ok</c>, <c>runtimeMissing</c>, <c>timedOut</c>, <c>failed</c> or <c>cancelled</c>.</param>
+public sealed record SourceDiscovery(string Kind, string? Output = null, string? Error = null);
+public sealed record SystemFacts(string Architecture, int? WindowsRelease = null, string? DisplayVersion = null, long? Build = null);
+/// <param name="State"><c>found</c>, <c>unavailable</c> or <c>unread</c>.</param>
+/// <param name="Kind"><c>bundledNode</c>, <c>systemNode</c> or <c>bun</c>.</param>
+public sealed record RuntimeFacts(string State, string? Kind = null, string? Version = null);
+/// <param name="CliSyncHistory">The CLI's own <c>sync-history.json</c> as it is; null when it could not be read.</param>
+public sealed record UsageFeedbackFacts(SystemFacts System, RuntimeFacts Runtime, string? AppBuild = null,
+    string? CachedCliVersion = null, string? CliSyncHistory = null);
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "kind")]
 [JsonDerivedType(typeof(UsageQuery.Days), "days")]

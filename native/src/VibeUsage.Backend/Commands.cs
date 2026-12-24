@@ -117,6 +117,15 @@ public abstract partial class BackendClient : IBackend
     public Task RemoveExtraRootAsync(RootSource source, string path) =>
         Run("remove_extra_root", Wire.Element(new RootArgs(source, path)));
 
+    public Task<SourceDiscovery> DiscoverUsageSourcesAsync() =>
+        Read<SourceDiscovery>("discover_usage_sources", Wire.Empty);
+
+    public Task CancelUsageSourcesAsync() =>
+        Run("cancel_usage_sources", Wire.Empty);
+
+    public Task<UsageFeedbackFacts> GetUsageFeedbackFactsAsync() =>
+        Read<UsageFeedbackFacts>("get_usage_feedback_facts", Wire.Empty);
+
     public Task ResetConfigAsync() =>
         Run("reset_config", Wire.Empty);
 

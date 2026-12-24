@@ -38,6 +38,9 @@ public interface IBackend : IDisposable
     Task<ExtraRoots> GetExtraRootsAsync();
     Task AddExtraRootAsync(RootSource source, string path);
     Task RemoveExtraRootAsync(RootSource source, string path);
+    Task<SourceDiscovery> DiscoverUsageSourcesAsync();
+    Task CancelUsageSourcesAsync();
+    Task<UsageFeedbackFacts> GetUsageFeedbackFactsAsync();
     Task ResetConfigAsync();
     Task OpenExternalAsync(string url);
     Task ExportTestDiagnosticsAsync(string destination);

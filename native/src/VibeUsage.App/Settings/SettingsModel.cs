@@ -12,7 +12,7 @@ namespace VibeUsage.App.Settings;
 public enum UpdatePhase { Idle, Installing, Failed }
 
 /// <summary>
-/// Everything the six pages edit, kept for the window's life so switching
+/// Everything the seven pages edit, kept for the window's life so switching
 /// pages never drops a re-link, a half-typed key or a copy result (Mac
 /// <c>SettingsModel</c> + <c>SettingsNavigation</c>). The shared state —
 /// account, settings, quotas, sync — is the app's (<see cref="AppModel"/>,
@@ -22,9 +22,10 @@ public enum UpdatePhase { Idle, Installing, Failed }
 /// 数据同步 or 关于 needs is local (the account file, the settings, the sync
 /// records, the login item, the latest update check's answer). Only pages
 /// that need the CLI start it: 订阅配额 asks whether it offers the Cursor
-/// sign-in (<c>settings_shown</c>, as the Mac page does when it appears) and
-/// 数据目录 lists the extra directories. Collecting diagnostics, checking for
-/// an update, links and everything else waits for a click.
+/// sign-in (<c>settings_shown</c>, as the Mac page does when it appears),
+/// 用量来源 asks which tools' data is on this computer and 数据目录 lists the
+/// extra directories. Collecting diagnostics, checking for an update, links
+/// and everything else waits for a click.
 /// </summary>
 internal sealed class SettingsModel : IDisposable
 {
@@ -38,6 +39,7 @@ internal sealed class SettingsModel : IDisposable
     {
         this.app = app;
         backend = app.Backend;
+        app.Linked += RefreshSourcesIfVisited;
     }
 
     public AppModel App => app;
@@ -70,6 +72,15 @@ internal sealed class SettingsModel : IDisposable
     private SettingsDestination.Quotas? pendingFocus;
     private bool cursorCheckFinished;
     private int cursorRevision;
+
+    // -- 用量来源 -----------------------------------------------------------------------------------
+    public SourcesState Sources { get; private set; } = new SourcesState.Idle();
+    public bool DetectingSources { get; private set; }
+    /// <summary>「反馈问题」 is collecting; its page has not opened yet.</summary>
+    public bool PreparingFeedback { get; private set; }
+    /// <summary>CI holds the collecting state longer, tests shorter.</summary>
+    public TimeSpan FeedbackLimit { get; set; } = UsageSourceFeedback.CollectionLimit;
+    private int sourcesRun, feedbackRun;
 
     // -- 数据同步 -----------------------------------------------------------------------------------
     public SyncRecord[] History { get; private set; } = [];
@@ -185,7 +196,8 @@ internal sealed class SettingsModel : IDisposable
     /// <summary>
     /// Closing only hides the window. Like a new Mac settings window, the next
     /// opening starts with the rows collapsed and no half-typed key, copy
-    /// result or message; a re-link in progress goes on.
+    /// result, source list or message; a re-link in progress goes on, a
+    /// detection or 「反馈问题」 does not.
     /// </summary>
     public void Hidden()
     {
@@ -203,6 +215,7 @@ internal sealed class SettingsModel : IDisposable
         DiagnosticsMessage = null;
         ExportMessage = null;
         UpdatePreferenceError = null;
+        LeaveSources();
         app.DismissSettingsMessages();
     }
 
@@ -226,6 +239,9 @@ internal sealed class SettingsModel : IDisposable
                 break;
             case SettingsPage.Quotas:
                 _ = LoadQuotasAsync();
+                break;
+            case SettingsPage.Sources:
+                if (Sources is SourcesState.Idle) _ = DetectSourcesAsync();
                 break;
             case SettingsPage.Sync:
                 _ = ReadHistoryAsync();
@@ -547,6 +563,109 @@ internal sealed class SettingsModel : IDisposable
         }
     }
 
+    // -- 用量来源 -----------------------------------------------------------------------------------
+
+    /// <summary>「重新检测」 on 用量来源.</summary>
+    public void RedetectSources()
+    {
+        if (!DetectingSources) _ = DetectSourcesAsync();
+    }
+
+    /// <summary>After a change to what the CLI looks in. One still running may have seen the old directories; the backend ends it.</summary>
+    private void RefreshSourcesIfVisited()
+    {
+        if (Sources is not SourcesState.Idle) _ = DetectSourcesAsync();
+    }
+
+    /// <summary>Runs the CLI once (<c>source discover</c>, no request of its own). The list stays on screen meanwhile.</summary>
+    private async Task DetectSourcesAsync()
+    {
+        int run = ++sourcesRun;
+        Set(() =>
+        {
+            DetectingSources = true;
+            if (Sources is not SourcesState.Loaded) Sources = new SourcesState.Loading();
+        });
+        ShellLog.Write("settings: detect usage sources");
+        SourcesState answer;
+        try
+        {
+            answer = UsageSources.Read(await backend.DiscoverUsageSourcesAsync());
+        }
+        catch (Exception ex)
+        {
+            Failed("discover_usage_sources", ex);
+            answer = new SourcesState.Failed(SourcesFailure.CliFailed);
+        }
+        if (run != sourcesRun) return;
+        Set(() =>
+        {
+            DetectingSources = false;
+            Sources = answer;
+        });
+        ShellLog.Write("settings: usage sources " + (answer is SourcesState.Failed failure ? failure.Reason.ToString() : "loaded"));
+    }
+
+    /// <summary>The window closed: no CLI goes on in the background, and 「反馈问题」 opens nothing.</summary>
+    private void LeaveSources()
+    {
+        if (DetectingSources) _ = CancelSourcesAsync();
+        sourcesRun++;
+        feedbackRun++;
+        Sources = new SourcesState.Idle();
+        DetectingSources = false;
+        PreparingFeedback = false;
+    }
+
+    private async Task CancelSourcesAsync()
+    {
+        try
+        {
+            await backend.CancelUsageSourcesAsync();
+        }
+        catch (Exception ex)
+        {
+            Failed("cancel_usage_sources", ex);
+        }
+    }
+
+    /// <summary>
+    /// 「反馈问题」: opens GitHub's new-issue page with the form and this
+    /// computer's diagnostic lines filled in, for the user to submit. It
+    /// starts no detection of its own and opens the page at
+    /// <see cref="FeedbackLimit"/> at the latest, whatever could not be read.
+    /// </summary>
+    public async void OpenSourceFeedback()
+    {
+        if (PreparingFeedback) return;
+        int run = ++feedbackRun;
+        Set(() => PreparingFeedback = true);
+        ShellLog.Write("settings: usage feedback collecting");
+        var limit = Task.Delay(FeedbackLimit);
+        var facts = Within("get_usage_feedback_facts", backend.GetUsageFeedbackFactsAsync(), limit);
+        var syncs = Within("get_sync_history", backend.GetSyncHistoryAsync(), limit);
+        await Task.WhenAll(facts, syncs);
+        // A first detection still running may answer in time; a list already on screen is used as it is.
+        while (Sources is SourcesState.Loading && run == feedbackRun && !limit.IsCompleted) await Task.Delay(50);
+        if (run != feedbackRun || disposed) return;
+        OpenLink(UsageSourceFeedback.Url(new(Status?.Version, Sources, await syncs, await facts)), "usage feedback");
+        Set(() => PreparingFeedback = false);
+    }
+
+    /// <summary>Null when the read fails or takes longer than <paramref name="limit"/>.</summary>
+    private static async Task<T?> Within<T>(string what, Task<T> read, Task limit) where T : class
+    {
+        try
+        {
+            return await Task.WhenAny(read, limit) == read ? await read : null;
+        }
+        catch (Exception ex)
+        {
+            Failed(what, ex);
+            return null;
+        }
+    }
+
     // -- 数据同步 -----------------------------------------------------------------------------------
 
     private async Task ReadHistoryAsync()
@@ -581,6 +700,7 @@ internal sealed class SettingsModel : IDisposable
                 Roots = null;
                 RootsError = null;
             });
+            RefreshSourcesIfVisited();
         }
         catch (Exception ex)
         {
@@ -644,7 +764,11 @@ internal sealed class SettingsModel : IDisposable
             if (pendingRootsRead != null) await ReadRootsAsync();
             if (add) await backend.AddExtraRootAsync(source, path);
             else await backend.RemoveExtraRootAsync(source, path);
-            if (await ReadRootsAsync()) await backend.TriggerSyncAsync();
+            if (await ReadRootsAsync())
+            {
+                RefreshSourcesIfVisited();
+                await backend.TriggerSyncAsync();
+            }
         }
         catch (Exception ex)
         {
@@ -709,7 +833,7 @@ internal sealed class SettingsModel : IDisposable
         }
     }
 
-    /// <summary>A link of the 关于 page: the backend checks the address and hands it to the default browser.</summary>
+    /// <summary>A web page (关于's links, 用量来源's 「反馈问题」): the backend checks the address and hands it to the default browser.</summary>
     public async void OpenLink(string url, string what)
     {
         ShellLog.Write("settings: open link " + what);
@@ -742,6 +866,7 @@ internal sealed class SettingsModel : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        app.Linked -= RefreshSourcesIfVisited;
         foreach (var w in watches) w.Dispose();
         watches.Clear();
     }

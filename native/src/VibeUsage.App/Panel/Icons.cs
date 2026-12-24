@@ -127,6 +127,17 @@ internal static class Icons
         return Box(14, 14, Geo.Stroke(dial, brush, 1.15), Dot(cx, cy, 1.25, brush));
     }
 
+    /// <summary>SF "chart.bar": three hollow bars, taller to the right (the settings sidebar's 用量来源).</summary>
+    public static Canvas Bars(Brush brush) => Box(14, 14,
+        Geo.Stroke(Geo.FromMarkup("M1.7 5.65 H2.75 Q3.65 5.65 3.65 6.55 V10.55 Q3.65 11.45 2.75 11.45 H1.7 Q.8 11.45 .8 10.55 V6.55 Q.8 5.65 1.7 5.65 Z "
+            + "M6.5 4.1 H7.5 Q8.4 4.1 8.4 5 V10.55 Q8.4 11.45 7.5 11.45 H6.5 Q5.6 11.45 5.6 10.55 V5 Q5.6 4.1 6.5 4.1 Z "
+            + "M11.25 2.55 H12.3 Q13.2 2.55 13.2 3.45 V10.55 Q13.2 11.45 12.3 11.45 H11.25 Q10.35 11.45 10.35 10.55 V3.45 Q10.35 2.55 11.25 2.55 Z"), brush, 1.1));
+
+    /// <summary>SF "exclamationmark.bubble" at 10 pt semibold. Paths only, so <see cref="QuotaIcons.Paint"/> recolours all of it.</summary>
+    public static Canvas Feedback(Brush brush) => Box(14, 14,
+        Geo.Stroke(Geo.FromMarkup("M3.9 1.9 H10.1 Q12.7 1.9 12.7 4.5 V7.4 Q12.7 10 10.1 10 H7.1 L4.5 12.3 V10 H3.9 Q1.3 10 1.3 7.4 V4.5 Q1.3 1.9 3.9 1.9 Z M7 3.9 V6.2"), brush, 1.15),
+        Geo.Stroke(Geo.Geometry(Geo.Poly(false, 7, 8, 7, 8.05)), brush, 1.35));
+
     /// <summary>SF "folder": raised tab on the left, with the front lip below it.</summary>
     public static Canvas Folder(Brush brush) => Box(14, 14,
         Geo.Stroke(Geo.FromMarkup("M2.2 2.6 H4.7 Q5.2 2.6 5.6 3 L6.6 4 H11.8 Q13.2 4 13.2 5.4 V10.6 Q13.2 12 11.8 12 H2.2 Q.8 12 .8 10.6 V4 Q.8 2.6 2.2 2.6 Z M1.2 5.9 H12.8"), brush, 1.15));
