@@ -51,6 +51,11 @@ public sealed class QuotaSubscriptionDisplay
     public string? RecordTimeText(TimeZoneInfo zone, CultureInfo culture) =>
         RecordTime is { } time ? "记录时间 " + TimeZoneInfo.ConvertTime(time, zone).ToString("G", culture) : null;
 
+    /// <summary>Under Claude's numbers in 「其余 N 个」, identify the account or saved reading just as in its own popover.</summary>
+    public QuotaPopoverItem? FoldSource(TimeZoneInfo zone, CultureInfo culture) =>
+        Provider == Provider.ClaudeCode && RowWindows.Count > 0 && !string.IsNullOrWhiteSpace(SourceNote)
+            ? new(SourceNote, RecordTimeText(zone, culture)) : null;
+
     /// <summary>The row's name: 「OpenCode」 for OpenCode Go; the popover title keeps the full name.</summary>
     public string RowName => Provider.RowName();
 

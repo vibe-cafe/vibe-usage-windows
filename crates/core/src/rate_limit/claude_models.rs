@@ -3,7 +3,7 @@
 
 use super::{claude::parse_iso8601_epoch, ProviderRateLimit, RateLimitMeter, RateLimitSource};
 use serde_json::Value;
-use std::hash::{BuildHasher, RandomState};
+use std::hash::{BuildHasher, Hash, RandomState};
 use std::sync::OnceLock;
 
 /// Claude Code's two older model weekly windows, `rate_limits.seven_day_opus`
@@ -52,11 +52,27 @@ pub struct AccountScope(u64);
 
 impl AccountScope {
     pub fn new(email: Option<&str>, organization: Option<&str>) -> Option<Self> {
-        static SEED: OnceLock<RandomState> = OnceLock::new();
         let email = email.filter(|s| !s.is_empty())?;
-        let key = (email, organization.filter(|s| !s.is_empty()));
-        Some(Self(SEED.get_or_init(RandomState::new).hash_one(key)))
+        Some(Self(scope((email, organization.filter(|s| !s.is_empty())))))
     }
+}
+
+/// The organization number Claude Desktop's record and Claude Code's
+/// `~/.claude.json` both carry. Like `AccountScope`: comparable within this
+/// process, never kept, shown or logged.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct OrganizationScope(u64);
+
+impl OrganizationScope {
+    pub fn new(number: Option<&str>) -> Option<Self> {
+        let number = number.filter(|s| !s.is_empty())?;
+        Some(Self(scope(number.to_ascii_lowercase())))
+    }
+}
+
+fn scope(key: impl Hash) -> u64 {
+    static SEED: OnceLock<RandomState> = OnceLock::new();
+    SEED.get_or_init(RandomState::new).hash_one(key)
 }
 
 /// The last named allowances observed live. A newer cache may withdraw a

@@ -57,8 +57,8 @@ public abstract partial class BackendClient : IBackend
     public Task<SyncState> GetSyncStateAsync() =>
         Read<SyncState>("get_sync_state", Wire.Empty);
 
-    public Task<Quota[]> GetRateLimitsAsync(bool force) =>
-        Read<Quota[]>("get_rate_limits", Wire.Element(new RefreshArgs(force)));
+    public Task<Quota[]> GetRateLimitsAsync(bool force, Provider? retryProvider = null) =>
+        Read<Quota[]>("get_rate_limits", Wire.Element(new RefreshArgs(force, retryProvider)));
 
     public Task<Quota[]> RefreshQuotaAsync(Provider provider) =>
         Read<Quota[]>("refresh_quota", Wire.Element(new ProviderArgs(provider)));

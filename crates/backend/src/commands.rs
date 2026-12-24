@@ -113,12 +113,16 @@ pub fn get_sync_state(app: Backend) -> SyncState {
 
 // -- Rate limits ----------------------------------------------------------------
 
-pub async fn get_rate_limits(app: Backend, force: bool) -> Vec<ProviderRateLimit> {
-    rate_limits::get_rate_limits(&app, force, None).await
+pub async fn get_rate_limits(
+    app: Backend,
+    force: bool,
+    retry_provider: Option<RateLimitProvider>,
+) -> Vec<ProviderRateLimit> {
+    rate_limits::get_rate_limits(&app, force, None, retry_provider).await
 }
 
 pub async fn refresh_quota(app: Backend, provider: RateLimitProvider) -> Vec<ProviderRateLimit> {
-    rate_limits::get_rate_limits(&app, true, Some(provider)).await
+    rate_limits::get_rate_limits(&app, true, Some(provider), Some(provider)).await
 }
 
 pub fn get_cached_rate_limits(app: Backend) -> rate_limits::CachedRateLimits {
@@ -205,6 +209,9 @@ pub async fn set_quota_product_selected(
             }
         }
         drop(settings);
+        if !selected && provider == RateLimitProvider::ClaudeCode {
+            app.0.claude_wait.clear();
+        }
         ctx.save_settings();
         let settings = ctx.settings.lock().unwrap().clone();
         test_diagnostics::record_selection_changed(

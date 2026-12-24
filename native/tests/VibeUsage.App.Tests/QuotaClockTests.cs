@@ -166,6 +166,13 @@ public class ClassicClockTests
         Assert.NotEqual(Shape(failed, status: "暂时读不到额度"), Shape(failed, status: "正在读取订阅配额…"));
         // 「另有 N 项」 opened or closed: drawn again.
         Assert.NotEqual(Shape(before), Shape(before, expanded: true));
+
+        // Whose numbers they are is a hover line, changed in place; Claude Desktop's record has its notes and time under the rows.
+        Assert.Equal(Shape(before with { Source = QuotaSource.Live }), Shape(before with { Source = QuotaSource.Live, SourceLabel = "Claude Code 登录的账号" }));
+        var record = before with { Source = QuotaSource.DesktopRecord, SourceLabel = "Claude 桌面额度记录 · 非本机独占用量", DataAsOf = Now };
+        Assert.Equal(Shape(record), Shape(record with { DataAsOf = Now.AddMinutes(5) }));
+        Assert.NotEqual(Shape(record), Shape(record with { LiveFailure = Failure.ClaudeTimedOut }));
+        Assert.NotEqual(Shape(record), Shape(record with { DataAsOf = null }));
     }
 
     [Fact]
@@ -189,6 +196,8 @@ public class ClassicClockTests
         var reset = new QuotaMeter("week", "7d", new QuotaWindow(42, Now.AddHours(-1)));
         Assert.Equal(string.Join("\n", "7 天窗口", "Token 用量  剩余 " + ClassicQuota.PercentText(42, QuotaDisplayMode.Remaining), "重置  剩余 已重置"),
             ClassicClock.Tip(reset, QuotaDisplayMode.Remaining, Now));
+        Assert.Equal(ClassicClock.Tip(meter, QuotaDisplayMode.Used, Now) + "\n来源：Claude Code 登录的账号",
+            ClassicClock.Tip(meter, QuotaDisplayMode.Used, Now, "来源：Claude Code 登录的账号"));
     }
 
     /// <summary>A fraction of a percent keeps its point where the decimal separator is a comma, as the frozen panel's toFixed.</summary>

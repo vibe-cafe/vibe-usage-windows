@@ -1,10 +1,12 @@
 //! Claude quota reader using Claude Code's inert stdio control protocol.
 //! It sends no prompt, exposes no tools, loads no MCP servers, and persists no
-//! session. Claude's own on-disk cache is the offline/no-binary fallback.
+//! session. Claude's own on-disk cache and Claude Desktop's record are the
+//! offline fallbacks.
 
 use chrono::DateTime;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::OnceLock;
@@ -15,7 +17,10 @@ use std::sync::Mutex;
 use std::time::Instant;
 use vibe_core::claude_code::{ClaudeLaunch, LaunchOrigin, LaunchVia};
 use vibe_core::quota_product::DiscoveryEnvironment;
-use vibe_core::rate_limit::claude_models::{weekly_meters, AccountScope, SEVEN_DAY_MODELS};
+use vibe_core::rate_limit::claude_desktop::{self, DesktopRecord};
+use vibe_core::rate_limit::claude_models::{
+    weekly_meters, AccountScope, OrganizationScope, SEVEN_DAY_MODELS,
+};
 use vibe_core::rate_limit::now_epoch;
 use vibe_core::{
     ProviderRateLimit, RateLimitEmptyReason, RateLimitLiveFailure, RateLimitMeter,
@@ -23,6 +28,8 @@ use vibe_core::{
 };
 
 use crate::claude_relay::ClaudeRelay;
+use crate::egress_check::Pause;
+use crate::state::RateLimitCache;
 use crate::system_proxy::Route;
 
 const CANDIDATE_TIMEOUT: Duration = Duration::from_secs(8);
@@ -88,6 +95,76 @@ pub fn set_bundled_node(path: Option<PathBuf>) {
 const EXIT_GRACE: Duration = Duration::from_millis(500);
 const MAX_CANDIDATES: usize = 3;
 const VERSION_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the answer "no plan limits with this login" stands while Claude
+/// Desktop's record has numbers to show: until then only a manual refresh
+/// starts Claude Code again. With Bedrock and the like each start may send a
+/// tiny request on the user's cloud account.
+const WITHOUT_PLAN_AGE: Duration = Duration::from_secs(30 * 60);
+const WAIT_FILE: &str = "claude-wait-until.json";
+/// The source named while Claude Code and Claude Desktop are known to be
+/// signed in to different organizations.
+const CLAUDE_CODE_ACCOUNT: &str = "Claude Code 登录的账号";
+
+/// Only the deadline (Unix milliseconds) crosses restarts. Use a monotonic
+/// clock in this process, even when the file cannot be written or removed.
+pub(crate) struct PlanWait {
+    path: PathBuf,
+    until: Mutex<Option<tokio::time::Instant>>,
+}
+
+impl PlanWait {
+    pub(crate) fn load(local_data: &Path, now_ms: u64) -> Self {
+        use std::io::Read;
+
+        let path = local_data.join(WAIT_FILE);
+        let mut until = None;
+        if let Ok(file) = std::fs::File::open(&path) {
+            // A u64 has at most 20 digits. Read one extra to reject larger files.
+            let remaining = std::io::read_to_string(file.take(21))
+                .ok()
+                .filter(|text| text.len() <= 20)
+                .and_then(|text| serde_json::from_str::<u64>(&text).ok())
+                .and_then(|end| end.checked_sub(now_ms))
+                .map(Duration::from_millis);
+            // A longer wait means the clock went backwards or the file is bad.
+            if let Some(left) = remaining.filter(|d| !d.is_zero() && *d <= WITHOUT_PLAN_AGE) {
+                until = Some(tokio::time::Instant::now() + left);
+            } else {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+        Self { path, until: Mutex::new(until) }
+    }
+
+    fn active(&self) -> bool {
+        let mut until = self.until.lock().unwrap();
+        if until.is_some_and(|end| tokio::time::Instant::now() >= end) {
+            *until = None;
+            let _ = std::fs::remove_file(&self.path);
+        }
+        until.is_some()
+    }
+
+    fn start(&self, cards: &Mutex<RateLimitCache>) {
+        // Serialize the pending check and write with clear(). Turning the card
+        // off removes it from this round before clearing, even if reopened.
+        let mut until = self.until.lock().unwrap();
+        let pending = cards.lock().unwrap().refreshing_providers.contains(&RateLimitProvider::ClaudeCode);
+        if !pending {
+            return;
+        }
+        *until = Some(tokio::time::Instant::now() + WITHOUT_PLAN_AGE);
+        let end = ((now_epoch() + WITHOUT_PLAN_AGE.as_secs_f64()) * 1000.0) as u64;
+        let _ = vibe_core::config::atomic_write(&self.path, end.to_string().as_bytes());
+    }
+
+    pub(crate) fn clear(&self) {
+        let mut until = self.until.lock().unwrap();
+        if until.take().is_some() {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
 
 /// What the most recent real read did, for the copyable diagnostics summary
 /// (一键诊断 1b). Typed fields only: fixed origin templates instead of paths,
@@ -104,13 +181,14 @@ pub struct ProbeRecord {
     pub attempts: Vec<ProbeAttempt>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize)]
+/// Claude Desktop's record at that read. Whether Claude Code was started is
+/// what `attempts` says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DesktopStep {
-    /// No Claude Desktop record: the live read ran.
     NoRecord,
-    /// A Desktop record decided the card; no Claude process was started.
-    Used {
+    Found {
+        /// Why the record cannot be used.
         #[serde(skip_serializing_if = "Option::is_none")]
         failure: Option<RateLimitLiveFailure>,
     },
@@ -215,13 +293,21 @@ fn discover_candidates(environment: &DiscoveryEnvironment) -> Vec<ClaudeLaunch> 
     )
 }
 
-/// Desktop record first, then a live Claude Code read; the order is unchanged.
-/// The error is the fixed reason of the last candidate tried (as on macOS);
-/// the child's stderr and launch-error text are never kept.
+/// What this computer has before anything is asked.
+struct Here<'a> {
+    desktop: Option<DesktopRecord>,
+    wait: &'a PlanWait,
+    /// The organization's policy forces Claude Code's nonessential traffic off.
+    blocked: bool,
+    candidates: Vec<ClaudeLaunch>,
+}
+
+/// A live Claude Code read, with Claude Desktop's record behind it, as on macOS
+/// (`read`). The child's stderr and launch-error text are never kept.
 ///
 /// When the organization's policy forces Claude Code's nonessential traffic
-/// off (which also blocks its usage read), Claude Code is not started: a fresh
-/// Claude Desktop record still shows (reading it is offline), otherwise the
+/// off (which also blocks its usage read), Claude Code is not started: Claude
+/// Desktop's record still shows (reading it is offline), otherwise the
 /// card names the policy (no older numbers, no retry).
 /// Checked on every refresh, so a policy change takes effect on the next one.
 /// A user's own switch does not stop the read: the probe keeps it off and
@@ -231,64 +317,179 @@ fn discover_candidates(environment: &DiscoveryEnvironment) -> Vec<ClaudeLaunch> 
 /// through SOCKS and Claude Code has no HTTP proxy to use, it would connect
 /// direct with the user's login: a local relay takes it through that proxy
 /// (`claude_relay`). Where the relay cannot help, Claude Code is not started:
-/// the card is paused, without older numbers, and the next refresh looks again
-/// (`egress_check::ClaudeRoute::SocksUnusable`).
+/// the card is paused, without older live numbers, and the next refresh looks
+/// again (`egress_check::ClaudeRoute::SocksUnusable`).
+///
+/// `cards` holds what the card shows now; `painted` publishes it after the
+/// record was put there.
 pub async fn fetch(
     egress: crate::egress_check::Settings,
+    manual: bool,
+    cards: &Mutex<RateLimitCache>,
+    wait: &PlanWait,
     pending: impl Fn() -> bool,
-) -> Result<ProviderRateLimit, RateLimitLiveFailure> {
-    let at = (now_epoch() * 1000.0) as u64;
+    painted: impl Fn(),
+) -> ProviderRateLimit {
     let environment = DiscoveryEnvironment::live();
-    // Desktop observations are local-only and must not be confused with a
-    // separately configured CLI account. No Claude process is started here.
-    if let Some(snapshot) =
-        vibe_core::rate_limit::claude_desktop::read(&environment, now_epoch())
-    {
-        remember(ProbeRecord {
-            at,
-            desktop: DesktopStep::Used {
-                failure: snapshot.live_failure,
-            },
-            candidates_found: 0,
-            attempts: Vec::new(),
-        });
-        return Ok(snapshot);
-    }
-    // Reading Claude Desktop's record above is offline, so the policy gate
-    // sits here, right before Claude Code would be started.
-    if nonessential_traffic_forced_by_policy() {
-        log::debug!("Claude nonessential traffic forced off by policy; not starting Claude Code");
-        return Ok(nonessential_traffic_disabled_snapshot());
-    }
-    let candidates = discover_candidates(&environment);
+    let here = Here {
+        desktop: claude_desktop::read_record(&environment, now_epoch()),
+        wait,
+        blocked: nonessential_traffic_forced_by_policy(),
+        candidates: discover_candidates(&environment),
+    };
+    let route = async {
+        // Claude Code reads proxy variables, never Windows settings: hand it the
+        // system proxy for Anthropic's hosts (HTTP only; it does not support
+        // SOCKS). Resolved off the async threads (a PAC is evaluated by WinHTTP).
+        let lookup = |name: &str| std::env::var(name).ok();
+        let (routes, own) = tokio::task::spawn_blocking(move || {
+            let routes = if crate::system_proxy::has_own_proxy(&lookup) {
+                Vec::new()
+            } else {
+                crate::system_proxy::live_routes(&crate::system_proxy::host_urls(&crate::system_proxy::CLAUDE_HOSTS))
+            };
+            let (hklm, hkcu) = claude_policy_documents();
+            let user = crate::egress_check::claude_settings_proxy_env();
+            (routes, own_proxy_env(user, hklm.as_deref(), &claude_policy_files(), hkcu.as_deref()))
+        })
+        .await
+        .unwrap_or_default();
+        let way = way_out(routes, &lookup, own, ClaudeRelay::start).await;
+        // Claude Code may reach Anthropic direct with that environment: confirm
+        // the egress before it starts with the user's login (`egress_check`).
+        let allowed = crate::egress_check::check_claude(egress, &way.effective, &way.routes).await;
+        (way, allowed)
+    };
+    read(here, route, local_record, manual, cards, pending, painted).await
+}
+
+/// One read. `route` is only polled when Claude Code is about to be started:
+/// it may evaluate a PAC and check the egress. `local` reads `~/.claude.json`.
+async fn read(
+    here: Here<'_>,
+    route: impl Future<Output = (WayOut, Result<(), Pause>)>,
+    local: impl FnOnce() -> LocalRecord + Send + 'static,
+    manual: bool,
+    cards: &Mutex<RateLimitCache>,
+    pending: impl Fn() -> bool,
+    painted: impl Fn(),
+) -> ProviderRateLimit {
+    let Here { desktop, wait, blocked, candidates } = here;
+    let waiting = wait.active();
     let record = ProbeRecord {
-        at,
-        desktop: DesktopStep::NoRecord,
+        at: (now_epoch() * 1000.0) as u64,
+        desktop: match &desktop {
+            None => DesktopStep::NoRecord,
+            Some(record) => DesktopStep::Found { failure: record.snapshot.live_failure },
+        },
         candidates_found: candidates.len(),
         attempts: Vec::new(),
     };
-    if candidates.is_empty() {
-        remember(record);
-        return Err(RateLimitLiveFailure::ClaudeBinaryNotFound);
-    }
-    // Claude Code reads proxy variables, never Windows settings: hand it the
-    // system proxy for Anthropic's hosts (HTTP only; it does not support
-    // SOCKS). Resolved off the async threads (a PAC is evaluated by WinHTTP).
-    let lookup = |name: &str| std::env::var(name).ok();
-    let (routes, own) = tokio::task::spawn_blocking(move || {
-        let routes = if crate::system_proxy::has_own_proxy(&lookup) {
-            Vec::new()
-        } else {
-            crate::system_proxy::live_routes(&crate::system_proxy::host_urls(&crate::system_proxy::CLAUDE_HOSTS))
+    if blocked || candidates.is_empty() {
+        return match desktop {
+            // As it is, the reason it cannot be used included.
+            Some(desktop) => {
+                remember(record);
+                desktop.snapshot
+            }
+            None if blocked => {
+                log::debug!("Claude nonessential traffic forced off by policy; not starting Claude Code");
+                nonessential_traffic_disabled_snapshot()
+            }
+            None => {
+                remember(record);
+                failed(RateLimitLiveFailure::ClaudeBinaryNotFound, local, None, cards).await
+            }
         };
-        let (hklm, hkcu) = claude_policy_documents();
-        let user = crate::egress_check::claude_settings_proxy_env();
-        (routes, own_proxy_env(user, hklm.as_deref(), &claude_policy_files(), hkcu.as_deref()))
-    })
-    .await
-    .unwrap_or_default();
-    let way = way_out(routes, &lookup, own, ClaudeRelay::start).await;
-    read_live(candidates, way, egress, pending, record).await
+    }
+    {
+        let mut cache = cards.lock().unwrap();
+        let shown = cache.snapshots.get(&RateLimitProvider::ClaudeCode).map(|(row, _)| row);
+        if let Some(found) = usable(desktop.as_ref()).filter(|_| waiting && !manual) {
+            // Keep a manual refresh's failure or pause only on the same
+            // desktop sample. Never copy Claude Code's numbers.
+            let mut card = found.clone();
+            card.live_failure = shown
+                .filter(|row| {
+                    row.source == Some(RateLimitSource::DesktopRecord)
+                        && row.data_as_of == found.data_as_of
+                        && row.meters == found.meters
+                })
+                .and_then(|row| row.live_failure);
+            return card;
+        }
+        // macOS `paintClaudeCache`: a card without numbers does not wait for
+        // Claude Code when the record has some.
+        let empty = shown.is_none_or(|row| row.status != RateLimitStatus::Ok);
+        let wanted = cache.refreshing_providers.contains(&RateLimitProvider::ClaudeCode);
+        if let Some(found) = usable(desktop.as_ref()).filter(|_| empty && wanted) {
+            let generation = cache.generation();
+            cache.store(found.clone(), generation);
+            drop(cache);
+            painted();
+        }
+    }
+    let (way, allowed) = route.await;
+    match allowed {
+        Ok(()) => {}
+        // A SOCKS proxy neither Claude Code nor the relay can follow: it lasts
+        // until the user changes it, so numbers read live, and Claude Code's own
+        // cache, would only grow older. Claude Desktop keeps its record up to
+        // date itself. The card says why (as for any pause, without a retry; the
+        // next refresh checks again).
+        Err(pause @ (Pause::SocksUnusable | Pause::ProxyUnsupported)) => {
+            remember(record);
+            return after_live_failure(pause.live_failure(), LocalRecord::default(), desktop, None, now_epoch());
+        }
+        Err(pause) => {
+            remember(record);
+            return failed(pause.live_failure(), local, desktop, cards).await;
+        }
+    }
+    let mut snapshot = match read_live(candidates, way, pending, record).await {
+        Ok(snapshot) => snapshot,
+        Err(failure) => return failed(failure, local, desktop, cards).await,
+    };
+    if snapshot.empty_reason == Some(RateLimitEmptyReason::SessionWithoutPlanLimits) {
+        if let Some(found) = usable(desktop.as_ref()) {
+            wait.start(cards);
+            return found.clone();
+        }
+        return snapshot;
+    }
+    if snapshot.status == RateLimitStatus::Ok {
+        wait.clear();
+        if let Some(organization) = desktop.and_then(|desktop| desktop.organization) {
+            let local = tokio::task::spawn_blocking(local).await.unwrap_or_default();
+            name_account(&mut snapshot, &local, Some(organization));
+        }
+    }
+    snapshot
+}
+
+/// The card after a live read gave no numbers (`after_live_failure`).
+async fn failed(
+    failure: RateLimitLiveFailure,
+    local: impl FnOnce() -> LocalRecord + Send + 'static,
+    desktop: Option<DesktopRecord>,
+    cards: &Mutex<RateLimitCache>,
+) -> ProviderRateLimit {
+    log::debug!("Claude live quota unavailable: {failure:?}");
+    let local = tokio::task::spawn_blocking(local).await.unwrap_or_default();
+    let shown = cards
+        .lock()
+        .unwrap()
+        .snapshots
+        .get(&RateLimitProvider::ClaudeCode)
+        .map(|(snapshot, _)| snapshot.clone());
+    after_live_failure(failure, local, desktop, shown.as_ref(), now_epoch())
+}
+
+/// The record's numbers, when it has some.
+fn usable(desktop: Option<&DesktopRecord>) -> Option<&ProviderRateLimit> {
+    desktop
+        .map(|desktop| &desktop.snapshot)
+        .filter(|snapshot| snapshot.status == RateLimitStatus::Ok)
 }
 
 /// The proxy variables of Claude Code's own settings: the user's, with the
@@ -335,32 +536,14 @@ async fn way_out(
     WayOut { proxy_env, effective, routes, relay: None }
 }
 
-/// Starts the candidates in turn until one answers, once the way out allows it.
+/// Starts the candidates in turn until one answers. The error is the fixed
+/// reason of the last one tried, as on macOS.
 async fn read_live(
     candidates: Vec<ClaudeLaunch>,
     way: WayOut,
-    egress: crate::egress_check::Settings,
     pending: impl Fn() -> bool,
     mut record: ProbeRecord,
 ) -> Result<ProviderRateLimit, RateLimitLiveFailure> {
-    use crate::egress_check::Pause;
-    // Claude Code may reach Anthropic direct with that environment: confirm
-    // the egress before it starts with the user's login (`egress_check`).
-    match crate::egress_check::check_claude(egress, &way.effective, &way.routes).await {
-        Ok(()) => {}
-        // A SOCKS proxy neither Claude Code nor the relay can follow: it lasts
-        // until the user changes it, so Claude Code's own cache would only grow
-        // older. The card says why, without numbers (and, as for any pause,
-        // without a retry; the next refresh checks again).
-        Err(pause @ (Pause::SocksUnusable | Pause::ProxyUnsupported)) => {
-            remember(record);
-            return Ok(after_live_failure(pause.live_failure(), LocalRecord::default(), None, now_epoch()));
-        }
-        Err(pause) => {
-            remember(record);
-            return Err(pause.live_failure());
-        }
-    }
     let mut last_error = RateLimitLiveFailure::ClaudeNoResponse;
     for candidate in candidates.into_iter().take(MAX_CANDIDATES) {
         if !pending() {
@@ -520,49 +703,59 @@ fn parse_version(output: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// What `~/.claude.json` offers after a failed live read: Claude Code's cache
-/// entry when it is usable, and who is signed in to Claude Code now (only as
-/// the in-process account scope; no profile data is kept).
+/// What `~/.claude.json` offers beside a live read: Claude Code's cache entry
+/// when it is usable, and who is signed in to Claude Code now (only as the
+/// in-process scopes; no profile data is kept).
 #[derive(Default)]
 pub struct LocalRecord {
     pub cached: Option<ProviderRateLimit>,
     pub signed_in: Option<AccountScope>,
+    pub organization: Option<OrganizationScope>,
 }
 
-pub fn local_record() -> LocalRecord {
+fn local_record() -> LocalRecord {
     local_record_from(&claude_config_file(), now_epoch())
 }
 
+/// Says whose numbers Claude Code's are while Claude Desktop is known to use
+/// another organization, and returns whether it is. The file's organization
+/// only counts for numbers of the account the file names.
+fn name_account(
+    numbers: &mut ProviderRateLimit,
+    local: &LocalRecord,
+    desktop: Option<OrganizationScope>,
+) -> bool {
+    let known = numbers.claude_account.is_some() && numbers.claude_account == local.signed_in;
+    let own = local.organization.filter(|_| known);
+    let differ = matches!((own, desktop), (Some(own), Some(desktop)) if own != desktop);
+    numbers.source_label = differ.then(|| CLAUDE_CODE_ACCOUNT.to_string());
+    differ
+}
+
 /// What the card shows after the live read failed, annotated with why: the
-/// numbers it already shows unless Claude Code's own cache is newer, then that
-/// cache; with neither, the failure itself. No program at all is not something
-/// a retry fixes, so it stays an empty state; every other failure is
-/// retryable, as on macOS. `shown` is the card's current snapshot (None for a
-/// result that must not keep numbers).
+/// newest of the numbers it already shows, Claude Code's own cache and Claude
+/// Desktop's record; with none, the failure itself. A record known to be
+/// another organization's only fills in for the other two. No program at all
+/// is not something a retry fixes, so it stays an empty state; every other
+/// failure is retryable, as on macOS. `shown` is the card's current snapshot
+/// (None for a result that must not keep numbers).
 pub fn after_live_failure(
     failure: RateLimitLiveFailure,
     local: LocalRecord,
+    desktop: Option<DesktopRecord>,
     shown: Option<&ProviderRateLimit>,
     now: f64,
 ) -> ProviderRateLimit {
-    let LocalRecord { cached, signed_in } = local;
-    // macOS `RateLimitCoordinator`: the disk cache replaces the card only when
-    // it was produced later (`isNewerSnapshot`); otherwise the card keeps its
-    // numbers, source and plan and takes the reason (`markLiveFailure`), so a
-    // timeout cannot turn a reading from a minute ago into an older cached one.
-    // As on macOS (vibe-usage-app#294): numbers known to be another account's
-    // (Claude Code now signed in to someone else) are not kept.
-    let keep = shown.filter(|shown| {
-        shown.status == RateLimitStatus::Ok
-            && !matches!((shown.claude_account, signed_in), (Some(was), Some(is)) if was != is)
-            && !cached.as_ref().is_some_and(|cached| is_newer(cached, shown))
+    // The record was just read again: what the card has from it is no newer.
+    let shown = shown.filter(|shown| shown.source != Some(RateLimitSource::DesktopRecord));
+    let mut own = own_numbers(&local, shown);
+    let differ = own.as_mut().is_some_and(|own| {
+        name_account(own, &local, desktop.as_ref().and_then(|desktop| desktop.organization))
     });
-    if let Some(shown) = keep {
-        return keep_numbers(shown, failure, now);
-    }
-    if let Some(mut snapshot) = cached {
-        snapshot.live_failure = Some(failure);
-        return snapshot;
+    let record = usable(desktop.as_ref())
+        .filter(|record| own.as_ref().is_none_or(|own| !differ && is_newer(record, own)));
+    if let Some(numbers) = record.or(own.as_ref()) {
+        return keep_numbers(numbers, failure, now);
     }
     // Nothing to retry: no program, or a read paused on purpose.
     if failure == RateLimitLiveFailure::ClaudeBinaryNotFound || failure.is_pause() {
@@ -579,6 +772,26 @@ pub fn after_live_failure(
         Some(RateLimitSource::Live),
         failure,
     )
+}
+
+/// Claude Code's own numbers after a failed read: the card's, or its cache.
+///
+/// macOS `RateLimitCoordinator`: the disk cache replaces the card only when
+/// it was produced later (`isNewerSnapshot`); otherwise the card keeps its
+/// numbers, source and plan and takes the reason (`markLiveFailure`), so a
+/// timeout cannot turn a reading from a minute ago into an older cached one.
+/// As on macOS (vibe-usage-app#294): numbers known to be another account's
+/// (Claude Code now signed in to someone else) are not kept.
+fn own_numbers(local: &LocalRecord, shown: Option<&ProviderRateLimit>) -> Option<ProviderRateLimit> {
+    let cached = local.cached.as_ref();
+    shown
+        .filter(|shown| {
+            shown.status == RateLimitStatus::Ok
+                && !matches!((shown.claude_account, local.signed_in), (Some(was), Some(is)) if was != is)
+                && !cached.is_some_and(|cached| is_newer(cached, shown))
+        })
+        .or(cached)
+        .cloned()
 }
 
 /// The numbers a card shows, kept with why the new read gave none.
@@ -845,13 +1058,17 @@ fn snapshot_from_payload(
         .and_then(Value::as_bool)
         == Some(false)
     {
-        let mut snapshot =
-            ProviderRateLimit::empty(RateLimitProvider::ClaudeCode, RateLimitStatus::NoData);
-        snapshot.empty_reason = Some(RateLimitEmptyReason::SessionWithoutPlanLimits);
-        snapshot.source = Some(RateLimitSource::Live);
-        return Some(snapshot);
+        return Some(session_without_plan_limits());
     }
     parse_payload(root, now, initialize_subscription_type)
+}
+
+fn session_without_plan_limits() -> ProviderRateLimit {
+    let mut snapshot =
+        ProviderRateLimit::empty(RateLimitProvider::ClaudeCode, RateLimitStatus::NoData);
+    snapshot.empty_reason = Some(RateLimitEmptyReason::SessionWithoutPlanLimits);
+    snapshot.source = Some(RateLimitSource::Live);
+    snapshot
 }
 
 fn parse_payload(
@@ -981,6 +1198,9 @@ fn local_record_from(path: &Path, now: f64) -> LocalRecord {
     LocalRecord {
         cached: root.as_ref().and_then(|root| cached_snapshot_in(root, now)),
         signed_in: root.as_ref().and_then(signed_in_account),
+        organization: root.as_ref().and_then(|root| {
+            OrganizationScope::new(root.pointer("/oauthAccount/organizationUuid")?.as_str())
+        }),
     }
 }
 
@@ -1493,7 +1713,17 @@ mod tests {
     /// only when it is newer than what the card shows; an older cache leaves
     /// the newer numbers, their source and plan in place.
     fn cache_only(cached: Option<ProviderRateLimit>) -> LocalRecord {
-        LocalRecord { cached, signed_in: None }
+        LocalRecord { cached, ..Default::default() }
+    }
+
+    /// `after_live_failure` without a Claude Desktop record.
+    fn after_live_failure(
+        failure: RateLimitLiveFailure,
+        local: LocalRecord,
+        shown: Option<&ProviderRateLimit>,
+        now: f64,
+    ) -> ProviderRateLimit {
+        super::after_live_failure(failure, local, None, shown, now)
     }
 
     #[test]
@@ -2006,9 +2236,9 @@ mod tests {
     "#;
     const USAGE: &str = r#"{"subscription_type":"max","rate_limits":{"five_hour":{"utilization":14}}}"#;
 
-    fn stand_in(dir: &Path) -> Vec<ClaudeLaunch> {
+    fn stand_in(dir: &Path, source: &str) -> Vec<ClaudeLaunch> {
         let script = dir.join("claude.cjs");
-        std::fs::write(&script, STAND_IN).unwrap();
+        std::fs::write(&script, source).unwrap();
         // The Node the app ships, where it was fetched (Windows CI).
         let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/resources/node/node.exe");
         vec![ClaudeLaunch {
@@ -2034,13 +2264,18 @@ mod tests {
         way_out(routes, &lookup, own, ClaudeRelay::start).await
     }
 
-    async fn read(dir: &Path, way: WayOut) -> Result<ProviderRateLimit, RateLimitLiveFailure> {
-        let record = ProbeRecord { at: 0, desktop: DesktopStep::NoRecord, candidates_found: 1, attempts: Vec::new() };
-        read_live(stand_in(dir), way, crate::egress_check::EgressMode::Auto.settings(), || true, record).await
+    /// A read with only Claude Code installed.
+    async fn read(dir: &Path, way: WayOut) -> ProviderRateLimit {
+        let auto = crate::egress_check::EgressMode::Auto.settings();
+        let allowed = crate::egress_check::check_claude(auto, &way.effective, &way.routes).await;
+        let wait = PlanWait::load(dir, 0);
+        let here = Here { desktop: None, wait: &wait, blocked: false, candidates: stand_in(dir, STAND_IN) };
+        let cards = Mutex::default();
+        super::read(here, async { (way, allowed) }, LocalRecord::default, false, &cards, || true, || ()).await
     }
 
-    fn five_hour(read: Result<ProviderRateLimit, RateLimitLiveFailure>) -> f64 {
-        read.unwrap().five_hour.unwrap().utilization
+    fn five_hour(card: ProviderRateLimit) -> f64 {
+        card.five_hour.unwrap().utilization
     }
 
     /// The point of the relay (vibe-usage-windows#134): with only a SOCKS5
@@ -2089,13 +2324,13 @@ mod tests {
             let proxy = SocksServer::start(behavior).await;
             let way = way(all_socks(&proxy.address), &[], &[]).await;
             let relay = way.relay.as_ref().unwrap().url().to_string();
-            assert_eq!(read(dir.path(), way).await, Err(RateLimitLiveFailure::ClaudeNoResponse), "{behavior:?}");
+            assert_eq!(read(dir.path(), way).await.live_failure, Some(RateLimitLiveFailure::ClaudeNoResponse), "{behavior:?}");
             closes(&relay).await;
         }
         // Nothing listens there: the card names the proxy.
         let (_held, address) = closed_port();
         let way = way(all_socks(&address), &[], &[]).await;
-        assert_eq!(read(dir.path(), way).await, Err(RateLimitLiveFailure::ProxyUnresolved));
+        assert_eq!(read(dir.path(), way).await.live_failure, Some(RateLimitLiveFailure::ProxyUnresolved));
     }
 
     /// What the relay cannot help with stays paused, and Claude Code unstarted.
@@ -2123,7 +2358,7 @@ mod tests {
         let failed = way_out(all_socks(&proxy.address), &lookup, HashMap::new(), async |_| Err(std::io::ErrorKind::AddrInUse.into())).await;
         for (name, way, relayed, reason) in paused.into_iter().chain([("the relay cannot start", failed, false, EgressUnconfirmed)]) {
             assert_eq!(way.relay.is_some(), relayed, "{name}");
-            let card = read(dir.path(), way).await.unwrap();
+            let card = read(dir.path(), way).await;
             assert_eq!((card.status, card.live_failure), (RateLimitStatus::NoData, Some(reason)), "{name}");
             assert!(card.five_hour.is_none(), "{name}");
         }
@@ -2144,7 +2379,7 @@ mod tests {
         for (hklm, files) in [(None, vec![managed]), (Some(r#"{"env":{"NO_PROXY":"api.anthropic.com"}}"#), Vec::new())] {
             let own = own_proxy_env(user(), hklm, &files, None);
             let way = way_out(all_socks(&proxy.address), &lookup, own, ClaudeRelay::start).await;
-            let card = read(dir.path(), way).await.unwrap();
+            let card = read(dir.path(), way).await;
             assert_eq!(card.live_failure, Some(RateLimitLiveFailure::EgressUnconfirmed), "{hklm:?}");
             assert!(card.five_hour.is_none(), "{hklm:?}");
         }
@@ -2182,6 +2417,595 @@ mod tests {
         ] {
             assert!(way.relay.is_none(), "{expected:?}");
             assert_eq!(decide(&way), expected);
+        }
+    }
+
+    /// A stand-in for Claude Code that counts its starts and answers with
+    /// `answer.json` beside it; without that file it ends unanswered.
+    const COUNTED: &str = r#"
+        const fs = require("node:fs");
+        const beside = (name) => require("node:path").join(__dirname, name);
+        fs.appendFileSync(beside("starts"), ".");
+        if (!fs.existsSync(beside("answer.json"))) process.exit(1);
+        const answer = JSON.parse(fs.readFileSync(beside("answer.json"), "utf8"));
+        require("node:readline").createInterface({ input: process.stdin }).on("line", (line) => {
+            const { request_id } = JSON.parse(line);
+            const response = { request_id, subtype: "success", response: answer[request_id] };
+            process.stdout.write(JSON.stringify({ type: "control_response", response }) + "\n");
+        });
+    "#;
+
+    const HOUR: f64 = 3600.0;
+    const EMAIL: &str = "a@example.invalid";
+
+    /// A computer with Claude Desktop's record and Claude Code on it.
+    struct Computer {
+        dir: tempfile::TempDir,
+        wait: PlanWait,
+        here: std::cell::Cell<(bool, bool)>,
+        cards: Mutex<RateLimitCache>,
+        /// What the card showed at each early publication.
+        painted: Mutex<Vec<f64>>,
+        routed: std::cell::Cell<bool>,
+        /// Claude is turned off while the read runs.
+        closed: std::cell::Cell<bool>,
+    }
+
+    impl Computer {
+        fn new() -> Self {
+            let dir = tempfile::tempdir().unwrap();
+            Self {
+                wait: PlanWait::load(&dir.path().join("local-data"), 0),
+                dir,
+                here: std::cell::Cell::new((false, true)),
+                cards: Mutex::default(),
+                painted: Mutex::default(),
+                routed: std::cell::Cell::new(false),
+                closed: std::cell::Cell::new(false),
+            }
+        }
+
+        fn environment(&self) -> DiscoveryEnvironment {
+            DiscoveryEnvironment {
+                home: self.dir.path().into(),
+                path_directories: vec![],
+                path_extensions: vec![],
+                app_data: Some(self.dir.path().join("Roaming")),
+                local_app_data: Some(self.dir.path().join("Local")),
+                program_files: vec![],
+                windows: true,
+            }
+        }
+
+        fn write(&self, name: &str, text: String) {
+            let file = self.dir.path().join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        }
+
+        /// Claude Desktop's samples: hours ago, organization, 5h percent.
+        fn record(&self, samples: &[(f64, &str, f64)]) {
+            let now = now_epoch();
+            let samples: Vec<_> = samples
+                .iter()
+                .map(|(hours, org, used)| json!({"t": (now - hours * HOUR) * 1000.0, "org": org, "u": {"fh": used}}))
+                .collect();
+            let text = json!({"version": 2, "samples": samples}).to_string();
+            self.write("Roaming/Claude/plan-usage-history.json", text);
+        }
+
+        /// Another Claude Desktop beside the first: whose record counts is unclear.
+        fn second_desktop(&self) {
+            let text = json!({"version": 2, "samples": []}).to_string();
+            self.write("Local/Claude-Data/claude_abc/plan-usage-history.json", text);
+        }
+
+        fn forget(&self, name: &str) {
+            std::fs::remove_file(self.dir.path().join(name)).unwrap();
+        }
+
+        fn forget_record(&self) {
+            self.forget("Roaming/Claude/plan-usage-history.json");
+        }
+
+        /// Claude Code answers with this usage from now on.
+        fn answers(&self, usage: Value) {
+            let account = json!({"account": {"email": EMAIL, "organization": "Org"}});
+            self.write("answer.json", json!({"vibe-init": account, "vibe-usage": usage}).to_string());
+        }
+
+        fn answers_live(&self) {
+            self.answers(json!({"rate_limits": {"five_hour": {"utilization": 14}}}));
+        }
+
+        /// `~/.claude.json`: who is signed in, and a cache of that age.
+        fn signed_in(&self, email: &str, organization: &str, cache: Option<(f64, f64)>) {
+            let cache = cache.map(|(hours, used)| json!({
+                "accountUuid": "uuid",
+                "fetchedAtMs": (now_epoch() - hours * HOUR) * 1000.0,
+                "utilization": {"five_hour": {"utilization": used}}
+            }));
+            let account = json!({
+                "accountUuid": "uuid", "emailAddress": email,
+                "organizationName": "Org", "organizationUuid": organization
+            });
+            let config = json!({"oauthAccount": account, "cachedUsageUtilization": cache});
+            self.write(".claude.json", config.to_string());
+        }
+
+        fn starts(&self) -> usize {
+            std::fs::read(self.dir.path().join("starts")).map_or(0, |starts| starts.len())
+        }
+
+        fn restart(&mut self, now_ms: u64) {
+            self.cards = Mutex::default();
+            self.wait = PlanWait::load(&self.dir.path().join("local-data"), now_ms);
+        }
+
+        fn desktop(&self) -> Option<DesktopRecord> {
+            claude_desktop::read_record(&self.environment(), now_epoch())
+        }
+
+        /// One read as `rate_limits::read_selected` runs it, the card stored.
+        async fn read(&self, manual: bool, allowed: Result<(), Pause>) -> ProviderRateLimit {
+            let (blocked, installed) = self.here.get();
+            let here = Here {
+                desktop: self.desktop(),
+                wait: &self.wait,
+                blocked,
+                candidates: if installed { stand_in(self.dir.path(), COUNTED) } else { vec![] },
+            };
+            let config = self.dir.path().join(".claude.json");
+            let local = move || local_record_from(&config, now_epoch());
+            let route = async {
+                self.routed.set(true);
+                let way = WayOut { proxy_env: vec![], effective: HashMap::new(), routes: vec![], relay: None };
+                (way, allowed)
+            };
+            let shown = || {
+                let cards = self.cards.lock().unwrap();
+                cards.snapshots[&RateLimitProvider::ClaudeCode].0.clone()
+            };
+            let painted = || self.painted.lock().unwrap().push(used(&shown()));
+            self.routed.set(false);
+            let reading = if self.closed.get() { vec![] } else { vec![RateLimitProvider::ClaudeCode] };
+            self.cards.lock().unwrap().refreshing_providers = reading;
+            let card = super::read(here, route, local, manual, &self.cards, || true, painted).await;
+            let mut cards = self.cards.lock().unwrap();
+            if self.closed.get() {
+                return card;
+            }
+            cards.refreshing_providers.clear();
+            let generation = cards.generation();
+            cards.store(card.clone(), generation);
+            card
+        }
+
+        fn painted(&self) -> Vec<f64> {
+            std::mem::take(&mut self.painted.lock().unwrap())
+        }
+    }
+
+    /// The 5h percent of a card that shows numbers, wherever they are from.
+    fn used(card: &ProviderRateLimit) -> f64 {
+        assert_eq!(card.status, RateLimitStatus::Ok, "{:?}", card.live_failure);
+        card.five_hour.as_ref().map_or_else(|| card.meters[0].utilization, |window| window.utilization)
+    }
+
+    /// What a card shows: its number, where that is from and why the live read
+    /// gave none.
+    fn facts(card: &ProviderRateLimit) -> (f64, RateLimitSource, Option<RateLimitLiveFailure>) {
+        (used(card), card.source.unwrap(), card.live_failure)
+    }
+
+    #[tokio::test]
+    async fn the_record_shows_until_the_live_numbers_are_in() {
+        let computer = Computer::new();
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers_live();
+        let live = (14.0, RateLimitSource::Live, None);
+        assert_eq!(facts(&computer.read(false, Ok(())).await), live);
+        assert_eq!((computer.painted(), computer.starts()), (vec![28.0], 1));
+
+        // A card with numbers keeps them until then.
+        assert_eq!(facts(&computer.read(false, Ok(())).await), live);
+        assert_eq!((computer.painted(), computer.starts()), (vec![], 2));
+    }
+
+    #[tokio::test]
+    async fn a_record_that_cannot_be_used_does_not_stop_the_live_read() {
+        let several = |computer: &Computer| computer.record(&[(5.0, "two", 9.0), (2.0, "one", 28.0)]);
+        let old = |computer: &Computer| computer.record(&[(25.0, "one", 28.0)]);
+        let installs = |computer: &Computer| {
+            computer.record(&[(2.0, "one", 28.0)]);
+            computer.second_desktop();
+        };
+        for (name, prepare) in [("several organizations", several as fn(&Computer)), ("old", old), ("two installations", installs)] {
+            let computer = Computer::new();
+            prepare(&computer);
+            computer.answers_live();
+            let card = computer.read(false, Ok(())).await;
+            assert_eq!(facts(&card), (14.0, RateLimitSource::Live, None), "{name}");
+            assert_eq!((computer.painted(), computer.starts()), (vec![], 1), "{name}");
+        }
+    }
+
+    #[tokio::test]
+    async fn turning_claude_off_during_route_evaluation_prevents_launch() {
+        let computer = Computer::new();
+        computer.answers_live();
+        let here = Here {
+            desktop: None,
+            wait: &computer.wait,
+            blocked: false,
+            candidates: stand_in(computer.dir.path(), COUNTED),
+        };
+        let route = async {
+            computer.closed.set(true);
+            let way = WayOut { proxy_env: vec![], effective: HashMap::new(), routes: vec![], relay: None };
+            (way, Ok(()))
+        };
+        let pending = || !computer.closed.get();
+        let card = super::read(here, route, LocalRecord::default, false, &computer.cards, pending, || ()).await;
+        assert!(computer.closed.get());
+        assert_eq!((card.status, computer.starts()), (RateLimitStatus::NoData, 0));
+    }
+
+    /// A read that ends after Claude was turned off leaves nothing behind.
+    #[tokio::test]
+    async fn a_read_nobody_waits_for_keeps_nothing() {
+        let mut computer = Computer::new();
+        computer.closed.set(true);
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers(json!({"rate_limits_available": false}));
+        computer.read(false, Ok(())).await;
+        assert_eq!((computer.painted(), computer.starts()), (vec![], 1));
+        assert!(computer.cards.lock().unwrap().snapshots.is_empty());
+        assert!(!computer.wait.active());
+        assert!(!computer.wait.path.exists());
+        computer.closed.set(false);
+        computer.restart((now_epoch() * 1000.0) as u64);
+        computer.answers_live();
+        assert_eq!(used(&computer.read(false, Ok(())).await), 14.0);
+        assert_eq!(computer.starts(), 2);
+    }
+
+    /// With only Claude Desktop, or under a policy that keeps Claude Code from
+    /// reading, the card is the record's, with its own reason if it has one.
+    #[tokio::test]
+    async fn without_claude_code_the_card_is_the_record_as_it_is() {
+        use RateLimitLiveFailure::*;
+        for here in [(false, false), (true, true)] {
+            let computer = Computer::new();
+            computer.here.set(here);
+            let none = computer.read(false, Ok(())).await;
+            assert_eq!(none.status, RateLimitStatus::NoData);
+            assert_eq!(
+                (none.live_failure, none.empty_reason),
+                if here.0 {
+                    (None, Some(RateLimitEmptyReason::NonessentialTrafficDisabled))
+                } else {
+                    (Some(ClaudeBinaryNotFound), None)
+                }
+            );
+
+            computer.record(&[(2.0, "one", 28.0)]);
+            let card = computer.read(false, Ok(())).await;
+            assert_eq!(facts(&card), (28.0, RateLimitSource::DesktopRecord, None));
+
+            let mut reasons = Vec::new();
+            let mut check = |card: ProviderRateLimit| {
+                assert_eq!(card, computer.desktop().unwrap().snapshot);
+                reasons.push(card.live_failure.unwrap());
+            };
+            computer.record(&[(25.0, "one", 28.0)]);
+            check(computer.read(false, Ok(())).await);
+            computer.record(&[(5.0, "two", 9.0), (2.0, "one", 28.0)]);
+            check(computer.read(false, Ok(())).await);
+            computer.write("Roaming/Claude/plan-usage-history.json", "{".into());
+            check(computer.read(false, Ok(())).await);
+            computer.second_desktop();
+            check(computer.read(false, Ok(())).await);
+            assert_eq!(
+                reasons,
+                [DesktopRecordStale, DesktopMixedOrganizations, DesktopRecordUnreadable, DesktopMultipleInstalls]
+            );
+            assert_eq!((computer.starts(), computer.routed.get()), (0, false));
+        }
+    }
+
+    /// Claude Code with an API key, a relay service or a cloud provider: Claude
+    /// Desktop's numbers stay, and it is not asked again for half an hour.
+    #[tokio::test]
+    async fn a_login_without_plan_limits_leaves_the_record_and_is_not_asked_again_soon() {
+        let computer = Computer::new();
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers(json!({"rate_limits_available": false}));
+        let record = (28.0, RateLimitSource::DesktopRecord, None);
+        for (manual, starts) in [(false, 1), (false, 1), (true, 2), (false, 2)] {
+            assert_eq!(facts(&computer.read(manual, Ok(())).await), record);
+            assert_eq!(computer.starts(), starts);
+        }
+        assert!(!computer.routed.get(), "the route, and its egress check, wait too");
+
+        // Without a usable record the card names the login, and every read asks:
+        // signing in with a subscription shows at the next one.
+        computer.forget_record();
+        for starts in [3, 4] {
+            let card = computer.read(false, Ok(())).await;
+            assert_eq!(card.status, RateLimitStatus::NoData);
+            assert_eq!(card.empty_reason, Some(RateLimitEmptyReason::SessionWithoutPlanLimits));
+            assert_eq!(computer.starts(), starts);
+        }
+
+        computer.record(&[(2.0, "one", 28.0)]);
+        tokio::time::pause();
+        tokio::time::advance(WITHOUT_PLAN_AGE).await;
+        tokio::time::resume();
+        computer.read(false, Ok(())).await;
+        assert_eq!(computer.starts(), 5);
+
+        // Signed in with a subscription since: a live answer ends the wait.
+        computer.answers_live();
+        for starts in [6, 7] {
+            assert_eq!(used(&computer.read(starts == 6, Ok(())).await), 14.0);
+            assert_eq!(computer.starts(), starts);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_wait_survives_restart_and_a_manual_live_answer_clears_it() {
+        let mut computer = Computer::new();
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers(json!({"rate_limits_available": false}));
+        computer.read(false, Ok(())).await;
+        computer.restart((now_epoch() * 1000.0) as u64);
+        computer.answers_live();
+        let card = computer.read(false, Ok(())).await;
+        assert_eq!((computer.starts(), computer.routed.get()), (1, false));
+        assert_eq!(facts(&card), (28.0, RateLimitSource::DesktopRecord, None));
+
+        assert_eq!(used(&computer.read(true, Ok(())).await), 14.0);
+        assert!(!computer.wait.path.exists());
+        computer.restart((now_epoch() * 1000.0) as u64);
+        assert_eq!(used(&computer.read(false, Ok(())).await), 14.0);
+        assert_eq!(computer.starts(), 3);
+    }
+
+    #[tokio::test]
+    async fn restarting_and_reading_without_a_record_do_not_extend_the_wait() {
+        let mut computer = Computer::new();
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers(json!({"rate_limits_available": false}));
+        let before = (now_epoch() * 1000.0) as u64;
+        computer.read(false, Ok(())).await;
+        let bytes = std::fs::read(&computer.wait.path).unwrap();
+        let end: u64 = serde_json::from_slice(&bytes).unwrap();
+        let after = (now_epoch() * 1000.0) as u64;
+        assert!((before + 1_800_000..=after + 1_800_000).contains(&end));
+
+        computer.restart(end - 60_000);
+        computer.forget_record();
+        let card = computer.read(false, Ok(())).await;
+        assert_eq!(card.empty_reason, Some(RateLimitEmptyReason::SessionWithoutPlanLimits));
+        assert_eq!(std::fs::read(&computer.wait.path).unwrap(), bytes);
+        computer.record(&[(1.0, "one", 33.0)]);
+        computer.answers_live();
+        assert_eq!(used(&computer.read(false, Ok(())).await), 33.0);
+        assert_eq!((computer.starts(), computer.routed.get()), (2, false));
+
+        tokio::time::pause();
+        tokio::time::advance(Duration::from_secs(60)).await;
+        tokio::time::resume();
+        computer.read(false, Err(Pause::Unconfirmed)).await;
+        assert!(computer.routed.get());
+        assert!(!computer.wait.path.exists());
+        assert_eq!(used(&computer.read(false, Ok(())).await), 14.0);
+        assert_eq!(computer.starts(), 3);
+    }
+
+    #[tokio::test]
+    async fn invalid_expired_or_clock_skewed_deadlines_do_not_pause_the_reader() {
+        let mut computer = Computer::new();
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers_live();
+        for data in ["{", "9999999", "10000000", "11800001", "18446744073709551615", "123456789012345678901"] {
+            computer.write("local-data/claude-wait-until.json", data.into());
+            computer.restart(10_000_000);
+            assert!(!computer.wait.path.exists());
+            assert_eq!(used(&computer.read(false, Ok(())).await), 14.0);
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unwritable_local_directory_still_honors_the_in_process_wait() {
+        let computer = Computer::new();
+        computer.write("local-data", String::new());
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers(json!({"rate_limits_available": false}));
+        computer.read(false, Ok(())).await;
+        computer.answers_live();
+        assert_eq!(used(&computer.read(false, Ok(())).await), 28.0);
+        assert_eq!((computer.starts(), computer.routed.get()), (1, false));
+        assert_eq!(used(&computer.read(true, Ok(())).await), 14.0);
+        assert_eq!(used(&computer.read(false, Ok(())).await), 14.0);
+    }
+
+    #[tokio::test]
+    async fn no_usable_record_does_not_start_a_wait_for_a_later_record() {
+        let computer = Computer::new();
+        computer.answers(json!({"rate_limits_available": false}));
+        computer.read(false, Ok(())).await;
+        computer.record(&[(25.0, "one", 28.0)]);
+        let card = computer.read(false, Ok(())).await;
+        assert_eq!(card.empty_reason, Some(RateLimitEmptyReason::SessionWithoutPlanLimits));
+        assert!(!computer.wait.path.exists());
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers_live();
+        assert_eq!(facts(&computer.read(false, Ok(())).await), (14.0, RateLimitSource::Live, None));
+        assert_eq!(computer.starts(), 3);
+    }
+
+    #[tokio::test]
+    async fn waiting_keeps_a_manual_failure_on_the_same_desktop_reading_only() {
+        let computer = Computer::new();
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers(json!({"rate_limits_available": false}));
+        computer.read(false, Ok(())).await;
+
+        computer.forget("answer.json");
+        let failed = (28.0, RateLimitSource::DesktopRecord, Some(RateLimitLiveFailure::ClaudeNoResponse));
+        assert_eq!(facts(&computer.read(true, Ok(())).await), failed);
+        assert_eq!(facts(&computer.read(false, Ok(())).await), failed);
+        assert!(!computer.routed.get());
+
+        computer.record(&[(1.0, "one", 28.0)]);
+        assert_eq!(facts(&computer.read(false, Ok(())).await), (28.0, RateLimitSource::DesktopRecord, None));
+        assert_eq!((computer.starts(), computer.routed.get()), (2, false));
+    }
+
+    #[tokio::test]
+    async fn waiting_keeps_a_manual_pause_on_the_same_desktop_reading_only() {
+        let mut computer = Computer::new();
+        computer.record(&[(2.0, "one", 28.0)]);
+        computer.answers(json!({"rate_limits_available": false}));
+        computer.read(false, Ok(())).await;
+        let pause = Pause::Unconfirmed;
+        let paused = (28.0, RateLimitSource::DesktopRecord, Some(pause.live_failure()));
+        assert_eq!(facts(&computer.read(true, Err(pause)).await), paused);
+        assert_eq!(facts(&computer.read(false, Ok(())).await), paused);
+        assert!(!computer.routed.get());
+
+        computer.restart((now_epoch() * 1000.0) as u64);
+        assert_eq!(facts(&computer.read(false, Ok(())).await), (28.0, RateLimitSource::DesktopRecord, None));
+        assert_eq!(facts(&computer.read(true, Err(pause)).await), paused);
+        computer.record(&[(1.0, "one", 33.0)]);
+        let record = (33.0, RateLimitSource::DesktopRecord, None);
+        assert_eq!(facts(&computer.read(false, Ok(())).await), record);
+        computer.signed_in(EMAIL, "two", Some((0.5, 41.0)));
+        assert_eq!(computer.read(true, Err(pause)).await.source, Some(RateLimitSource::Cache));
+        assert_eq!(facts(&computer.read(false, Ok(())).await), record);
+        assert_eq!((computer.starts(), computer.routed.get()), (1, false));
+    }
+
+    #[tokio::test]
+    async fn a_failed_read_shows_the_newest_numbers_there_are() {
+        use RateLimitSource::{Cache, DesktopRecord, Live};
+        let reason = Some(RateLimitLiveFailure::ClaudeNoResponse);
+        let computer = Computer::new();
+        let none = computer.read(false, Ok(())).await;
+        assert_eq!((none.status, none.live_failure), (RateLimitStatus::RetryableError, reason));
+
+        computer.record(&[(2.0, "one", 28.0)]);
+        assert_eq!(facts(&computer.read(false, Ok(())).await), (28.0, DesktopRecord, reason));
+        computer.signed_in(EMAIL, "one", Some((1.0, 41.0)));
+        assert_eq!(facts(&computer.read(false, Ok(())).await), (41.0, Cache, reason));
+        computer.signed_in(EMAIL, "one", Some((48.0, 41.0)));
+        *computer.cards.lock().unwrap() = Default::default();
+        assert_eq!(facts(&computer.read(false, Ok(())).await), (28.0, DesktopRecord, reason));
+        // A newer record replaces the one on the card.
+        computer.record(&[(1.0, "one", 33.0)]);
+        assert_eq!(facts(&computer.read(false, Ok(())).await), (33.0, DesktopRecord, reason));
+
+        computer.answers_live();
+        computer.read(false, Ok(())).await;
+        computer.forget("answer.json");
+        assert_eq!(facts(&computer.read(false, Ok(())).await), (14.0, Live, reason));
+        computer.record(&[(0.0, "one", 35.0)]);
+        assert_eq!(facts(&computer.read(false, Ok(())).await), (35.0, DesktopRecord, reason));
+
+        // The record's own reason is not the one to name.
+        *computer.cards.lock().unwrap() = Default::default();
+        computer.forget(".claude.json");
+        computer.record(&[(25.0, "one", 28.0)]);
+        let old = computer.read(false, Ok(())).await;
+        assert_eq!((old.status, old.live_failure), (RateLimitStatus::RetryableError, reason));
+        assert_eq!(computer.starts(), 9);
+    }
+
+    /// Whatever pauses the read, Claude Code is not started and the record's
+    /// numbers stay, with the reason.
+    #[tokio::test]
+    async fn a_paused_read_keeps_the_record_and_starts_nothing() {
+        let region = vibe_core::EgressRegion::CN;
+        for (pause, keeps_live) in [
+            (Pause::RegionUnsupported(region), true),
+            (Pause::Unconfirmed, true),
+            (Pause::ProxyNotDetected, true),
+            (Pause::SocksUnusable, false),
+            (Pause::ProxyUnsupported, false),
+        ] {
+            let computer = Computer::new();
+            computer.answers_live();
+            computer.record(&[(2.0, "one", 28.0)]);
+            let reason = Some(pause.live_failure());
+            let record = (28.0, RateLimitSource::DesktopRecord, reason);
+            for manual in [false, true] {
+                let card = computer.read(manual, Err(pause)).await;
+                assert_eq!(facts(&card), record, "{pause:?}");
+                assert_eq!(card.data_as_of, computer.desktop().unwrap().snapshot.data_as_of);
+            }
+            assert_eq!((computer.painted(), computer.starts()), (vec![28.0], 0), "{pause:?}");
+
+            // Numbers read live before it stay only while the read may resume
+            // by itself; without a record there are then none.
+            computer.read(true, Ok(())).await;
+            let card = computer.read(true, Err(pause)).await;
+            assert_eq!(facts(&card), if keeps_live { (14.0, RateLimitSource::Live, reason) } else { record }, "{pause:?}");
+            computer.read(true, Ok(())).await;
+            computer.forget_record();
+            let card = computer.read(true, Err(pause)).await;
+            assert_eq!(card.live_failure, reason);
+            assert_eq!(card.status == RateLimitStatus::Ok, keeps_live, "{pause:?}");
+            assert_eq!(computer.starts(), 2);
+        }
+    }
+
+    /// Claude Code's numbers name their account only while Claude Desktop is
+    /// known to use another organization; then the two do not replace each other.
+    #[tokio::test]
+    async fn numbers_of_another_organization_are_named_and_not_mixed() {
+        let name = Some(CLAUDE_CODE_ACCOUNT.to_string());
+        let computer = Computer::new();
+        computer.answers_live();
+        for (case, email, organization, record, expected) in [
+            ("another", EMAIL, "two", (1.0, "one"), &name),
+            ("the same", EMAIL, "ONE", (1.0, "one"), &None),
+            ("an old record", EMAIL, "two", (25.0, "one"), &None),
+            ("the file names another account", "b@example.invalid", "two", (1.0, "one"), &None),
+            ("the file has no organization", EMAIL, "", (1.0, "one"), &None),
+        ] {
+            computer.signed_in(email, organization, None);
+            computer.record(&[(record.0, record.1, 28.0)]);
+            let card = computer.read(false, Ok(())).await;
+            assert_eq!((used(&card), &card.source_label), (14.0, expected), "{case}");
+        }
+        // Not signed in, or two Claude Desktops: not known either.
+        computer.signed_in(EMAIL, "two", None);
+        computer.record(&[(1.0, "one", 28.0)]);
+        computer.second_desktop();
+        assert_eq!(computer.read(false, Ok(())).await.source_label, None);
+
+        // The read fails: an old number of the same account stays beside a
+        // newer one of another organization, and gives way otherwise.
+        for (organization, card, label) in [
+            ("two", (41.0, RateLimitSource::Cache), &name),
+            ("one", (28.0, RateLimitSource::DesktopRecord), &None),
+            ("", (28.0, RateLimitSource::DesktopRecord), &None),
+        ] {
+            let computer = Computer::new();
+            computer.record(&[(1.0, "one", 28.0)]);
+            computer.signed_in(EMAIL, organization, Some((48.0, 41.0)));
+            let failed = computer.read(false, Ok(())).await;
+            let (used, source, _) = facts(&failed);
+            assert_eq!((used, source), card, "{organization}");
+            assert_eq!(failed.source_label.as_ref().filter(|_| source == RateLimitSource::Cache), label.as_ref(), "{organization}");
+
+            // With nothing else, another organization's record still shows.
+            computer.signed_in(EMAIL, organization, None);
+            *computer.cards.lock().unwrap() = Default::default();
+            let (used, source, _) = facts(&computer.read(false, Ok(())).await);
+            assert_eq!((used, source), (28.0, RateLimitSource::DesktopRecord), "{organization}");
         }
     }
 }

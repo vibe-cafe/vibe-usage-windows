@@ -326,21 +326,23 @@ internal sealed partial class AppModel : IDisposable
 
     /// <summary>
     /// Null reads every enabled subscription: the new panel's 「刷新额度」,
-    /// whichever row is picked (Mac #258). A provider reads only that one:
-    /// a row's 「重试」 (and the classic Codex card).
+    /// whichever row is picked (Mac #258). 「重试」 reads that row alone,
+    /// except on classic where all but Codex still refresh every card.
     /// </summary>
-    public void RefreshQuotas(DisplayProvider? only)
+    public void RefreshQuotas(DisplayProvider? target, bool classicRetry = false)
     {
         if (QuotasBusy)
         {
             ShellLog.Write("quota refresh ignored: a read is in flight");
             return;
         }
+        var only = classicRetry && target != DisplayProvider.Codex ? null : target;
         ShellLog.Write($"quota refresh requested scope={(only?.ToString() ?? "all")}");
         if (only is { } provider)
             Run(() => backend.RefreshQuotaAsync(DisplayMapping.Backend(provider)), "refresh_quota");
         else
-            Run(() => backend.GetRateLimitsAsync(force: true), "get_rate_limits");
+            Run(() => backend.GetRateLimitsAsync(force: true,
+                retryProvider: target is { } retry ? DisplayMapping.Backend(retry) : null), "get_rate_limits");
     }
 
     /// <summary>

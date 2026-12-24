@@ -62,6 +62,8 @@ using var quotas = await backend.WatchQuotasAsync(showQuotas);
 
 `get_rate_limits` 读所有已启用订阅，`force` 决定是否忽略缓存间隔。`refresh_quota` 接受一个 `provider`，强制读该订阅。已关闭的订阅只返回缓存。刷新期间再点任一范围会合并到当前读取。两个命令都返回全部已启用订阅的快照。
 
+经典面板点 Codex 以外的「重试」仍用 `get_rate_limits` 读全部，另传可选的 `retryProvider` 标明点了哪一家。重试其他产品时，Claude 仍遵守「没有订阅额度」后的 30 分钟等待。省略该字段的 `force: true` 仍表示用户手动刷新全部。
+
 `rate-limits-updated` 同一轮的 `scope` 相同（`null` 表示全部，产品 ID 表示单家），`snapshots` 包含所有已启用订阅。开始和进度事件的 `refreshing` 为真，`providers` 只列仍待读取结果的产品。结束事件的 `refreshing` 为假，`providers` 列出本轮实际读取的全部产品。`get_cached_rate_limits` 返回当前状态，空闲时 `scope` 为 `null`、`providers` 为空。开机等待代理时 `refreshing` 为真、产品列表为空。
 
 `get_sync_state` 和 `sync-state` 事件的 `status` 为 `error` 时，`message` 是要显示的整句。因为算不出系统代理的线路而没同步时多一个 `"paused": true`，其他情况不带这个字段；下一次同步开始时清除。

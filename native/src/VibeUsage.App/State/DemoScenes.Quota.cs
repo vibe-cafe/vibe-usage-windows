@@ -174,6 +174,12 @@ public static partial class DemoScenes
             State("win-desktop-orgs", "Claude 桌面端记录涉及多个组织", "claudeCode", b => b.Empty("claudeCode", failure: "desktopMixedOrganizations", source: "desktopRecord")),
             State("win-desktop-unreadable", "Claude 桌面端记录无法解析", "claudeCode", b => b.Empty("claudeCode", failure: "desktopRecordUnreadable", source: "desktopRecord")),
 
+            State("win-desktop-timeout", "读取超时后显示桌面端记录：没有重置倒计时和套餐", "claudeCode", b => b.DesktopRecord("claudeTimedOut")),
+            State("win-desktop-paused", "网络出口在中国大陆，已暂停读取：桌面端记录留着", "claudeCode", b => b.DesktopRecord("egressRegionUnsupported", "CN")),
+            State("win-claude-account", "和 Claude 桌面端不是同一个账号：来源写 Claude Code 登录的账号", "claudeCode", b => b.ClaudeCodeAccount()),
+            State("win-claude-account-fold", "悬停其余 3 个，Claude 数字下标明与桌面端不同的账号来源", "claudeCode", b => b.ClaudeCodeAccount())
+                with { Subscriptions = ["codex", "cursor", "antigravity", "grok", "claudeCode", "opencode-go"], HoveredBadge = Provider.Grok },
+
             // The pauses (network-privacy rule 3).
             State("win-pause-hk", "网络出口在香港，已暂停读取", "codex", b => b.Empty("codex", failure: "egressRegionUnsupported", region: "HK")),
             State("win-pause-unconfirmed", "无法确认网络出口，已暂停读取", "claudeCode", b => b.Empty("claudeCode", failure: "egressUnconfirmed")),
@@ -261,6 +267,24 @@ public sealed class DemoReadings(DateTimeOffset now)
         q["source"] = source;
         if (timedOut || paused != null) q["liveFailure"] = new JsonObject { ["code"] = paused ?? "endpointTimedOut" };
         if (source == "desktopRecord") q["dataAsOf"] = Now - Hour;
+        return q;
+    }
+
+    /// <summary>Claude Desktop's record as the backend sends it, standing in for a live read that <paramref name="failure"/> stopped.</summary>
+    public JsonObject DesktopRecord(string failure, string? region = null)
+    {
+        var q = Empty("claudeCode", status: "ok", failure: failure, source: "desktopRecord", region: region);
+        q["meters"] = Array(Meter("desktop-fh", "5h", new JsonObject { ["utilization"] = 64 }), Meter("desktop-sd", "7d", new JsonObject { ["utilization"] = 69 }));
+        q["sourceLabel"] = "Claude 桌面历史额度 · 非实时 · 非本机独占用量";
+        q["dataAsOf"] = Now - Hour;
+        return q;
+    }
+
+    /// <summary>Claude Code's numbers while Claude Desktop is signed in to another account.</summary>
+    public JsonObject ClaudeCodeAccount()
+    {
+        var q = Claude();
+        q["sourceLabel"] = "Claude Code 登录的账号";
         return q;
     }
 

@@ -9,7 +9,8 @@ internal sealed record PeriodArgs(UsageQuery Query, ActivityFilters Filters,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? Context = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ulong? KnownReadId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Classic = false);
-internal sealed record RefreshArgs(bool Force);
+internal sealed record RefreshArgs(bool Force,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Provider? RetryProvider);
 internal sealed record ProviderArgs(Provider Provider);
 internal sealed record SelectionArgs(Provider Provider, bool Selected);
 internal sealed record RegionArgs(ZCodeRegion Region);

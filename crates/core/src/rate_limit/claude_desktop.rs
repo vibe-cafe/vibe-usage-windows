@@ -1,14 +1,18 @@
 //! Read-only Claude Desktop quota observations. No credentials, prompts,
 //! network requests, subprocesses, or writes to Claude.
 use super::{
-    ProviderRateLimit, RateLimitLiveFailure, RateLimitMeter, RateLimitProvider, RateLimitSource,
-    RateLimitStatus,
+    claude_models::OrganizationScope, ProviderRateLimit, RateLimitLiveFailure, RateLimitMeter,
+    RateLimitProvider, RateLimitSource, RateLimitStatus,
 };
 use crate::quota_product::DiscoveryEnvironment;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashSet};
 use std::time::SystemTime;
-use std::{fs::File, io::Read, path::PathBuf};
+use std::{
+    fs::File,
+    io::Read,
+    path::{Path, PathBuf},
+};
 const MAX_BYTES: u64 = 2 * 1024 * 1024;
 const MAX_AGE: f64 = 24.0 * 3600.0;
 const RECORD: &str = "plan-usage-history.json";
@@ -138,33 +142,55 @@ fn record_files(env: &DiscoveryEnvironment) -> Vec<PathBuf> {
     newest.into_values().map(|(_, file)| file).collect()
 }
 
+/// Claude Desktop's record as a card, and whose it is.
+pub struct DesktopRecord {
+    pub snapshot: ProviderRateLimit,
+    /// The organization of the newest sample, the one Claude Desktop uses.
+    /// Unknown when that sample is over the record's age limit, and with
+    /// several installations.
+    pub organization: Option<OrganizationScope>,
+}
+
 /// `Some` whenever a Desktop record exists. A record that cannot be used is
 /// `Some(noData)` carrying the specific reason (stale, several installations,
 /// several accounts, unreadable); several installations means different
 /// packages or installers, never one package's old and current directory. It is never silently replaced by a
 /// separately configured Claude Code account.
 pub fn read(env: &DiscoveryEnvironment, now: f64) -> Option<ProviderRateLimit> {
-    let paths = record_files(env);
-    if paths.is_empty() {
+    read_record(env, now).map(|record| record.snapshot)
+}
+
+/// [`read`], with the organization the record belongs to.
+pub fn read_record(env: &DiscoveryEnvironment, now: f64) -> Option<DesktopRecord> {
+    let root = match record_files(env).as_slice() {
+        [] => return None,
+        [file] => load(file).ok_or(RateLimitLiveFailure::DesktopRecordUnreadable),
+        // Different installations may have different accounts. No guessing.
+        _ => Err(RateLimitLiveFailure::DesktopMultipleInstalls),
+    };
+    Some(match root {
+        Ok(root) => DesktopRecord {
+            snapshot: snapshot_in(&root, now).unwrap_or_else(unusable),
+            organization: organization_in(&root, now),
+        },
+        Err(reason) => DesktopRecord {
+            snapshot: unusable(reason),
+            organization: None,
+        },
+    })
+}
+
+fn load(file: &Path) -> Option<Value> {
+    let mut bytes = Vec::new();
+    File::open(file)
+        .ok()?
+        .take(MAX_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_BYTES {
         return None;
     }
-    // Different installations may have different accounts. No guessing.
-    if paths.len() != 1 {
-        return Some(unusable(RateLimitLiveFailure::DesktopMultipleInstalls));
-    }
-    let result = (|| {
-        let file =
-            File::open(&paths[0]).map_err(|_| RateLimitLiveFailure::DesktopRecordUnreadable)?;
-        let mut bytes = Vec::new();
-        file.take(MAX_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| RateLimitLiveFailure::DesktopRecordUnreadable)?;
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err(RateLimitLiveFailure::DesktopRecordUnreadable);
-        }
-        parse(&bytes, now)
-    })();
-    Some(result.unwrap_or_else(unusable))
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn unusable(reason: RateLimitLiveFailure) -> ProviderRateLimit {
@@ -181,18 +207,40 @@ fn unusable(reason: RateLimitLiveFailure) -> ProviderRateLimit {
 /// Decode one record. The error is the fixed reason the card shows; the
 /// record's own contents never leave this function.
 pub fn parse(bytes: &[u8], now: f64) -> Result<ProviderRateLimit, RateLimitLiveFailure> {
+    let root =
+        serde_json::from_slice(bytes).map_err(|_| RateLimitLiveFailure::DesktopRecordUnreadable)?;
+    snapshot_in(&root, now)
+}
+
+fn samples_in(root: &Value) -> Option<&Vec<Value>> {
+    if root.get("version").and_then(Value::as_u64) != Some(2) {
+        return None;
+    }
+    root.get("samples")?.as_array()
+}
+
+/// The newest sample with its time in seconds.
+fn newest(samples: &[Value]) -> Option<(f64, &Value)> {
+    samples
+        .iter()
+        .filter_map(|s| Some((s.get("t")?.as_f64()? / 1000.0, s)))
+        .max_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+fn organization_in(root: &Value, now: f64) -> Option<OrganizationScope> {
+    let (as_of, sample) = newest(samples_in(root)?)?;
+    if !(0.0..=MAX_AGE).contains(&(now - as_of)) {
+        return None;
+    }
+    OrganizationScope::new(sample.get("org")?.as_str())
+}
+
+fn snapshot_in(root: &Value, now: f64) -> Result<ProviderRateLimit, RateLimitLiveFailure> {
     use RateLimitLiveFailure::{
         DesktopMixedOrganizations as MixedOrganizations, DesktopRecordStale as Stale,
         DesktopRecordUnreadable as Unreadable,
     };
-    let root: Value = serde_json::from_slice(bytes).map_err(|_| Unreadable)?;
-    if root.get("version").and_then(Value::as_u64) != Some(2) {
-        return Err(Unreadable);
-    }
-    let samples = root
-        .get("samples")
-        .and_then(Value::as_array)
-        .ok_or(Unreadable)?;
+    let samples = samples_in(root).ok_or(Unreadable)?;
     let mut org: Option<&str> = None;
     for sample in samples {
         let candidate = sample
@@ -205,12 +253,7 @@ pub fn parse(bytes: &[u8], now: f64) -> Result<ProviderRateLimit, RateLimitLiveF
         }
         org = Some(candidate);
     }
-    let latest = samples
-        .iter()
-        .filter_map(|s| Some((s.get("t")?.as_f64()?, s)))
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .ok_or(Unreadable)?;
-    let as_of = latest.0 / 1000.0;
+    let (as_of, latest) = newest(samples).ok_or(Unreadable)?;
     // A sample from the future (clock moved back) is not trustworthy either,
     // but it is not "old": only an over-age record is called stale.
     if !now.is_finite() || now - as_of < 0.0 {
@@ -220,7 +263,6 @@ pub fn parse(bytes: &[u8], now: f64) -> Result<ProviderRateLimit, RateLimitLiveF
         return Err(Stale);
     }
     let usage = latest
-        .1
         .get("u")
         .and_then(Value::as_object)
         .ok_or(Unreadable)?;
@@ -413,6 +455,28 @@ mod tests {
             .any(|p| p.provider == RateLimitProvider::ClaudeCode && p.is_detected));
     }
 
+    #[test]
+    fn the_record_belongs_to_the_organization_of_its_newest_sample() {
+        let organization = |samples: Vec<Value>, now: f64| {
+            organization_in(&json!({"version":2,"samples":samples}), now)
+        };
+        let one = OrganizationScope::new(Some("one"));
+        assert!(one.is_some());
+        assert_ne!(one, OrganizationScope::new(Some("two")));
+        assert_eq!(one, OrganizationScope::new(Some("ONE")));
+        assert_eq!(None, OrganizationScope::new(Some("")));
+
+        // Several accounts: Claude Desktop now uses the newest one's.
+        let mixed = vec![sample(NOW - 60.0, "two", 1.0), sample(NOW, "one", 2.0)];
+        assert_eq!(organization(mixed, NOW), one);
+        // Too old to say what it uses now.
+        let old = vec![sample(NOW, "one", 1.0)];
+        assert_eq!(organization(old.clone(), NOW + MAX_AGE), one);
+        assert_eq!(organization(old, NOW + MAX_AGE + 1.0), None);
+        let unnamed = vec![json!({"t":NOW*1000.0,"u":{"fh":1}})];
+        assert_eq!(organization(unnamed, NOW), None);
+    }
+
     fn desktop_env(root: &std::path::Path) -> DiscoveryEnvironment {
         DiscoveryEnvironment {
             home: root.into(),
@@ -574,7 +638,9 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             write_record(&packaged(dir.path(), "aaa111"), 10.0, now);
             write_record(&current(dir.path(), "bbb222"), 28.0, now);
-            let snapshot = read(&env(dir.path()), NOW).unwrap();
+            let record = read_record(&env(dir.path()), NOW).unwrap();
+            assert_eq!(record.organization, None);
+            let snapshot = record.snapshot;
             assert_eq!(snapshot.status, RateLimitStatus::NoData);
             assert!(snapshot.meters.is_empty());
             assert_eq!(
