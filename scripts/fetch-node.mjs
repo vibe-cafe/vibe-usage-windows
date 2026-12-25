@@ -20,8 +20,9 @@ function log(msg) {
   console.log(`[fetch-node] ${msg}`);
 }
 
-if (fs.existsSync(dest) && fs.statSync(dest).size > 10_000_000) {
-  log(`node.exe already present (${fs.statSync(dest).size} bytes) — skipping`);
+// The binary carries its version as text: one left from an older version is replaced.
+if (fs.existsSync(dest) && fs.readFileSync(dest).includes(`v${NODE_VERSION}`)) {
+  log(`node.exe v${NODE_VERSION} already present — skipping`);
   process.exit(0);
 }
 
