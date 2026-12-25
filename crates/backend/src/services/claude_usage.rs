@@ -343,11 +343,8 @@ pub async fn fetch(
         // SOCKS). Resolved off the async threads (a PAC is evaluated by WinHTTP).
         let lookup = |name: &str| std::env::var(name).ok();
         let (routes, own) = tokio::task::spawn_blocking(move || {
-            let routes = if crate::system_proxy::has_own_proxy(&lookup) {
-                Vec::new()
-            } else {
-                crate::system_proxy::live_routes(&crate::system_proxy::host_urls(&crate::system_proxy::CLAUDE_HOSTS))
-            };
+            let hosts = &crate::system_proxy::CLAUDE_HOSTS;
+            let routes = crate::system_proxy::routes_to_hold(hosts, &lookup, crate::system_proxy::live_routes);
             let (hklm, hkcu) = claude_policy_documents();
             let user = crate::egress_check::claude_settings_proxy_env();
             (routes, own_proxy_env(user, hklm.as_deref(), &claude_policy_files(), hkcu.as_deref()))
@@ -2932,6 +2929,7 @@ mod tests {
             (Pause::RegionUnsupported(region), true),
             (Pause::Unconfirmed, true),
             (Pause::ProxyNotDetected, true),
+            (Pause::ProxyUnresolved, true),
             (Pause::SocksUnusable, false),
             (Pause::ProxyUnsupported, false),
         ] {

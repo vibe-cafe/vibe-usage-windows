@@ -22,6 +22,9 @@ tokio = { version = "1", features = ["full"] }
 # for cross-checks; rustls would pull in `ring`'s C build).
 # The custom resolver reads the live Windows route (including PAC) for each request.
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls", "gzip", "socks"] }
+# The matcher reqwest reads proxy addresses with, asked before one is used
+# (`system_proxy`); here already, through reqwest.
+hyper-util = { version = "0.1", features = ["client-proxy"] }
 auto-launch = "0.5"
 open = "5"
 dirs = "5"

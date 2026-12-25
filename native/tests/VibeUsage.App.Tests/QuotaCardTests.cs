@@ -172,7 +172,7 @@ public class DemoSceneTests
         var raw = DisplayMapping.Quota((await backend.GetCachedRateLimitsAsync()).Snapshots.Single(q => q.Provider == B.Provider.Codex));
         if (kept)
         {
-            Assert.Equal(new QuotaPopoverItem(reason, null), row.PopoverAlerts(TimeZoneInfo.Utc)[0]);
+            Assert.Equal(new QuotaPopoverItem(reason, "检查代理软件有没有打开、代理地址有没有写对"), row.PopoverAlerts(TimeZoneInfo.Utc)[0]);
             Assert.Equal("来源：上次实时读取", row.SourceNote);
             Assert.Equal("来源：上次实时读取 · " + reason, ClassicQuota.Source(raw));
         }

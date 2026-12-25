@@ -71,7 +71,7 @@
 | Sparkle | `services/updater.rs`（所选通道清单 + SHA-256 + NSIS 被动模式覆盖升级，见 `docs/WINDOWS_UPDATE.md`） |
 | `SMAppService`（登录项） | `auto-launch` crate（HKCU Run 注册表键，值为 `"<完整路径>" --autostart`，引号覆盖含空格的安装路径）。开机自启只进托盘，点图标再打开面板（G02）。已链接账号或启用了配额卡时，面板用量（也供托盘统计）、配额和同步（含手动同步）共用一次启动等待。应用代理变量或系统路由（含 PAC）指定的代理端口能连上就放行，PAC 暂时取不到也会等，上限约 2 分钟。等待期间托盘提示先显示「Vibe Usage」，面板用量显示「加载中」，配额卡显示「正在读取」。放行后用当前账号和服务器读用量，已解绑就不发请求。没设代理时首轮检查即放行，四家厂商的读取仍由出口检测把关。手动启动直接读取。本安装的旧注册值在启动时补上路径引号和缺少的参数，保留任务管理器的启用开关。 |
 | `EgressCheck`（没检测到代理时，先匿名检测出口国家再读 Codex、Claude；设置「隐私保护 → 没检测到代理时」三选一（自动判断（推荐）/ 暂停读取 / 照常读取），转给 CLI 检测 Antigravity） | `src-tauri/src/egress_check.rs`（同样的检测主机、地区、缓存时长和文案；网卡地址用 `GetAdaptersAddresses` 求摘要；设置在「隐私保护」分区，同样的弹出菜单（`MenuSelect`，自绘、对齐 macOS 原生弹出菜单），存为 `settings.json` 的 `egressMode`（开发时的两个旧字段读入时映射）；环境变量 `VIBE_USAGE_EGRESS_CHECK=1|0` / `VIBE_USAGE_REQUIRE_PROXY=1|0`） |
-| `SystemProxy`（按网址解析系统代理，PAC 由系统求值，交给 CLI、Claude Code 和厂商请求） | `src-tauri/src/system_proxy.rs`（注册表手动代理含按协议分开的写法和例外列表、PAC 由 WinHTTP 求值；CLI 的主机清单含 `cursor.com`（用量、额度后备、邮箱）和 `api2.cursor.sh`（额度、套餐名、登录轮询、续期）；reqwest 每次请求现解析；CLI 和 Claude 探测按同一份系统代理拿变量，Claude Code 只拿 HTTP 代理；系统把 Claude 的主机交给 SOCKS、Claude Code 又拿不到 HTTP 代理时，两端都用本机中转照常读取：Mac 是 `ClaudeSOCKSRelay`，Windows 原生版是 `crates/backend/src/claude_relay.rs`（vibe-usage-windows#134；只有 `ALL_PROXY` 写了 SOCKS5 时也用，Mac 见 vibe-usage-app#174；和 Mac 不同，它自己从不直连），冻结的 Tauri 版仍暂停） |
+| `SystemProxy`（按网址解析系统代理，PAC 由系统求值，交给 CLI、Claude Code 和厂商请求） | `src-tauri/src/system_proxy.rs`（注册表手动代理含按协议分开的写法和例外列表、PAC 由 WinHTTP 求值；代理地址读不懂时，原生版 `crates/backend/src/system_proxy.rs` 让请求失败、不直连，SOCKS 没写端口按 1080，冻结的 Tauri 版没有这两条（vibe-usage-windows#206）；CLI 的主机清单含 `cursor.com`（用量、额度后备、邮箱）和 `api2.cursor.sh`（额度、套餐名、登录轮询、续期）；reqwest 每次请求现解析；CLI 和 Claude 探测按同一份系统代理拿变量，Claude Code 只拿 HTTP 代理；系统把 Claude 的主机交给 SOCKS、Claude Code 又拿不到 HTTP 代理时，两端都用本机中转照常读取：Mac 是 `ClaudeSOCKSRelay`，Windows 原生版是 `crates/backend/src/claude_relay.rs`（vibe-usage-windows#134；只有 `ALL_PROXY` 写了 SOCKS5 时也用，Mac 见 vibe-usage-app#174；和 Mac 不同，它自己从不直连），冻结的 Tauri 版仍暂停） |
 
 ## 平台差异（有意为之）
 
@@ -202,7 +202,7 @@ Windows CI 的托盘冒烟 M3b–M3d 等待实际的「设置」菜单项可点�
 11. Windows 新版面板在顶栏「设置」右侧提供「×」收起按钮。经典面板从底栏「关闭」退出应用。
 12. 订阅行的「重试」比 Mac 收得紧（Hogan 2026-12-07 定）。Mac 把所有读取失败都给「重试」（`ModernQuotaRows` 的 `recovery`：`.readFailed` 一律 `.retry`，包括没有数据而带失败原因的卡）。Windows 只在后端允许重试时给，例如本机没有 Claude Code、登录信息已加密这类重读也没用的失败不给，免得一点就多发一次厂商请求。要登录的出路两端一致（Mac 在 [vibe-usage-app#290](https://github.com/vibe-cafe/vibe-usage-app/pull/290) 跟上，#287 已关）：要在厂商自己的应用里登录的产品，行上直接写去哪里登录（「在 Kimi Code 里重新登录」「运行 grok login 登录」），不放按钮，因为设置里那一行登录不了；Cursor 和 ZCode 在设置里能登录或填 Key，仍给按钮。Claude 例外，两端都认不出「没登录」：额度靠启动 Claude Code 去问，它没登录时的回答和用 API Key 登录、暂时读不到时一样，所以没有旧数可用时，这一行写「未使用订阅登录」加「去设置」，或「读取失败」（能重试时加「重试」），不会写「在 Claude Code 里登录」（vibe-usage-app#291）。
 13. 任务栏在底部时（任务栏在左右两侧、托盘图标靠下时同样），展开「› 其余 N 个」或「› 详情」，面板底边不动，顶边在还有空间时往上长，长到工作区上沿（留 8 DIP）就停，再放不下的部分在中间滚动（见第 1 条）。有空间时，被点的那一行随顶边上移，原地再点一下（想收起，或者手快点了两下）可能落到别的控件上；展开「其余」后，第二下可能点中盒子里的某一行，选中那个订阅。展开前面板已经顶到上沿时，被点的那一行不动，没有这个问题。Mac 的面板从菜单栏往下挂、顶边不动，被点的那一行不会因为窗口长高而上移。Hogan 2026-12-09 定：照 Windows 弹出窗口贴着任务栏往上长的习惯，不改（#159）。
-14. 代理本身跟不了（`proxyUnsupported`，例如 SOCKS4）时，订阅行的浮层在「代理无法照着走，已暂停读取」下面多一行恢复办法「改用 http:// 开头的代理地址（HTTP 端口或混合端口）」，讲述人也读；Mac 的浮层只写原因。
+14. 代理本身跟不了（`proxyUnsupported`，例如 SOCKS4）时，订阅行的浮层在「代理无法照着走，已暂停读取」下面多一行恢复办法「改用 http:// 开头的代理地址（HTTP 端口或混合端口）」；系统代理没响应（`proxyUnresolved`）时下面多一行「检查代理软件有没有打开、代理地址有没有写对」。两行讲述人也读；Mac 的浮层只写原因。
 
 设置窗口和 Mac 有意不同的地方：
 

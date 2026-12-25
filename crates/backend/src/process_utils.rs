@@ -166,19 +166,20 @@ pub(crate) fn normalize_proxy_entry(entry: &str) -> Option<String> {
     }
     match url.host()? {
         url::Host::Domain(d) => {
-            // Reject leftovers the URL parser tolerates but no real host has
-            // (e.g. ';;'). IDNs are already Punycode (ASCII) here.
-            if d.is_empty()
-                || !d
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
-            {
+            // IDNs are already Punycode (ASCII) here.
+            if !is_host_name(d) {
                 return None;
             }
         }
         url::Host::Ipv4(_) | url::Host::Ipv6(_) => {}
     }
     Some(url.as_str().trim_end_matches('/').to_string())
+}
+
+/// Whether a real host can have this name; the URL parser tolerates leftovers
+/// none has (`;;`, or a `;` typed for the `:` before the port).
+pub(crate) fn is_host_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'))
 }
 
 /// True when percent-decoding `s` succeeds and yields valid UTF-8.
