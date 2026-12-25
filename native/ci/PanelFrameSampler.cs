@@ -20,6 +20,8 @@ public sealed class PanelFrameSampler : IDisposable
     public string EdgeLine { get; private set; }
     /// <summary>Where, in screen pixels, a sample showed the card's top without the soft edge above it. Each place once: one frame can be sampled several times.</summary>
     public readonly List<int> HardTops = new List<int>();
+    /// <summary>The last sample is such a one.</summary>
+    public bool EndsHard { get; private set; }
     public readonly List<Rectangle> Bounds = new List<Rectangle>();
     public readonly List<double> Alphas = new List<double>();
     public long FirstVisibleMs = -1;
@@ -124,7 +126,8 @@ public sealed class PanelFrameSampler : IDisposable
         // On every detail frame the solid card has a soft top edge. If the
         // HWND clips an older, taller frame, its dark fill meets desktop blue
         // directly and the shadow pixel above the visible edge disappears.
-        if (probe.HasHardTop((x, y) => desktop[y * area.Width + x] & 255) && !HardTops.Contains(bounds.Top + area.Top))
+        EndsHard = probe.HasHardTop((x, y) => desktop[y * area.Width + x] & 255);
+        if (EndsHard && !HardTops.Contains(bounds.Top + area.Top))
         {
             HardTops.Add(bounds.Top + area.Top);
             if (hardTop == null) hardTop = (Bitmap)frame.Clone();

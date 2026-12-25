@@ -129,10 +129,11 @@ try {
                     "clicked=$clicked intermediate top=$($intermediate -join ',') drift frames=$($drift.Count) reference bottom=$($reference.Bottom)")
                 # Collapsing, the app waits up to 100 ms for each frame to be on the screen before it narrows the
                 # window. A runner without a GPU can take longer: the app then narrows it anyway and says so in its
-                # log, and the frame still on the screen loses its shadow there (PanelFrameClip). One place per line.
-                $unconfirmed = Count $lines 'panel detail presentation .+, applying frame without confirmation'
-                Add-Result "$name $step 每帧顶边保留柔和阴影" ($capture.HardTops.Count -le $unconfirmed) @(
-                    "hard edges y=$($capture.HardTops -join ',') frames the app did not wait for=$unconfirmed")
+                # log, and the frame still on the screen loses its shadow there (PanelFrameClip). One place per line,
+                # and never the settled panel.
+                $late = Count $lines 'panel detail presentation timed out, applying frame without confirmation'
+                Add-Result "$name $step 每帧顶边保留柔和阴影" (-not $capture.EndsHard -and $capture.HardTops.Count -le $late) @(
+                    "hard edges y=$($capture.HardTops -join ',') at the end=$($capture.EndsHard) frames the app stopped waiting for=$late")
                 $detailY = [int](($grownTop + $reference.Top) / 2)
                 $target = [VuNative]::RootAt(($reference.X + [int]($reference.Width / 2)), $detailY)
                 $expected = if ($step -like '*expand') { $PanelHandle } else { $back.Handle }
