@@ -10,7 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const NODE_VERSION = "22.23.1"; // keep in sync with docs/PARITY.md
+const NODE_VERSION = "22.24.0";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const destDir = path.join(root, "src-tauri", "resources", "node");

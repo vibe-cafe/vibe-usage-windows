@@ -59,6 +59,7 @@ Vibe Usage for Windows X.Y.Z
 
 ## 检查项
 
+- [ ] 随包的 Node（`scripts/fetch-node.mjs` 的 `NODE_VERSION`）没有落下 22 系列的安全更新，对照 <https://nodejs.org/en/blog/vulnerability>。
 - [ ] 标签是带注释的标签，第一行是 `Vibe Usage for Windows X.Y.Z`。
 - [ ] 每一条改动写清是修复还是功能，并带上 PR 编号。
 - [ ] 最后一段是安装提示。安装包换成 Windows 信任的签名、并且下载后不再被 SmartScreen 拦下之前，每一版都要保留这一句。
