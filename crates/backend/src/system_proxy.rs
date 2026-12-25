@@ -46,7 +46,7 @@ use std::future::Future;
 use std::time::{Duration, Instant};
 
 use hyper_util::client::proxy::matcher::Matcher;
-use url::Url;
+use url::{Host, Url};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Route {
@@ -224,10 +224,20 @@ fn socks_route(endpoint: &str) -> Route {
     if url.port().is_none() && url.set_port(Some(1080)).is_err() {
         return Route::Unresolved;
     }
-    if url.port() == Some(0) || !client_reads(&url) {
+    let named = match url.host() {
+        Some(Host::Domain(name)) => crate::process_utils::is_host_name(name),
+        host => host.is_some(),
+    };
+    if url.port() == Some(0) || !named || !client_reads(&url) {
         return Route::Unresolved;
     }
     Route::Socks(url.as_str()["socks5h://".len()..].to_string())
+}
+
+/// Whether this value of a proxy variable is an address that cannot be read
+/// (`route_from_entry`): the app's own requests fail on it.
+pub fn unreadable(value: &str) -> bool {
+    route_from_entry(value) == Route::Unresolved
 }
 
 /// Whether the app's client can read this proxy address, asked of the matcher
@@ -825,7 +835,9 @@ pub fn cli_urls(npmrc: Option<&str>, api_url: Option<&str>) -> Vec<Url> {
 
 /// Variables to set on a child so it follows the system proxy, matching the
 /// macOS app. Proxy variables already in the app's environment are kept as
-/// they are (then only loopback and Node's switch are added). An HTTP proxy
+/// they are (then only loopback and Node's switch are added), except an HTTP
+/// address that cannot be read: the closed port takes its place, so the
+/// failure can be told for what it is (`fails_closed`). An HTTP proxy
 /// gets `NODE_USE_ENV_PROXY=1` when `node_switch`; a SOCKS-only proxy goes as
 /// `socks5://` without the switch (Node's own proxy support cannot follow
 /// SOCKS; the CLI tunnels SOCKS5 itself and skips what it cannot follow
@@ -865,7 +877,13 @@ pub fn proxy_variables(
         let https = pick(&["https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY", "http_proxy", "HTTP_PROXY"]);
         let http = pick(&["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"]);
         let is_socks = |value: &Option<String>| value.as_deref().is_some_and(|v| v.to_ascii_lowercase().starts_with("socks"));
-        let with_scheme = |value: String| if value.contains("://") { value } else { format!("http://{value}") };
+        let handed_over = |value: String| {
+            if unreadable(&value) {
+                FAIL_CLOSED_PROXY.to_string()
+            } else {
+                normalize_env_url(&value)
+            }
+        };
         let http_own_socks = is_socks(&pick(&["http_proxy", "HTTP_PROXY"]));
         if is_socks(&https) || http_own_socks {
             if node_switch {
@@ -877,14 +895,14 @@ pub fn proxy_variables(
             let http = http.filter(|value| !value.to_ascii_lowercase().starts_with("socks"));
             // Lowercase spellings too: Node prefers them when both exist.
             if let Some(value) = https {
-                let value = with_scheme(value);
+                let value = handed_over(value);
                 if lookup("https_proxy").is_some() {
                     out.push(("https_proxy", value.clone()));
                 }
                 out.push(("HTTPS_PROXY", value));
             }
             if let Some(value) = http {
-                let value = with_scheme(value);
+                let value = handed_over(value);
                 if lookup("http_proxy").is_some() {
                     out.push(("http_proxy", value.clone()));
                 }
@@ -981,7 +999,7 @@ pub fn socks5_endpoint(value: &str) -> Option<String> {
 /// Whether a child with these proxy variables (`proxy_variables`) reaches
 /// `host` only through the closed local port, so nothing it asks that host can
 /// be answered. False for a host the PAC sends direct and for a proxy of the
-/// user's own.
+/// user's own that can be read.
 pub fn fails_closed(variables: &impl Fn(&str) -> Option<String>, host: &str) -> bool {
     let set = |names: [&str; 2]| names.iter().filter_map(|name| variables(name)).find(|value| !value.trim().is_empty());
     set(["https_proxy", "HTTPS_PROXY"]).is_some_and(|proxy| proxy.trim() == FAIL_CLOSED_PROXY)
@@ -1315,10 +1333,11 @@ mod tests {
     }
 
     /// SOCKS addresses with a mistake in them.
-    const UNREADABLE_SOCKS: [&str; 8] = [
+    const UNREADABLE_SOCKS: [&str; 9] = [
         "my pc:7891",
         "127.0.0.1 :7891",
         "127.0.0.1：7891",
+        "127.0.0.1;7891",
         "小明的电脑:7891",
         "127.0.0.1:7891:7891",
         "127.0.0.1:0",
@@ -1348,6 +1367,24 @@ mod tests {
         let others = ["", ":7891", "socks5://", "http://127.0.0.1:7891", "127.0.0.1?:7891", "127.0.0.1#:7891"];
         for address in UNREADABLE_SOCKS.into_iter().chain(others) {
             assert_eq!(socks_route(address), Route::Unresolved, "{address}");
+        }
+    }
+
+    #[test]
+    fn the_relay_takes_the_socks_addresses_the_app_can_read() {
+        for (value, endpoint) in [
+            ("socks5://127.0.0.1:7891", "127.0.0.1:7891"),
+            (" SOCKS5H://Proxy.Corp:7891/ ", "Proxy.Corp:7891"),
+            ("socks://[::1]:7891", "[::1]:7891"),
+            ("socks5://127.0.0.1", "127.0.0.1:1080"),
+        ] {
+            assert_eq!(socks5_endpoint(value).as_deref(), Some(endpoint), "{value}");
+        }
+        for value in ["socks4://127.0.0.1:7891", "socks5://user:pw@127.0.0.1:7891", "http://127.0.0.1:7890", "127.0.0.1:7891"] {
+            assert_eq!(socks5_endpoint(value), None, "{value}");
+        }
+        for address in UNREADABLE_SOCKS {
+            assert_eq!(socks5_endpoint(&format!("socks5://{address}")), None, "{address}");
         }
     }
 
@@ -1997,6 +2034,39 @@ mod tests {
         assert!(has_own_proxy(&|name: &str| (name == "all_proxy").then(|| "x".to_string())));
     }
 
+    /// HTTP proxy addresses with a mistake in them, as a variable holds them.
+    const UNREADABLE_HTTP: [&str; 6] = [
+        "http://127.0.0.1 :7890",
+        "127.0.0.1：7890",
+        "my pc:7890",
+        "\"http://127.0.0.1:7890\"",
+        "http://127.0.0.1:7890:7890",
+        "http://user:pa#ss@127.0.0.1:7890",
+    ];
+
+    /// One of those in a variable of the user's own: the closed port takes its
+    /// place wherever it would be used, and only there.
+    #[test]
+    fn an_http_variable_that_cannot_be_read_closes_the_port_for_children() {
+        let closed = || FAIL_CLOSED_PROXY.to_string();
+        for value in UNREADABLE_HTTP {
+            for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
+                let out = vars(&[], &[(name, value)], true, true);
+                assert!(out.contains(&("HTTPS_PROXY", closed())), "{name}={value}");
+                assert_eq!(out.contains(&("HTTP_PROXY", closed())), name != "HTTPS_PROXY", "{name}={value}");
+                assert!(out.contains(&("NODE_USE_ENV_PROXY", "1".into())));
+                assert!(!out.iter().any(|(_, left)| left.contains("7890")), "{name}={value}");
+            }
+            // Node reads the lowercase spelling first.
+            let lower = vars(&[], &[("https_proxy", value)], true, true);
+            assert!(lower.contains(&("https_proxy", closed())) && lower.contains(&("HTTPS_PROXY", closed())), "{value}");
+            // A good one next to it keeps its own requests.
+            let good = "http://127.0.0.1:7899";
+            let http_broken = vars(&[], &[("HTTPS_PROXY", good), ("HTTP_PROXY", value)], true, true);
+            assert!(http_broken.contains(&("HTTPS_PROXY", good.into())) && http_broken.contains(&("HTTP_PROXY", closed())));
+        }
+    }
+
     #[test]
     fn the_launchers_registry_and_real_server_urls() {
         assert_eq!(
@@ -2105,6 +2175,7 @@ mod tests {
         }
         // The user's own proxy variables, or their own bypass list.
         assert!(!closes(&vars(&[], &[("HTTPS_PROXY", "http://127.0.0.1:7890")], true, true), "cursor.com"));
+        assert!(closes(&vars(&[], &[("HTTPS_PROXY", "http://127.0.0.1 :7890")], true, true), "cursor.com"));
         let bypass = vars(&[("opencode.ai", Route::Unresolved)], &[("no_proxy", "cursor.com")], true, true);
         assert!(!closes(&bypass, "cursor.com") && closes(&bypass, "opencode.ai"));
     }
@@ -2140,11 +2211,12 @@ mod tests {
         assert!(first.1 && !second.1);
     }
 
-    /// Whether the app's client connects straight to the address it asks.
-    async fn goes_direct(settings: ProxySettings, all_proxy: Option<String>) -> bool {
+    /// Whether the app's client connects straight to the address it asks, with
+    /// this proxy variable of the user's own.
+    async fn goes_direct(settings: ProxySettings, own: Option<(&str, &str)>) -> bool {
         let vendor = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let target = url(&format!("https://{}/", vendor.local_addr().unwrap()));
-        let env = |name: &str| all_proxy.clone().filter(|_| name == "ALL_PROXY");
+        let env = |name: &str| own.filter(|(key, _)| *key == name).map(|(_, value)| value.to_string());
         let http = client(vec![route_for(&target, &settings, &env, &no_pac)]);
         tokio::select! {
             _ = vendor.accept() => true,
@@ -2161,7 +2233,6 @@ mod tests {
     #[tokio::test]
     async fn an_address_that_cannot_be_read_sends_nothing_direct() {
         use crate::egress_check::{claude_child, claude_fails_closed, claude_route, relay_routes, ClaudeRoute};
-        use std::collections::HashMap;
         let mut servers: Vec<String> = UNREADABLE_SOCKS
             .iter()
             .flat_map(|address| [format!("socks={address}"), format!("socks5://{address}")])
@@ -2181,14 +2252,27 @@ mod tests {
             assert!(claude_fails_closed(&claude), "{server}");
             requests.spawn(async move { (goes_direct(settings, None).await, server) });
         }
+        // In a variable of the user's own. The CLI is left a SOCKS one as it
+        // is; Claude Code is not started on one, through the relay either.
         for address in UNREADABLE_SOCKS {
-            // The CLI is left the user's own variable, as it is; Claude Code
-            // is not started, through the relay either.
             let value = format!("socks5://{address}");
-            let claude = HashMap::from([("ALL_PROXY".to_string(), value.clone())]);
-            assert_eq!(claude_route(&claude, &[]), ClaudeRoute::SocksUnusable, "{value}");
-            assert_eq!(relay_routes(&claude, &[], &no_env), None, "{value}");
-            requests.spawn(async move { (goes_direct(ProxySettings::default(), Some(value.clone())).await, value) });
+            for (name, route) in [("ALL_PROXY", ClaudeRoute::SocksUnusable), ("HTTPS_PROXY", ClaudeRoute::Unresolved)] {
+                let env = |key: &str| (key == name).then(|| value.clone());
+                let claude = claude_child(&env, &proxy_variables(&[], &env, false, false));
+                assert_eq!(claude_route(&claude, &[]), route, "{name}={value}");
+                assert_eq!(relay_routes(&claude, &[], &env), None, "{name}={value}");
+                let value = value.clone();
+                requests.spawn(async move { (goes_direct(ProxySettings::default(), Some((name, &value))).await, value) });
+            }
+        }
+        // An HTTP one is the closed port for both, whatever variable it is in.
+        for value in UNREADABLE_HTTP {
+            for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
+                let env = |key: &str| (key == name).then(|| value.to_string());
+                let claude = claude_child(&env, &proxy_variables(&[], &env, false, false));
+                assert!(claude_fails_closed(&claude), "{name}={value}");
+                requests.spawn(async move { (goes_direct(ProxySettings::default(), Some((name, value))).await, value.into()) });
+            }
         }
         while let Some(answer) = requests.join_next().await {
             let (direct, address) = answer.unwrap();

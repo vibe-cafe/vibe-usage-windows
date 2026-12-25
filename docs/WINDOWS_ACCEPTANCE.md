@@ -274,7 +274,7 @@ Do not mark full acceptance passed: report each remaining gap and prerequisite.
 3. 设置 →「订阅配额」对应几行写「已暂停」；「数据同步」写底栏那一句，前面是橙点。
 4. 重新打开代理软件，不重启 App，等 1 分钟：点「更新数据」，两句话都消失。不点时，额度在再打开面板时恢复（距上次读取满 1 分钟，Antigravity、Grok 满 5 分钟），底栏在下一次定时同步（最多 30 分钟）后恢复。
 5. 对照：代理软件开着、换一个连不通的节点，或把系统代理改成固定地址、指到没人监听的端口（不要用 1 号，那是 App 自己的拦截地址），再点「更新数据」：仍是原来的失败（「读取失败」「同步出错」加原因），不出现上面两句。
-6. 代理地址写错（#206）：关掉设置脚本，把注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable` 设为 1，`ProxyServer` 依次填 `socks=127.0.0.1 :7891`（冒号前有空格）、`socks=127.0.0.1：7891`（中文冒号）、`http=my pc:7890;https=my pc:7890`，每次等 1 分钟后点「更新数据」：和第 1 条一样暂停，没有直连，也没有出口检测。改成写对的地址，不重启 App，再点「更新数据」就恢复。
+6. 代理地址写错（#206）：关掉设置脚本，把注册表 `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings` 的 `ProxyEnable` 设为 1，`ProxyServer` 依次填 `socks=127.0.0.1 :7891`（冒号前有空格）、`socks=127.0.0.1：7891`（中文冒号）、`http=my pc:7890;https=my pc:7890`，每次等 1 分钟后点「更新数据」：和第 1 条一样暂停，没有直连，也没有出口检测。改成写对的地址，不重启 App，再点「更新数据」就恢复。最后把 `ProxyEnable` 设回 0，给当前用户加环境变量 `HTTPS_PROXY`，值为 `http://127.0.0.1 :7890`，退出 App 重开：同样暂停、没有直连。测完删掉这个变量。
 7. 全程用防火墙日志看：没有发往厂商、同步服务器和 npm 的直连。
 
 ## Claude 桌面端和 Claude Code 都装时（#224）

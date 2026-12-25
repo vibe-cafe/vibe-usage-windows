@@ -207,8 +207,9 @@ pub enum ClaudeRoute {
     /// the anonymous check would go direct past the user's SOCKS proxy.
     SocksUnusable,
     /// The system's route for a host cannot be worked out, and Claude Code's
-    /// own settings may send it there direct. Not started and not checked
-    /// either, for the same reason.
+    /// own settings may send it there direct; or the address of the proxy it
+    /// follows cannot be read. Not started and not checked either, for the
+    /// same reason.
     Unresolved,
 }
 
@@ -224,7 +225,10 @@ pub enum ClaudeRoute {
 /// HTTP proxy (`CONNECT`), which a client's mixed port answers and a
 /// SOCKS-only port does not; a value without a scheme works from the
 /// environment and fails to connect from `settings.json`. None of these goes
-/// direct; other values are taken as a proxy too, untested. With such
+/// direct, nor did any of 29 addresses written wrong (2026-12-25): it exits
+/// with `Invalid proxy URL`, or looks for a proxy by the name it made out. It
+/// is not started on one that cannot be read all the same (`Unresolved`): the
+/// card can then say so, and nothing rests on how it reads them. With such
 /// a proxy a host goes direct only when the bypass list (`NO_PROXY` and
 /// `no_proxy` together) names it. How Claude Code reads an entry such as
 /// `.api.anthropic.com` or `*.anthropic.com` is not settled (three
@@ -290,7 +294,8 @@ pub fn claude_route(effective: &HashMap<String, String>, routes: &[(String, Rout
     let past_unresolved = routes
         .iter()
         .any(|(host, route)| *route == Route::Unresolved && (proxy.is_none() || bypass_possibly(host, &bypass)));
-    if past_unresolved {
+    let misread = proxy.is_some_and(crate::system_proxy::unreadable) && !hosts.iter().all(|host| bypass_surely(host, &bypass));
+    if past_unresolved || misread {
         return ClaudeRoute::Unresolved;
     }
     if let Some(host) = hosts.iter().find(|host| proxy.is_none() || bypass_surely(host, &bypass)) {
@@ -1188,6 +1193,43 @@ mod tests {
         assert_eq!(launched(&broken, &no_pac, &[("NO_PROXY", "api.anthropic.com")], &[]), direct);
         let one = |host: &str| (host == "api.anthropic.com").then(String::new);
         assert_eq!(launched(&pac_only(), &one, &[], &[]), direct);
+    }
+
+    /// The proxy Claude Code follows, from the app's environment or from its
+    /// own settings, is an address that cannot be read: not started, and no
+    /// check sent, under any setting.
+    #[tokio::test]
+    async fn claude_is_not_started_on_a_proxy_address_that_cannot_be_read() {
+        let none = crate::system_proxy::ProxySettings::default();
+        let app = |own: &[(&str, &str)]| launched(&none, &no_pac, own, &[]);
+        let settings = |own: &[(&str, &str)]| launched(&none, &no_pac, &[], own);
+        let (script, checker) = scripted(Some("US"));
+        for value in ["http://127.0.0.1 :7890", "127.0.0.1：7890", "socks5://my pc:7891", "\"http://127.0.0.1:7890\""] {
+            let mut routes = vec![settings(&[("HTTPS_PROXY", value)]), settings(&[("http_proxy", value)])];
+            // A list naming only one of its hosts leaves the others to the proxy.
+            routes.push(settings(&[("HTTPS_PROXY", value), ("NO_PROXY", "claude.ai")]));
+            // Over a proxy that can be read, the app's or the system's.
+            routes.push(launched(&none, &no_pac, &[("HTTPS_PROXY", "http://127.0.0.1:7890")], &[("HTTPS_PROXY", value)]));
+            routes.push(launched(&manual("127.0.0.1:7890", None), &no_pac, &[], &[("HTTPS_PROXY", value), ("HTTP_PROXY", value)]));
+            if value.starts_with("socks") {
+                routes.push(app(&[("HTTPS_PROXY", value)]));
+            }
+            for (index, route) in routes.into_iter().enumerate() {
+                for mode in [EgressMode::Auto, EgressMode::Pause, EgressMode::Allow] {
+                    let decision = claude_decision(route.clone(), mode.settings(), &checker).await;
+                    assert_eq!(decision, Err(Pause::ProxyUnresolved), "{value}, case {index}, {mode:?}");
+                }
+            }
+            // Every host sent direct by the user's own list: the address is not
+            // used, and the read is checked as any direct one.
+            let direct = ClaudeRoute::Direct("api.anthropic.com".into());
+            assert_eq!(settings(&[("HTTPS_PROXY", value), ("NO_PROXY", "*")]), direct, "{value}");
+            assert_eq!(app(&[("HTTPS_PROXY", value), ("NO_PROXY", "*")]), direct, "{value}");
+        }
+        assert!(script.calls.lock().unwrap().is_empty());
+        // Its own settings name a proxy that can be read: used, as before.
+        let good = [("HTTPS_PROXY", "http://127.0.0.1:7890")];
+        assert_eq!(launched(&none, &no_pac, &[("HTTPS_PROXY", "my pc:7890")], &good), ClaudeRoute::Proxied);
     }
 
     #[tokio::test]
