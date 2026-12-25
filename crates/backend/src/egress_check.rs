@@ -312,8 +312,9 @@ pub fn relay_routes(
 }
 
 /// Whether the SOCKS proxy of a `SocksUnusable` read is one the relay cannot
-/// carry: SOCKS4, or one with a user name or password. The system's when it
-/// names one (SOCKS4 does not show there), else the one in `ALL_PROXY`.
+/// carry: SOCKS4, one with a user name or password, or an address that cannot
+/// be read. The system's when it names one (only the second shows there), else
+/// the one in `ALL_PROXY`.
 fn beyond_relay(effective: &HashMap<String, String>, routes: &[(String, Route)]) -> bool {
     if routes.iter().any(|(_, route)| matches!(route, Route::Socks(_))) {
         return routes.iter().any(|(_, route)| matches!(route, Route::Socks(proxy) if proxy.contains('@')));
@@ -1159,6 +1160,7 @@ mod tests {
             (vec![("ALL_PROXY", "socks5://user:pass@127.0.0.1:7891")], Vec::new(), Pause::ProxyUnsupported),
             (vec![("ALL_PROXY", "socks5h://user@127.0.0.1:7891")], Vec::new(), Pause::ProxyUnsupported),
             (vec![("ALL_PROXY", "socks5://127.0.0.1:port")], Vec::new(), Pause::ProxyUnsupported),
+            (vec![("ALL_PROXY", "socks5://127.0.0.1：7891")], Vec::new(), Pause::ProxyUnsupported),
             (Vec::new(), system("user:pass@127.0.0.1:7891"), Pause::ProxyUnsupported),
             // One the relay can carry: something else is in the way.
             (vec![("ALL_PROXY", socks5)], Vec::new(), Pause::SocksUnusable),

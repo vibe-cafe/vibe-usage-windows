@@ -29,6 +29,11 @@
 //!    entry for the URL's scheme (`https=` for https, falling back to
 //!    `http=` as the CLI injection always did, then `socks=`).
 //!
+//! An address that cannot be read, wherever it is written, is `Unresolved`
+//! too, not a missing proxy: reqwest drops one it cannot parse without a word
+//! and connects directly, so it is asked first (`client_reads`,
+//! vibe-usage-windows#206).
+//!
 //! `Unresolved` fails closed: requests and children are pointed at a closed
 //! local port (`FAIL_CLOSED_PROXY`), never sent direct. What failed because of
 //! it says so (`UNRESOLVED_TEXT`, vibe-usage-windows#210), judged by the route
@@ -40,6 +45,7 @@ use std::cell::Cell;
 use std::future::Future;
 use std::time::{Duration, Instant};
 
+use hyper_util::client::proxy::matcher::Matcher;
 use url::Url;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,15 +53,15 @@ pub enum Route {
     Direct,
     /// An HTTP proxy URL (`http://host:port`, possibly with credentials).
     Http(String),
-    /// A SOCKS proxy, `host:port`.
+    /// A SOCKS proxy, `host:port`, possibly with credentials.
     Socks(String),
     Unresolved,
 }
 
 /// Where a request goes when its route cannot be resolved (a PAC that is set
 /// but cannot be fetched or evaluated, typically while the proxy client is
-/// restarting): a closed local port, so the request fails instead of going
-/// direct. Never a real proxy.
+/// restarting, or a proxy address that cannot be read): a closed local port, so
+/// the request fails instead of going direct. Never a real proxy.
 pub const FAIL_CLOSED_PROXY: &str = "http://127.0.0.1:1";
 
 /// Why such a request failed, as the user reads it; a caller adds what stopped
@@ -64,7 +70,7 @@ pub const UNRESOLVED_TEXT: &str = "系统代理没响应";
 
 impl Route {
     /// The proxy's `host:port`, for a reachability check; `None` when there is
-    /// no proxy to check (direct, or a PAC that cannot be resolved yet).
+    /// no proxy to check (direct, or a route that cannot be resolved).
     pub fn proxy_endpoint(&self) -> Option<(String, u16)> {
         let url = match self {
             Route::Http(url) => Url::parse(url).ok()?,
@@ -205,15 +211,37 @@ fn route_from_entry(entry: &str) -> Route {
 }
 
 fn socks_route(endpoint: &str) -> Route {
-    let endpoint = endpoint.trim().trim_end_matches('/');
-    let valid = endpoint
-        .rsplit_once(':')
-        .is_some_and(|(host, port)| !host.is_empty() && port.parse::<u16>().is_ok_and(|p| p > 0));
-    if valid {
-        Route::Socks(endpoint.to_string())
-    } else {
-        Route::Unresolved
+    let endpoint = endpoint.trim();
+    // `socks=socks5://host:port` in a list: the scheme says nothing new there.
+    let endpoint = match endpoint.split_once("://") {
+        Some((scheme, rest)) if scheme.to_ascii_lowercase().starts_with("socks") => rest,
+        _ => endpoint,
+    };
+    let Ok(mut url) = Url::parse(&format!("socks5h://{}", endpoint.trim_end_matches('/'))) else {
+        return Route::Unresolved;
+    };
+    // No port: SOCKS's default one, as Windows and the CLI take it.
+    if url.port().is_none() && url.set_port(Some(1080)).is_err() {
+        return Route::Unresolved;
     }
+    if url.port() == Some(0) || !client_reads(&url) {
+        return Route::Unresolved;
+    }
+    Route::Socks(url.as_str()["socks5h://".len()..].to_string())
+}
+
+/// Whether the app's client can read this proxy address, asked of the matcher
+/// reqwest itself reads it with: one that matcher cannot parse is dropped
+/// without a word, and the request goes direct (vibe-usage-windows#206).
+fn client_reads(proxy: &Url) -> bool {
+    proxy.path().is_empty()
+        && proxy.query().is_none()
+        && proxy.fragment().is_none()
+        && Matcher::builder()
+            .all(proxy.to_string())
+            .build()
+            .intercept(&"https://example.invalid/".parse().unwrap())
+            .is_some()
 }
 
 /// `ProxyServer`: one value for every scheme, or `scheme=value;…`. A list
@@ -222,6 +250,8 @@ fn socks_route(endpoint: &str) -> Route {
 /// the CLI injection always did, and an HTTP proxy every child can use), else
 /// `socks=`; for http `http=`, else `socks=`. The first entry that parses wins,
 /// so an empty or broken `https=` falls back instead of breaking the route.
+/// When none does, a broken one makes the route unresolved; only a list with
+/// nothing in those entries is direct.
 fn route_from_proxy_server(server: &str, https: bool) -> Route {
     const PROTOCOLS: [&str; 5] = ["http", "https", "ftp", "socks", "gopher"];
     let parts: Vec<&str> = server.split(';').map(str::trim).filter(|p| !p.is_empty()).collect();
@@ -233,15 +263,17 @@ fn route_from_proxy_server(server: &str, https: bool) -> Route {
         return route_from_entry(server);
     }
     let order: &[&str] = if https { &["https", "http", "socks"] } else { &["http", "socks"] };
+    let mut broken = false;
     for scheme in order {
         for (_, value) in items.iter().filter(|(key, _)| key.trim().eq_ignore_ascii_case(scheme)) {
             let route = if *scheme == "socks" { socks_route(value) } else { route_from_entry(value) };
             if route != Route::Unresolved {
                 return route;
             }
+            broken |= !value.trim().is_empty();
         }
     }
-    Route::Direct
+    if broken { Route::Unresolved } else { Route::Direct }
 }
 
 /// `NO_PROXY` matching as the CLI does it: `*`, an exact host or IP (a bare
@@ -876,9 +908,10 @@ pub fn proxy_variables(
     let unresolved = routes.iter().any(|(_, route)| *route == Route::Unresolved);
     let (proxy, is_http) = match (http, socks) {
         // A host whose PAC answer is missing right now (the PAC down, a
-        // timeout, an answer the app cannot use): a closed local port, so the
-        // child fails instead of connecting directly or borrowing the proxy
-        // the PAC gave another host. Hosts the PAC sends direct stay direct.
+        // timeout, an answer the app cannot use), or a proxy address that
+        // cannot be read: a closed local port, so the child fails instead of
+        // connecting directly or borrowing the proxy the PAC gave another
+        // host. Hosts the PAC sends direct stay direct.
         _ if unresolved => (FAIL_CLOSED_PROXY.to_string(), true),
         (Some(http), _) => (http, true),
         (None, Some(socks)) if allow_socks => {
@@ -934,12 +967,15 @@ pub fn relay_variables(
 }
 
 /// `host:port` of a SOCKS proxy an `ALL_PROXY` value names, when the relay can
-/// follow it: SOCKS5 without a user name or password.
+/// follow it: SOCKS5 without a user name or password, in an address the app's
+/// own requests can use (`socks_route`).
 pub fn socks5_endpoint(value: &str) -> Option<String> {
     let url = Url::parse(value.trim()).ok()?;
     let plain = matches!(url.scheme(), "socks5" | "socks5h" | "socks") && url.username().is_empty() && url.password().is_none();
-    let host = url.host_str().filter(|host| plain && !host.is_empty())?;
-    Some(format!("{host}:{}", url.port().unwrap_or(1080)))
+    match route_from_entry(value) {
+        Route::Socks(endpoint) if plain => Some(endpoint),
+        _ => None,
+    }
 }
 
 /// Whether a child with these proxy variables (`proxy_variables`) reaches
@@ -1022,7 +1058,8 @@ pub fn accepts(host: &str, port: u16) -> bool {
 /// for, and the vendor reads that would go out direct are gated by the egress
 /// check instead (`egress_check`, network-privacy principle rule 3; until
 /// 2026-11-24 it kept polling to the limit). A PAC that cannot be evaluated
-/// yet counts as configured (the proxy client often serves it itself).
+/// yet counts as configured (the proxy client often serves it itself), and so
+/// does an address that cannot be read.
 pub async fn wait_for_proxy<R, RF, A, AF>(
     limit: Duration,
     interval: Duration,
@@ -1275,6 +1312,69 @@ mod tests {
             route_for(&url("https://cursor.com/"), &http_only, &no_env, &no_pac),
             Route::Http("http://127.0.0.1:7890".into())
         );
+    }
+
+    /// SOCKS addresses with a mistake in them.
+    const UNREADABLE_SOCKS: [&str; 8] = [
+        "my pc:7891",
+        "127.0.0.1 :7891",
+        "127.0.0.1：7891",
+        "小明的电脑:7891",
+        "127.0.0.1:7891:7891",
+        "127.0.0.1:0",
+        "::1:7891",
+        "127.0.0.1:7891/proxy",
+    ];
+
+    #[test]
+    fn socks_addresses_are_read_as_the_client_reads_them() {
+        for (address, read) in [
+            ("127.0.0.1:7891", "127.0.0.1:7891"),
+            (" 127.0.0.1:7891// ", "127.0.0.1:7891"),
+            ("Proxy.Corp:7891", "Proxy.Corp:7891"),
+            ("[::1]:7891", "[::1]:7891"),
+            ("user:p%40s s@proxy.corp:7891", "user:p%40s%20s@proxy.corp:7891"),
+            // The default port of SOCKS.
+            ("127.0.0.1", "127.0.0.1:1080"),
+            ("[::1]", "[::1]:1080"),
+            ("user:pw@proxy.corp", "user:pw@proxy.corp:1080"),
+            // `socks=socks5://…` in a list.
+            ("socks5://127.0.0.1:7891", "127.0.0.1:7891"),
+            ("SOCKS://127.0.0.1", "127.0.0.1:1080"),
+        ] {
+            assert_eq!(socks_route(address), Route::Socks(read.into()), "{address}");
+        }
+        // Nor an empty one, another scheme, or one cut off before its port.
+        let others = ["", ":7891", "socks5://", "http://127.0.0.1:7891", "127.0.0.1?:7891", "127.0.0.1#:7891"];
+        for address in UNREADABLE_SOCKS.into_iter().chain(others) {
+            assert_eq!(socks_route(address), Route::Unresolved, "{address}");
+        }
+    }
+
+    /// An entry that says something but cannot be read never means direct;
+    /// empty ones, and those of protocols no request here uses, still do.
+    #[test]
+    fn a_list_nothing_can_be_read_from_is_not_direct() {
+        let http = || Route::Http("http://127.0.0.1:7890".into());
+        let socks = || Route::Socks("127.0.0.1:7891".into());
+        // `ProxyServer`, then the route of an https and of an http address.
+        for (server, https_route, http_route) in [
+            ("http=my pc:7890;https=my pc:7890", Route::Unresolved, Route::Unresolved),
+            ("https= ;http=my pc:7890;socks=my pc:7891", Route::Unresolved, Route::Unresolved),
+            ("socks=127.0.0.1：7891", Route::Unresolved, Route::Unresolved),
+            ("https=my pc:7890;ftp=127.0.0.1:21", Route::Unresolved, Route::Direct),
+            // One that can be read is used, before or after a broken one.
+            ("https=my pc:7890;http=127.0.0.1:7890", http(), http()),
+            ("http=my pc:7890;https=my pc:7890;socks=socks5://127.0.0.1:7891", socks(), socks()),
+            ("http=127.0.0.1:7890;socks=my pc:7891", http(), http()),
+            ("http=;https= ;socks=", Route::Direct, Route::Direct),
+            ("ftp=127.0.0.1:21", Route::Direct, Route::Direct),
+            ("ftp=my pc:21;gopher=my pc:70", Route::Direct, Route::Direct),
+        ] {
+            let route = |target: &str| route_for(&url(target), &manual(server, None), &no_env, &no_pac);
+            assert_eq!(route("https://chatgpt.com/"), https_route, "{server}");
+            assert_eq!(route("http://example.test/"), http_route, "{server}");
+        }
     }
 
     #[test]
@@ -2038,5 +2138,63 @@ mod tests {
             noting_route(up.get("https://b.invalid/").send())
         );
         assert!(first.1 && !second.1);
+    }
+
+    /// Whether the app's client connects straight to the address it asks.
+    async fn goes_direct(settings: ProxySettings, all_proxy: Option<String>) -> bool {
+        let vendor = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let target = url(&format!("https://{}/", vendor.local_addr().unwrap()));
+        let env = |name: &str| all_proxy.clone().filter(|_| name == "ALL_PROXY");
+        let http = client(vec![route_for(&target, &settings, &env, &no_pac)]);
+        tokio::select! {
+            _ = vendor.accept() => true,
+            (answer, unrouted) = noting_route(http.get(target).send()) => {
+                assert!(answer.is_err() && unrouted, "{answer:?}");
+                false
+            }
+        }
+    }
+
+    /// vibe-usage-windows#206: reqwest drops a proxy address it cannot read
+    /// and connects directly. With such an address in the system proxy or in
+    /// a variable, none of the three ways out does.
+    #[tokio::test]
+    async fn an_address_that_cannot_be_read_sends_nothing_direct() {
+        use crate::egress_check::{claude_child, claude_fails_closed, claude_route, relay_routes, ClaudeRoute};
+        use std::collections::HashMap;
+        let mut servers: Vec<String> = UNREADABLE_SOCKS
+            .iter()
+            .flat_map(|address| [format!("socks={address}"), format!("socks5://{address}")])
+            .collect();
+        servers.push("http=my pc:7890;https=my pc:7890".into());
+        servers.push("http=127.0.0.1：7890;socks=127.0.0.1：7891".into());
+        let mut requests = tokio::task::JoinSet::new();
+        for server in servers {
+            let settings = manual(&server, None);
+            // The CLI and Claude Code are pointed at the closed port, and no
+            // host of Claude Code's counts as direct.
+            let cli = proxy_variables(&routes_with(&cli_urls(None, None), &settings, &no_env), &no_env, true, true);
+            assert!(cli.contains(&("HTTPS_PROXY", FAIL_CLOSED_PROXY.into())), "{server}");
+            let routes = routes_with(&host_urls(&CLAUDE_HOSTS), &settings, &no_env);
+            let claude = claude_child(&no_env, &proxy_variables(&routes, &no_env, false, false));
+            assert_eq!(claude_route(&claude, &routes), ClaudeRoute::Proxied, "{server}");
+            assert!(claude_fails_closed(&claude), "{server}");
+            requests.spawn(async move { (goes_direct(settings, None).await, server) });
+        }
+        for address in UNREADABLE_SOCKS {
+            // The CLI is left the user's own variable, as it is; Claude Code
+            // is not started, through the relay either.
+            let value = format!("socks5://{address}");
+            let claude = HashMap::from([("ALL_PROXY".to_string(), value.clone())]);
+            assert_eq!(claude_route(&claude, &[]), ClaudeRoute::SocksUnusable, "{value}");
+            assert_eq!(relay_routes(&claude, &[], &no_env), None, "{value}");
+            requests.spawn(async move { (goes_direct(ProxySettings::default(), Some(value.clone())).await, value) });
+        }
+        while let Some(answer) = requests.join_next().await {
+            let (direct, address) = answer.unwrap();
+            assert!(!direct, "{address}");
+        }
+        // The stand-in vendor does notice a direct connection.
+        assert!(goes_direct(ProxySettings::default(), None).await);
     }
 }

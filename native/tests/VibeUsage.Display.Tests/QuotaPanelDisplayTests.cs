@@ -435,7 +435,7 @@ public class QuotaPanelDisplayTests
     [InlineData(Failure.EgressUnconfirmed, "无法确认网络出口，已暂停读取")]
     [InlineData(Failure.ProxyNotDetected, "未检测到代理，已暂停读取")]
     [InlineData(Failure.ProxyUnsupported, "代理无法照着走，已暂停读取", "改用 http:// 开头的代理地址（HTTP 端口或混合端口）")]
-    [InlineData(Failure.ProxyUnresolved, "系统代理没响应，已暂停读取")]
+    [InlineData(Failure.ProxyUnresolved, "系统代理没响应，已暂停读取", "检查代理软件有没有打开、代理地址有没有写对")]
     public void everyNetworkPauseKeepsAvailableMetersAndExplainsItsRoute(Failure failure, string reason, string? remedy = null)
     {
         var s = new QuotaSnapshot(Codex, QuotaStatus.NoData) { LiveFailure = failure, EgressRegion = "CN" };
@@ -445,7 +445,7 @@ public class QuotaPanelDisplayTests
         Assert.Null(empty.RecoveryLabel);
         Assert.Null(empty.TightestRemaining);
         Assert.Null(empty.TileAttention);
-        // Only a proxy that cannot be followed has a way out to name, in the popover and to Narrator.
+        // Only a proxy that cannot be followed or does not answer has a way out to name, in the popover and to Narrator.
         Assert.Equal(new QuotaPopoverItem(reason, remedy), Assert.Single(empty.PopoverAlerts(TimeZoneInfo.Utc)));
         var spoken = remedy == null ? reason : reason + "，" + remedy;
         Assert.Equal("Codex，" + spoken, empty.AccessibilityLabel(TimeZoneInfo.Utc));

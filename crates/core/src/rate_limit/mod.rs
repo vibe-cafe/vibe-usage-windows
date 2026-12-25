@@ -216,8 +216,9 @@ pub enum RateLimitLiveFailure {
     ProxyNotDetected,
     ProxyUnsupported,
     /// The system proxy is a PAC whose route could not be worked out (the
-    /// proxy client is closed, typically): the read had nowhere to go, never
-    /// direct. The next read works the route out again.
+    /// proxy client is closed, typically), or its address cannot be read: the
+    /// read had nowhere to go, never direct. The next read works the route out
+    /// again.
     ProxyUnresolved,
 }
 

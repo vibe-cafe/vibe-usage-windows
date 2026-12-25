@@ -16,6 +16,12 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
     /// </summary>
     internal const string ProxyRemedy = "改用 http:// 开头的代理地址（HTTP 端口或混合端口）";
 
+    /// <summary>
+    /// The same line for a system proxy that gives no route: its app is
+    /// closed, or its address cannot be read (#206). Windows only as well.
+    /// </summary>
+    internal const string ProxyCheck = "检查代理软件有没有打开、代理地址有没有写对";
+
     internal static QuotaReading Resolve(QuotaSnapshot s, bool refreshing, bool detected, ZCodeRegion region)
     {
         var reason = FailureText(s);
@@ -23,8 +29,12 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
             return new(ReadState.OrganizationPolicy, reason, "组织策略");
         if (s.LiveFailure is Failure.ProxyUnsupported or Failure.ProxyUnresolved or Failure.ProxyNotDetected
             or Failure.EgressUnconfirmed or Failure.EgressRegionUnsupported)
-            return new(ReadState.Paused, reason, "已暂停读取",
-                Reason: s.LiveFailure == Failure.ProxyUnsupported ? ProxyRemedy : null);
+            return new(ReadState.Paused, reason, "已暂停读取", Reason: s.LiveFailure switch
+            {
+                Failure.ProxyUnsupported => ProxyRemedy,
+                Failure.ProxyUnresolved => ProxyCheck,
+                _ => null
+            });
         if (s.Status != QuotaStatus.Ok && refreshing && s.EmptyReason != EmptyReason.LimitReached)
             return new(ReadState.Loading, "正在读取…");
         if (s.Provider == Provider.Cursor && s.Status is QuotaStatus.NoData or QuotaStatus.Unauthorized && s.SignIn is { } signIn)
