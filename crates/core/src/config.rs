@@ -265,8 +265,8 @@ fn move_directory_aside(path: &Path) -> std::io::Result<()> {
     fs::rename(path, aside)
 }
 
-/// Write beside the destination, then replace it in one rename. A failure
-/// leaves no temporary file behind: the data can hold the API key.
+/// Write beside the destination, then replace it in one rename. After a
+/// failure the temporary file goes again: the data can hold the API key.
 pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let parent = path
         .parent()
@@ -322,6 +322,18 @@ mod tests {
         assert_eq!(names_in(dir.path()), ["settings.json"]);
     }
 
+    /// A login the CLI saved, with a field of its own.
+    fn save_cli_login(mgr: &ConfigManager) {
+        let json = r#"{"apiKey":"vbu_old","codexExtraHome":"D:\\codex"}"#;
+        fs::write(mgr.config_path(), json).unwrap();
+    }
+
+    fn cli_field(mgr: &ConfigManager) -> String {
+        let root: serde_json::Value =
+            serde_json::from_slice(&fs::read(mgr.config_path()).unwrap()).unwrap();
+        root["codexExtraHome"].as_str().unwrap().into()
+    }
+
     fn login(key: &str) -> VibeUsageConfig {
         VibeUsageConfig {
             api_key: Some(key.into()),
@@ -361,7 +373,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempdir().unwrap();
         let mgr = ConfigManager::with_dir(dir.path().to_path_buf(), false);
-        mgr.save(&login("vbu_old")).unwrap();
+        save_cli_login(&mgr);
         let mode = |path: &Path, bits| {
             fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
         };
@@ -379,6 +391,7 @@ mod tests {
             std::io::ErrorKind::PermissionDenied
         );
         assert_eq!(mgr.load().unwrap(), login("vbu_new"));
+        assert_eq!(cli_field(&mgr), "D:\\codex");
         assert_eq!(names_in(dir.path()), ["config.json"]);
     }
 
@@ -391,7 +404,7 @@ mod tests {
         const ERROR_SHARING_VIOLATION: i32 = 32;
         let dir = tempdir().unwrap();
         let mgr = ConfigManager::with_dir(dir.path().to_path_buf(), false);
-        mgr.save(&login("vbu_old")).unwrap();
+        save_cli_login(&mgr);
         let open = |share| {
             fs::OpenOptions::new()
                 .read(true)
@@ -414,6 +427,7 @@ mod tests {
         drop(held);
         assert_eq!(refused.raw_os_error(), Some(ERROR_SHARING_VIOLATION));
         assert_eq!(mgr.load().unwrap(), login("vbu_new"));
+        assert_eq!(cli_field(&mgr), "D:\\codex");
         assert_eq!(names_in(dir.path()), ["config.json"]);
     }
 

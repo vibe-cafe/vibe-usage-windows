@@ -267,6 +267,7 @@ try {
     Classic-Step 'classic-landed' @('详情', '排行榜', '设置') $true | Out-Null
 
     # The login file cannot be written here: the reason wraps, so the panel is taller than with a reason of one line.
+    Move-Cursor 0 0
     $proc = Open-Scene 'win-link-not-saved' @('--test-style=classic')
     Press '登录并链接数据'
     Classic-Step 'classic-not-saved' @($notSaved, '登录并链接数据') $false -TallerThan $failed | Out-Null

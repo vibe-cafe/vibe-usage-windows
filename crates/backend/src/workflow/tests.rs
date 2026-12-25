@@ -1676,6 +1676,56 @@ async fn a_reset_stands_when_the_apps_own_settings_cannot_be_written() {
     assert_eq!(*f.app.ctx().account_generation.lock().unwrap(), 1);
 }
 
+/// config.json can be read, but neither replaced nor written.
+#[cfg(windows)]
+fn while_config_is_held(path: &std::path::Path, run: impl FnOnce()) {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+        .unwrap();
+    run();
+    drop(held);
+}
+
+#[cfg(unix)]
+fn while_config_is_held(path: &std::path::Path, run: impl FnOnce()) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &std::path::Path, bits| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    mode(path, 0o444);
+    mode(path.parent().unwrap(), 0o555);
+    run();
+    mode(path.parent().unwrap(), 0o755);
+    mode(path, 0o644);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relink_that_cannot_be_saved_leaves_the_old_account_syncing() {
+    let f = Fixture::new(false, true, vec![]);
+    f.net.success.store(true, Ordering::SeqCst);
+    settle().await;
+    assert_eq!(synced_account(&f), [true; 3]);
+    f.net.take();
+
+    let config = &f.app.ctx().config;
+    while_config_is_held(&config.config_path(), || {
+        device_link::finish(&f.app, "vbu_new".into(), "https://example.invalid".into());
+    });
+    settle().await;
+
+    assert_eq!(f.host.link_events.lock().unwrap()[0]["status"], "notSaved");
+    assert_eq!(synced_account(&f), [true; 3]);
+    let saved = config.load().unwrap();
+    assert_eq!(saved.api_key.as_deref(), Some("fixture"));
+    assert_eq!(*f.app.ctx().account_generation.lock().unwrap(), 0);
+    f.advance(1800).await;
+    assert!(f.net.take().contains(&Call::Sync));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_login_this_computer_cannot_save_names_the_file_and_the_reason() {
     let f = Fixture::new(false, false, vec![]);
