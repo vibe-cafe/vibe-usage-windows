@@ -120,13 +120,20 @@ try {
                 $name = if ($step -like 'fold-*') { '其余' } else { '详情' }
                 $grownTop = if ($step -like 'fold-*') { $foldTop } else { $expandedTop }
                 $logged = if ($step -like 'fold-*') { "quota fold $(if ($step -eq 'fold-expand') { 'opened' } else { 'closed' })" } else { "details $(if ($step -eq 'expand') { 'expanded' } else { 'collapsed' })" }
-                $clicked = Any (New-LogLines) $logged
+                $lines = New-LogLines
+                $clicked = Any $lines $logged
                 $intermediate = @($capture.Bounds | Where-Object { $_.Top -gt $grownTop + 1 -and $_.Top -lt $reference.Top - 1 } |
                     ForEach-Object { $_.Top } | Sort-Object -Unique)
                 $drift = @($capture.Bounds | Where-Object { $_.IsEmpty -or [Math]::Abs($_.Bottom - $reference.Bottom) -gt 2 })
                 Add-Result "$name $step 经过多个中间高度，每帧底边固定" ($intermediate.Count -ge 2 -and $drift.Count -eq 0) @(
                     "clicked=$clicked intermediate top=$($intermediate -join ',') drift frames=$($drift.Count) reference bottom=$($reference.Bottom)")
-                Add-Result "$name $step 每帧顶边保留柔和阴影" ($capture.HardTopY -eq -1) @("first hard edge y=$($capture.HardTopY)")
+                # Collapsing, the app waits up to 100 ms for each frame to be on the screen before it narrows the
+                # window. A runner without a GPU can take longer: the app then narrows it anyway and says so in its
+                # log, and the frame still on the screen loses its shadow there (PanelFrameClip). One place per line,
+                # and never the settled panel.
+                $late = Count $lines 'panel detail presentation timed out, applying frame without confirmation'
+                Add-Result "$name $step 每帧顶边保留柔和阴影" (-not $capture.EndsHard -and $capture.HardTops.Count -le $late) @(
+                    "hard edges y=$($capture.HardTops -join ',') at the end=$($capture.EndsHard) frames the app stopped waiting for=$late")
                 $detailY = [int](($grownTop + $reference.Top) / 2)
                 $target = [VuNative]::RootAt(($reference.X + [int]($reference.Width / 2)), $detailY)
                 $expected = if ($step -like '*expand') { $PanelHandle } else { $back.Handle }
