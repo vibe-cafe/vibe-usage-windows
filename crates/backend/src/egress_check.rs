@@ -60,6 +60,10 @@ pub enum Pause {
     /// another port of the proxy client is the way out, so the card says
     /// 「代理无法照着走」 (as on macOS) and what to change.
     ProxyUnsupported,
+    /// The system proxy gives no route for an Anthropic host, and Claude
+    /// Code's own settings would send it there direct
+    /// (`ClaudeRoute::Unresolved`).
+    ProxyUnresolved,
 }
 
 impl Pause {
@@ -69,6 +73,7 @@ impl Pause {
             Self::Unconfirmed | Self::SocksUnusable => RateLimitLiveFailure::EgressUnconfirmed,
             Self::ProxyNotDetected => RateLimitLiveFailure::ProxyNotDetected,
             Self::ProxyUnsupported => RateLimitLiveFailure::ProxyUnsupported,
+            Self::ProxyUnresolved => RateLimitLiveFailure::ProxyUnresolved,
         }
     }
 }
@@ -201,6 +206,10 @@ pub enum ClaudeRoute {
     /// ignores: it would connect direct. Not started, and not checked either:
     /// the anonymous check would go direct past the user's SOCKS proxy.
     SocksUnusable,
+    /// The system's route for a host cannot be worked out, and Claude Code's
+    /// own settings may send it there direct. Not started and not checked
+    /// either, for the same reason.
+    Unresolved,
 }
 
 /// How Claude Code reaches Anthropic, judged by the environment it is
@@ -238,6 +247,12 @@ pub enum ClaudeRoute {
 /// Code only; it gives the app no leave to go past the system's proxy). A host the app's own
 /// `NO_PROXY` sends direct has a direct system route, and is checked as such.
 ///
+/// A host the system gives no route for (`Route::Unresolved`: a PAC that
+/// cannot be evaluated, an address that cannot be read) is held the same way:
+/// the closed port handed over stops only what goes through a proxy, so when
+/// its own bypass list may name that host, or its own settings leave it no
+/// proxy, it would connect direct all the same: `Unresolved`.
+///
 /// With no variable Claude Code follows, a SOCKS `ALL_PROXY` (the app's
 /// environment or Claude Code's `settings.json`, vibe-usage-windows#134) is
 /// one it ignores: it connects direct (measured as above). That is
@@ -271,6 +286,12 @@ pub fn claude_route(effective: &HashMap<String, String>, routes: &[(String, Rout
         || (ignores_socks && !hosts.iter().all(|host| bypass_surely(host, &bypass)));
     if socks_unusable {
         return ClaudeRoute::SocksUnusable;
+    }
+    let past_unresolved = routes
+        .iter()
+        .any(|(host, route)| *route == Route::Unresolved && (proxy.is_none() || bypass_possibly(host, &bypass)));
+    if past_unresolved {
+        return ClaudeRoute::Unresolved;
     }
     if let Some(host) = hosts.iter().find(|host| proxy.is_none() || bypass_surely(host, &bypass)) {
         return ClaudeRoute::Direct(host.to_string());
@@ -460,6 +481,7 @@ async fn claude_decision(route: ClaudeRoute, settings: Settings, checker: &Check
         // Under every setting: a proxy was detected, Claude Code just cannot
         // follow it, and nothing (the check included) may go direct past it.
         ClaudeRoute::SocksUnusable => Err(Pause::SocksUnusable),
+        ClaudeRoute::Unresolved => Err(Pause::ProxyUnresolved),
         ClaudeRoute::Direct(host) => require_direct(&host, settings, checker).await,
         // It may go direct, but no host is surely direct to check through.
         ClaudeRoute::Unsure if settings.require_proxy => Err(Pause::ProxyNotDetected),
@@ -1129,6 +1151,45 @@ mod tests {
         assert!(script.calls.lock().unwrap().is_empty());
     }
 
+    /// A system proxy that gives no route (an address that cannot be read, a
+    /// PAC that cannot be evaluated) is not passed by Claude Code's own
+    /// settings either: paused under each of the three settings, unchecked.
+    #[tokio::test]
+    async fn claude_settings_lead_nowhere_past_a_system_proxy_without_a_route() {
+        let broken = manual("socks=127.0.0.1 :7891", None);
+        let system = |own: &[(&str, &str)]| {
+            [launched(&broken, &no_pac, &[], own), launched(&pac_only(), &|_| None, &[], own)]
+        };
+        let http = ("HTTPS_PROXY", "http://127.0.0.1:7890");
+        let mut routes = Vec::new();
+        for list in ["api.anthropic.com", "*.anthropic.com", "*"] {
+            routes.extend(system(&[("NO_PROXY", list)]));
+            routes.extend(system(&[http, ("no_proxy", list)]));
+        }
+        routes.extend(system(&[("HTTPS_PROXY", ""), ("HTTP_PROXY", "")]));
+        let (script, checker) = scripted(Some("US"));
+        for (index, route) in routes.into_iter().enumerate() {
+            for settings in [EgressMode::Auto, EgressMode::Pause, EgressMode::Allow].map(EgressMode::settings) {
+                assert_eq!(
+                    claude_decision(route.clone(), settings, &checker).await,
+                    Err(Pause::ProxyUnresolved),
+                    "case {index}, {settings:?}"
+                );
+            }
+        }
+        assert!(script.calls.lock().unwrap().is_empty());
+        // Its own proxy, or a list naming none of its hosts: as before.
+        for own in [vec![http], vec![("NO_PROXY", "localhost")]] {
+            assert_eq!(system(&own), [ClaudeRoute::Proxied, ClaudeRoute::Proxied], "{own:?}");
+        }
+        // The app's own NO_PROXY gives the host a direct route, and so does a
+        // PAC that answers DIRECT for it alone: checked, as before.
+        let direct = ClaudeRoute::Direct("api.anthropic.com".into());
+        assert_eq!(launched(&broken, &no_pac, &[("NO_PROXY", "api.anthropic.com")], &[]), direct);
+        let one = |host: &str| (host == "api.anthropic.com").then(String::new);
+        assert_eq!(launched(&pac_only(), &one, &[], &[]), direct);
+    }
+
     #[tokio::test]
     async fn claude_behind_an_unusable_socks_proxy_pauses_under_every_setting_without_a_check() {
         let (script, checker) = scripted(Some("US"));
@@ -1208,6 +1269,7 @@ mod tests {
         assert_eq!(Pause::Unconfirmed.live_failure(), RateLimitLiveFailure::EgressUnconfirmed);
         assert_eq!(Pause::ProxyNotDetected.live_failure(), RateLimitLiveFailure::ProxyNotDetected);
         assert_eq!(Pause::ProxyUnsupported.live_failure(), RateLimitLiveFailure::ProxyUnsupported);
+        assert_eq!(Pause::ProxyUnresolved.live_failure(), RateLimitLiveFailure::ProxyUnresolved);
         assert!(RateLimitLiveFailure::EgressUnconfirmed.is_pause());
         assert!(!RateLimitLiveFailure::EndpointUnreachable.is_pause());
         assert_eq!(
@@ -1238,7 +1300,8 @@ mod tests {
         };
         let down: fn(&str) -> Route = |_| Route::Unresolved;
         assert!(claude_fails_closed(&effective(down, &[])));
-        // Claude Code's own proxy or bypass list gives it a route.
+        // Claude Code's own proxy gives it a route. So would its own bypass
+        // list, but then it is not started (`ClaudeRoute::Unresolved`).
         assert!(!claude_fails_closed(&effective(down, &[("HTTPS_PROXY", "http://127.0.0.1:7890")])));
         assert!(!claude_fails_closed(&effective(down, &[("NO_PROXY", "api.anthropic.com")])));
         // A PAC that answers for one of its hosts, a proxy, or none at all.

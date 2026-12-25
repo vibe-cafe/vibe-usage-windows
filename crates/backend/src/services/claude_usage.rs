@@ -2932,6 +2932,7 @@ mod tests {
             (Pause::RegionUnsupported(region), true),
             (Pause::Unconfirmed, true),
             (Pause::ProxyNotDetected, true),
+            (Pause::ProxyUnresolved, true),
             (Pause::SocksUnusable, false),
             (Pause::ProxyUnsupported, false),
         ] {
