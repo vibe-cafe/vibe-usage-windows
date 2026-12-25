@@ -14,11 +14,12 @@ public sealed class PanelFrameSampler : IDisposable
     readonly double dpi;
     readonly Bitmap frame;
     readonly Graphics graphics;
-    Bitmap first, readable, moving, edgeFailure, flash;
+    Bitmap first, readable, moving, edgeFailure, flash, hardTop;
     readonly Rectangle host;
     readonly int[] desktop, pixels;
     public string EdgeLine { get; private set; }
-    public int HardTopY { get; private set; } = -1;
+    /// <summary>Where, in screen pixels, a sample showed the card's top without the soft edge above it. Each place once: one frame can be sampled several times.</summary>
+    public readonly List<int> HardTops = new List<int>();
     public readonly List<Rectangle> Bounds = new List<Rectangle>();
     public readonly List<double> Alphas = new List<double>();
     public long FirstVisibleMs = -1;
@@ -123,8 +124,11 @@ public sealed class PanelFrameSampler : IDisposable
         // On every detail frame the solid card has a soft top edge. If the
         // HWND clips an older, taller frame, its dark fill meets desktop blue
         // directly and the shadow pixel above the visible edge disappears.
-        if (HardTopY < 0 && probe.HasHardTop((x, y) => desktop[y * area.Width + x] & 255))
-            HardTopY = bounds.Top + area.Top;
+        if (probe.HasHardTop((x, y) => desktop[y * area.Width + x] & 255) && !HardTops.Contains(bounds.Top + area.Top))
+        {
+            HardTops.Add(bounds.Top + area.Top);
+            if (hardTop == null) hardTop = (Bitmap)frame.Clone();
+        }
         if (!bounds.IsEmpty) bounds.Offset(area.Location);
         Bounds.Add(bounds);
         Alphas.Add(alpha);
@@ -192,6 +196,7 @@ public sealed class PanelFrameSampler : IDisposable
         if (flash != null) flash.Save(prefix + "-flash.png", ImageFormat.Png);
         if (moving != null) moving.Save(prefix + "-moving.png", ImageFormat.Png);
         if (edgeFailure != null) edgeFailure.Save(prefix + "-host-edge.png", ImageFormat.Png);
+        if (hardTop != null) hardTop.Save(prefix + "-hard-top.png", ImageFormat.Png);
         frame.Save(prefix + "-end.png", ImageFormat.Png);
     }
 
@@ -202,6 +207,7 @@ public sealed class PanelFrameSampler : IDisposable
         if (flash != null) flash.Dispose();
         if (moving != null) moving.Dispose();
         if (edgeFailure != null) edgeFailure.Dispose();
+        if (hardTop != null) hardTop.Dispose();
         graphics.Dispose();
         frame.Dispose();
     }
