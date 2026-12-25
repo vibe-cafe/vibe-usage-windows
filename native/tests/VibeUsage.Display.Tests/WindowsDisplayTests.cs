@@ -34,19 +34,22 @@ public class WindowsDisplayTests
         var zone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Singapore");
         var culture = CultureInfo.GetCultureInfo("zh-CN");
         Assert.Equal("记录时间 " + TimeZoneInfo.ConvertTime(Now.AddHours(-1), zone).ToString("G", culture), c.RecordTimeText(zone, culture));
-        Assert.Equal(s.SourceLabel, c.SourceNote);
-        Assert.Equal("Claude 桌面额度记录 · 非本机独占用量", Card(s with { SourceLabel = null }).SourceNote);
+        Assert.Equal("来源：Claude 桌面端记录", c.SourceNote);
+        Assert.Equal(c.SourceNote, Card(s with { SourceLabel = null }).SourceNote);
         Assert.Null(Card(s with { Source = QuotaSource.Cache }).RecordTimeText(zone, culture));
         Assert.Null(Card(s with { DataAsOf = null }).RecordTime);
     }
 
-    /// <summary>The record stands in for a live read that gave nothing: both cards say why, and keep the record's time.</summary>
+    /// <summary>
+    /// The new panel names the record in the Mac's words, the classic card in the record's own. Standing in
+    /// for a live read that gave nothing, both cards say why, and keep the record's time.
+    /// </summary>
     [Theory]
-    [InlineData(null, null, null)]
+    [InlineData(null, "来源：Claude 桌面端记录", null)]
     [InlineData(Failure.ClaudeTimedOut, "来源：Claude 桌面端记录 · 读取超时", "来源：Claude 桌面端记录 · 读取超时")]
     // A pause is the popover's first line already.
     [InlineData(Failure.EgressRegionUnsupported, "来源：Claude 桌面端记录", "来源：Claude 桌面端记录 · 网络出口在中国大陆，已暂停读取")]
-    public void desktopRecordBehindAFailedReadSaysWhy(Failure? failure, string? popover, string? classic)
+    public void desktopRecordBehindAFailedReadSaysWhy(Failure? failure, string popover, string? classic)
     {
         var s = new QuotaSnapshot(Provider.ClaudeCode)
         {
@@ -58,7 +61,7 @@ public class WindowsDisplayTests
             EgressRegion = "CN"
         };
         var c = Card(s);
-        Assert.Equal((popover ?? s.SourceLabel, s.DataAsOf), (c.SourceNote, c.RecordTime));
+        Assert.Equal((popover, s.DataAsOf), (c.SourceNote, c.RecordTime));
         Assert.Equal((classic ?? s.SourceLabel, (string?)null), (ClassicQuota.Source(s), ClassicQuota.AccountNote(s)));
         Assert.Equal(["5h", "7d"], c.RowWindows.Select(m => m.Label));
         Assert.Equal(failure == Failure.EgressRegionUnsupported ? QuotaAttention.Paused : null, c.TileAttention);

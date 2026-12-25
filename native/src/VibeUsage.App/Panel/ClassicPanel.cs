@@ -516,7 +516,13 @@ internal sealed partial class PanelWindow
             stack.Children.Add(ClassicText("验证码", 10, Classic.CodeLabel));
             stack.Children.Add(ClassicMono(model.LinkCode, 22, Classic.Text, 600));
         }
-        if (model.LinkError != null) stack.Children.Add(ClassicText(model.LinkError, 12, Classic.Error));
+        if (model.LinkError is { } error)
+        {
+            // Whole, as in the frozen panel: a path with the system's reason is longer than a line.
+            var reason = ClassicText(error, 12, Classic.Error);
+            reason.TextWrapping = TextWrapping.Wrap;
+            stack.Children.Add(reason);
+        }
         var label = model.Linking ? "等待浏览器确认…" : "登录并链接数据";
         // The frozen panel's button is font-medium (500), which the browser draws in YaHei's regular face.
         var face = ClassicText(label, 13, Classic.ProminentLabel);

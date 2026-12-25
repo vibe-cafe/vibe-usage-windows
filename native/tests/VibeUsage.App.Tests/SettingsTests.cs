@@ -186,6 +186,7 @@ public class SettingsRulesTests
         Assert.Equal([("版本 ", false), ("0.8.1 (47)", true)], SettingsRules.Runs("版本 0.8.1 (47)"));
         Assert.Equal([("正常 · ", false), ("26", true), (" 分钟前", false)], SettingsRules.Runs("正常 · 26 分钟前"));
         Assert.Equal("你拒绝了链接请求。", SettingsRules.RelinkError(new DeviceLinkState("denied")));
+        Assert.Equal("验证码已过期，请重新登录。", SettingsRules.RelinkError(new DeviceLinkState("expired")));
         Assert.Equal("服务端返回未知错误：boom", SettingsRules.RelinkError(new DeviceLinkState("error", "boom")));
     }
 
@@ -685,6 +686,22 @@ public class SettingsModelTests
         Assert.Null(app.LinkError);
         fake.Publish(new BackendEvent.DeviceLink(new DeviceLinkState("expired")));
         Assert.Equal("验证码已过期，请重新登录。", settings.RelinkError);
+    }
+
+    /// <summary>This computer refused the login file: the file and the system's reason, not a server's error.</summary>
+    [Fact]
+    public async Task ALoginThatWasNotSavedNamesTheFileAndTheReason()
+    {
+        const string reason = @"没能写入 C:\Users\demo\.vibe-usage\config.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)";
+        var (relink, settings, _) = Start("win-sync-not-saved");
+        using var close = relink;
+        await relink.StartLinkAsync();
+        Assert.Equal((false, reason), (settings.Relinking, settings.RelinkError));
+
+        using var panel = new AppModel(DemoBackend.Create(new DemoScenario("win-link-not-saved"), new Inline()));
+        await panel.StartAsync();
+        await panel.StartLinkAsync();
+        Assert.Equal((false, false, reason), (panel.IsConfigured, panel.Linking, panel.LinkError));
     }
 
     [Fact]

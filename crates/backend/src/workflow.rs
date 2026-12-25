@@ -189,11 +189,14 @@ impl Backend {
         sync_engine::run_sync(self.clone(), trigger).await;
     }
 
-    pub(crate) fn reset_sync_state(&self) -> Result<(), String> {
-        self.ctx()
-            .update_settings(|s| s.last_successful_sync_at = None)?;
-        *self.ctx().sync_state.lock().unwrap() = Default::default();
+    /// Forgets the previous account's sync and usage. On disk that is best
+    /// effort: the login itself is in config.json, so app settings that cannot
+    /// be written fail neither a sign-in nor a reset.
+    pub(crate) fn reset_sync_state(&self) {
+        let ctx = self.ctx();
+        ctx.settings.lock().unwrap().last_successful_sync_at = None;
+        ctx.save_settings();
+        *ctx.sync_state.lock().unwrap() = Default::default();
         self.0.usage.lock().unwrap().clear_account();
-        Ok(())
     }
 }

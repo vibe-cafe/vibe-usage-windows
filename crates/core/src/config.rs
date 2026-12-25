@@ -153,10 +153,15 @@ impl ConfigManager {
     /// the file is shared with the CLI, which may add fields) is preserved.
     /// The macOS app rewrites the file with its known-field whitelist and
     /// silently drops `hostname` — we deliberately do NOT replicate that bug.
+    ///
+    /// It saves wherever the CLI's `saveConfig` can: past a folder in the
+    /// file's place, and in place when the file cannot be replaced.
     pub fn save(&self, config: &VibeUsageConfig) -> std::io::Result<()> {
         fs::create_dir_all(&self.config_dir)?;
+        let path = self.config_path();
+        move_directory_aside(&path)?;
 
-        let mut root = fs::read_to_string(self.config_path())
+        let mut root = fs::read_to_string(&path)
             .ok()
             .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
             .and_then(|v| match v {
@@ -172,7 +177,12 @@ impl ConfigManager {
         }
 
         let data = serde_json::to_string_pretty(&serde_json::Value::Object(root))?;
-        atomic_write(&self.config_path(), data.as_bytes())
+        match atomic_write(&path, data.as_bytes()) {
+            // Writing in place empties the file first: on a full disk the
+            // login already in it would be lost.
+            Err(e) if e.kind() != std::io::ErrorKind::StorageFull => fs::write(&path, data),
+            done => done,
+        }
     }
 
     pub fn is_configured(&self) -> bool {
@@ -240,7 +250,23 @@ fn kept_on_reset(raw: &str) -> Option<String> {
     serde_json::to_string_pretty(&serde_json::Value::Object(kept)).ok()
 }
 
-/// Write beside the destination, then replace it in one rename.
+/// A folder where a file belongs is renamed out of the way as the CLI does it
+/// (`moveDirectoryOutOfFilePath`), never deleted: it may hold the user's files.
+fn move_directory_aside(path: &Path) -> std::io::Result<()> {
+    if !path.is_dir() {
+        return Ok(());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(format!(".directory-backup-{now}"));
+    fs::rename(path, aside)
+}
+
+/// Write beside the destination, then replace it in one rename. A failure
+/// leaves no temporary file behind: the data can hold the API key.
 pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
     let parent = path
         .parent()
@@ -251,8 +277,11 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> std::io::Result<()> {
         path.file_name().and_then(|s| s.to_str()).unwrap_or("file"),
         std::process::id()
     ));
-    fs::write(&tmp, data)?;
-    fs::rename(&tmp, path)
+    let written = fs::write(&tmp, data).and_then(|()| fs::rename(&tmp, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    written
 }
 
 #[cfg(test)]
@@ -269,6 +298,123 @@ mod tests {
         atomic_write(&path, br#"{"enabled":true}"#).unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), br#"{"enabled":true}"#);
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        let mut names: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        names
+    }
+
+    #[test]
+    fn atomic_write_that_fails_leaves_no_temporary_file() {
+        let dir = tempdir().unwrap();
+        // Written beside it, then the rename is refused: a folder is in the way.
+        let path = dir.path().join("settings.json");
+        fs::create_dir(&path).unwrap();
+        fs::write(path.join("kept.txt"), "kept").unwrap();
+
+        atomic_write(&path, b"vbu_secret").unwrap_err();
+
+        assert_eq!(names_in(dir.path()), ["settings.json"]);
+    }
+
+    fn login(key: &str) -> VibeUsageConfig {
+        VibeUsageConfig {
+            api_key: Some(key.into()),
+            ..Default::default()
+        }
+    }
+
+    // The CLI's path-repair.js, by the same name.
+    #[test]
+    fn save_renames_a_folder_in_the_files_place_and_keeps_its_contents() {
+        let dir = tempdir().unwrap();
+        let mgr = ConfigManager::with_dir(dir.path().to_path_buf(), false);
+        fs::create_dir(mgr.config_path()).unwrap();
+        fs::write(mgr.config_path().join("notes.txt"), "kept").unwrap();
+
+        mgr.save(&login("vbu_new")).unwrap();
+
+        assert_eq!(mgr.load().unwrap(), login("vbu_new"));
+        let names = names_in(dir.path());
+        assert_eq!((names.len(), names[0].as_str()), (2, "config.json"));
+        let stamp = names[1]
+            .strip_prefix("config.json.directory-backup-")
+            .unwrap();
+        assert!(
+            stamp.len() == 13 && stamp.bytes().all(|b| b.is_ascii_digit()),
+            "{stamp}"
+        );
+        assert_eq!(
+            fs::read(dir.path().join(&names[1]).join("notes.txt")).unwrap(),
+            b"kept"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn save_writes_in_place_when_the_folder_takes_no_new_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempdir().unwrap();
+        let mgr = ConfigManager::with_dir(dir.path().to_path_buf(), false);
+        mgr.save(&login("vbu_old")).unwrap();
+        let mode = |path: &Path, bits| {
+            fs::set_permissions(path, fs::Permissions::from_mode(bits)).unwrap();
+        };
+
+        mode(dir.path(), 0o555);
+        let saved = mgr.save(&login("vbu_new"));
+        // Not even in place: the reason comes back and the login stays.
+        mode(&mgr.config_path(), 0o444);
+        let refused = mgr.save(&login("vbu_lost"));
+        mode(dir.path(), 0o755);
+
+        saved.unwrap();
+        assert_eq!(
+            refused.unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(mgr.load().unwrap(), login("vbu_new"));
+        assert_eq!(names_in(dir.path()), ["config.json"]);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn save_writes_in_place_while_another_program_holds_the_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_SHARE_READ: u32 = 1;
+        const FILE_SHARE_WRITE: u32 = 2;
+        const ERROR_SHARING_VIOLATION: i32 = 32;
+        let dir = tempdir().unwrap();
+        let mgr = ConfigManager::with_dir(dir.path().to_path_buf(), false);
+        mgr.save(&login("vbu_old")).unwrap();
+        let open = |share| {
+            fs::OpenOptions::new()
+                .read(true)
+                .share_mode(share)
+                .open(mgr.config_path())
+                .unwrap()
+        };
+
+        // Without FILE_SHARE_DELETE the file cannot be replaced.
+        let held = open(FILE_SHARE_READ | FILE_SHARE_WRITE);
+        atomic_write(&mgr.config_path(), b"{}").unwrap_err();
+        assert_eq!(mgr.load().unwrap(), login("vbu_old"));
+        mgr.save(&login("vbu_new")).unwrap();
+        drop(held);
+        assert_eq!(mgr.load().unwrap(), login("vbu_new"));
+
+        // Not even in place: the reason comes back and the login stays.
+        let held = open(FILE_SHARE_READ);
+        let refused = mgr.save(&login("vbu_lost")).unwrap_err();
+        drop(held);
+        assert_eq!(refused.raw_os_error(), Some(ERROR_SHARING_VIOLATION));
+        assert_eq!(mgr.load().unwrap(), login("vbu_new"));
+        assert_eq!(names_in(dir.path()), ["config.json"]);
     }
 
     #[test]
