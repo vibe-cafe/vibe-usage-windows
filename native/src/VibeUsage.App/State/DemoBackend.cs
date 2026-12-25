@@ -163,6 +163,9 @@ internal sealed class DemoData
                     break;
             }
         }
+        if (name == "start_device_link" && (scene.Id == "win-link-not-saved" || settingsScene?.LinkNotSaved == true))
+            fake.Publish(new BackendEvent.DeviceLink(new DeviceLinkState("notSaved",
+                "另一个程序正在使用此文件，进程无法访问。 (os error 32)", DemoSettings.Home + @"\.vibe-usage\config.json")));
         // 用量来源's states that wait for the CLI or for the computer's facts stay as they are for the screenshot.
         if (name == "discover_usage_sources" && (settingsScene?.Sources == "detecting" || settingsScene?.Sources == "rediscovering" && ++sourceRuns > 1)
             || name == "get_usage_feedback_facts" && settingsScene?.Sources == "feedback")

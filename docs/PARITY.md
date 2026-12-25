@@ -110,7 +110,7 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 
 | 文件 | 说明 |
 |---|---|
-| `%USERPROFILE%\.vibe-usage\config.json` | `apiKey` / `apiUrl` / `hostname`（camelCase，与 CLI 共享）。正式版默认地址为 `https://vibefriends.com`，开发版默认使用 `http://localhost:3000`。App 在内存中将旧生产地址映射到新站，自定义地址沿用原值。设备绑定、手动 Key 校验、面板用量、「详情」和「排行榜」都使用解析后的地址。绑定成功时，若服务端返回旧生产地址则保存新地址，未返回地址则保存本次绑定所用地址。原生版「重置配置」只留下 `hostname`、`magpieStartAt`、`kikiStartAt`（本机上传用的设备名和 Magpie / Kiki 模型归属起点；CLI 的 `init` 也保留这三项，另外还保留 `codexExtraHome`、`extraRoots`，这两项重置会删；整个删掉会让重新链接后换设备名或起点，部分历史换个名字再传一遍，vibe-cafe/vibe-usage#163），其余字段连同 Key 一起删除，三项都没有时删除整个文件；Mac 相同。冻结的 Tauri 版仍整个删除。 |
+| `%USERPROFILE%\.vibe-usage\config.json` | `apiKey` / `apiUrl` / `hostname`（camelCase，与 CLI 共享）。正式版默认地址为 `https://vibefriends.com`，开发版默认使用 `http://localhost:3000`。App 在内存中将旧生产地址映射到新站，自定义地址沿用原值。设备绑定、手动 Key 校验、面板用量、「详情」和「排行榜」都使用解析后的地址。绑定成功时，若服务端返回旧生产地址则保存新地址，未返回地址则保存本次绑定所用地址。保存照 CLI 的 `saveConfig`：文件的位置被文件夹占住时，把文件夹改名为 `config.json.directory-backup-<毫秒时间戳>`，不删除；文件替换不了时直接写原文件（磁盘写满时不这样做，免得清空原来的登录）。原生版「重置配置」只留下 `hostname`、`magpieStartAt`、`kikiStartAt`（本机上传用的设备名和 Magpie / Kiki 模型归属起点；CLI 的 `init` 也保留这三项，另外还保留 `codexExtraHome`、`extraRoots`，这两项重置会删；整个删掉会让重新链接后换设备名或起点，部分历史换个名字再传一遍，vibe-cafe/vibe-usage#163），其余字段连同 Key 一起删除，三项都没有时删除整个文件；Mac 相同。冻结的 Tauri 版仍整个删除。 |
 | `%USERPROFILE%\.vibe-usage\state.json` | CLI 增量同步状态；「重置配置」时一并删除（修复 macOS/CLI 的 reset 不清 state 问题） |
 | `%USERPROFILE%\.vibe-usage\claude-rate-limits.json` | 旧版本 statusline 留下的抓取文件；当前版本不再读取（`crates/core/rate_limit/claude.rs` 的旧解析器已无调用方），也不安装 statusline |
 | `%USERPROFILE%\.codex\sessions\` | Codex 配额日志（只读）。设置了非空 `CODEX_HOME` 时，原生版只读该目录的 `sessions`。Windows 实时读取器按传入的路径取值，Mac 还会展开路径开头的 `~`。 |
@@ -176,7 +176,7 @@ Windows CI 的托盘冒烟 M3b–M3d 等待实际的「设置」菜单项可点�
 
 **登录、更新与托盘（#97 界面部分）**
 
-- 未链接时按 Mac `ModernSignInBody`（136j、136k、136k-asking、136l）保留「近期消耗」卡片高度和订阅配额，底栏只留退出。面板与设置共用同一次设备链接。首次链接或重新链接成功后，和 Mac `DeviceLinkFlow` 一样，按当前周期和生效的筛选立即补读一次服务器用量，与 CLI 同步并行。收起面板保留步骤，取消后旧验证码、旧错误和已排队的旧事件都失效。浏览器由 Rust 打开。
+- 未链接时按 Mac `ModernSignInBody`（136j、136k、136k-asking、136l）保留「近期消耗」卡片高度和订阅配额，底栏只留退出。面板与设置共用同一次设备链接。首次链接或重新链接成功后，和 Mac `DeviceLinkFlow` 一样，按当前周期和生效的筛选立即补读一次服务器用量，与 CLI 同步并行。收起面板保留步骤，取消后旧验证码、旧错误和已排队的旧事件都失效。浏览器由 Rust 打开。浏览器里确认了、登录密钥却没能写进本机时，新版、经典和设置都写「没能写入 <config.json 的完整路径>：<系统给的原因>」，不算服务端错误；Mac 目前不报这种失败。
 - 顶栏使用 Mac 136b 的「发现更新」胶囊。Windows 直接调用已有的 NSIS 更新入口。面板和设置共用下载中、失败原因和重试状态。后端只在「自动检查更新」开启时执行启动和每 24 小时的检查。显示面板只消费本地快照和事件，设置里的手动检查仍须点击。ABI v1 没有已下载字节数和总量，下载时显示转圈和「正在下载更新…」。
 - Mac 在菜单栏图标旁显示数字。Windows 在 Explorer 悬停提示里按「悬停托盘时显示费用 / Token」两项开关显示。首次开面板前用启动已有的 `days=1` 结果汇总（面板默认 24H；选了「今天」时按本地今天截取），自启等代理期间只显示应用名。之后跟随面板周期和后端同步成功后的用量事件，始终按全部终端、工具和模型求和。右键菜单见下方平台差异第 4 条，「立即同步」只同步用量，页脚「更新数据」在同步之外还刷新全部额度（Mac #258，经典页脚本来就是这样）。
 - 开机自启后面板还没准备好时，点托盘图标会先记下，准备好就弹出一次；中途去了别的窗口就不弹。中途点桌面不算去了别处，照样弹（刚登录时桌面本来就在最前面），和平时点了图标又点桌面就不弹（下方平台差异第 2 条）不同。这时右键菜单先只有「打开面板」和「退出」。

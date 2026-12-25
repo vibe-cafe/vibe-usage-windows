@@ -500,7 +500,7 @@ pub fn reset_config(app: Backend) -> Result<(), String> {
     if let Some(dir) = ctx.settings_path.parent() {
         let _ = std::fs::remove_file(crate::services::sync_history::path_in(dir));
     }
-    app.reset_sync_state()?;
+    app.reset_sync_state();
     drop(generation);
     let _ = app.emit("sync-state", get_sync_state(app.clone()));
     Ok(())

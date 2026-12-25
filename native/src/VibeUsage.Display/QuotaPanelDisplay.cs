@@ -165,7 +165,8 @@ public sealed class QuotaSubscriptionDisplay
         if (Rows.Count > 0 && s.Provider == Provider.ClaudeCode && s.Source == QuotaSource.DesktopRecord)
         {
             RecordTime = s.DataAsOf;
-            SourceNote ??= s.SourceLabel ?? "Claude 桌面额度记录 · 非本机独占用量";
+            // The Mac's words; the record's own label is the classic panel's (ClassicQuota.Source).
+            SourceNote ??= "来源：Claude 桌面端记录";
         }
 
         var plan = Rows.Where(m => !m.IsExtra).ToArray();

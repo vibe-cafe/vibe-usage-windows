@@ -128,8 +128,8 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
     /// The new panel popover's source line (Mac <c>sourceNote(inPopover: true)</c>):
     /// kept numbers name their source even without a failure (「来源：缓存」);
     /// a pause is already the popover's first line, so its reason is not
-    /// repeated. Claude Desktop's record without a failure keeps the Windows
-    /// note, which the caller adds. A different Claude account and an old reading both matter.
+    /// repeated. Claude Desktop's record without a failure is named by the
+    /// caller. A different Claude account and an old reading both matter.
     /// </summary>
     internal static string? PopoverSourceNote(QuotaSnapshot s)
     {

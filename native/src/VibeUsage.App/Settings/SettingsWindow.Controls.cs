@@ -111,7 +111,8 @@ internal sealed partial class SettingsWindow
     private static FrameworkElement RowLabel(string title, string? caption = null, Brush? captionBrush = null)
     {
         if (caption == null) return Label(title);
-        var stack = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
+        // The margin shows only when a caption of several lines makes the row grow: off the rules above and below.
+        var stack = new StackPanel { Spacing = 2, Margin = new Thickness(0, 5, 0, 5), VerticalAlignment = VerticalAlignment.Center };
         stack.Children.Add(Label(title));
         var c = Wrapping(caption, 11, captionBrush ?? Theme.Secondary);
         // A caption is a result or an error that just appeared: Narrator says it.

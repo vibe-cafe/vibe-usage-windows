@@ -53,6 +53,8 @@ public static partial class DemoScenes
         new("136j", "未登录：近期消耗和设备链接"),
         // CI (actions-smoke): from the code straight to a success whose account read is 1.5 s late.
         new("136j-land", "未登录：验证码画面直接登录成功，账号回读慢") { Linked = false },
+        // CI (actions-smoke): approved, but config.json cannot be written on this computer.
+        new("win-link-not-saved", "未登录：登录信息没存成") { Linked = false },
         // Settings → 外观's panel pictures (Mac AppearancePanelSample), shot by ci/screenshot.ps1 into Assets/AppearanceThumbnails.
         new("appearance-sample", "外观缩略图：Mac 样例") { Quotas = DemoQuotas.AppearanceSample, Usage = DemoUsageSet.AppearanceSample },
         new("136b", "顶栏：发现更新"),
