@@ -31,7 +31,10 @@ impl Attempt {
 #[serde(tag = "status", rename_all = "camelCase")]
 enum DeviceLink<'a> {
     Success,
+    /// The server's answer, one this app does not know.
     Error { message: &'a str },
+    /// Approved, but this computer refused the login file: the system's reason.
+    NotSaved { path: String, message: String },
     Denied,
     Expired,
 }
@@ -117,6 +120,18 @@ mod tests {
             serde_json::to_value(failure).unwrap(),
             serde_json::json!({"status": "error", "message": "fixture"})
         );
+        let refused = DeviceLink::NotSaved {
+            path: "fixture/config.json".into(),
+            message: "fixture".into(),
+        };
+        assert_eq!(
+            serde_json::to_value(refused).unwrap(),
+            serde_json::json!({
+                "status": "notSaved",
+                "path": "fixture/config.json",
+                "message": "fixture",
+            })
+        );
     }
 
     #[tokio::test]
@@ -198,15 +213,7 @@ async fn poll_loop(
         }
         if let Some(api_key) = res.api_key {
             let api_url = resolve_api_url(res.api_url.as_deref(), &base_url);
-            match configure(&app, api_key, api_url.to_owned()) {
-                Ok(()) => emit(&app, DeviceLink::Success),
-                Err(_) => emit(
-                    &app,
-                    DeviceLink::Error {
-                        message: "无法保存配置",
-                    },
-                ),
-            }
+            finish(&app, api_key, api_url.to_owned());
             return;
         }
         match res.error.as_deref() {
@@ -230,9 +237,23 @@ async fn poll_loop(
     }
 }
 
+/// The browser approved: save the login, then say how that went.
+pub(crate) fn finish(app: &Backend, api_key: String, api_url: String) {
+    match configure(app, api_key, api_url) {
+        Ok(()) => emit(app, DeviceLink::Success),
+        Err(e) => emit(
+            app,
+            DeviceLink::NotSaved {
+                path: app.ctx().config.config_path().display().to_string(),
+                message: e.to_string(),
+            },
+        ),
+    }
+}
+
 /// Save config + start the scheduler — port of AppState.configure.
 /// Hostname is stamped once at link time (the CLI reuses it on every sync).
-fn configure(app: &Backend, api_key: String, api_url: String) -> Result<(), String> {
+fn configure(app: &Backend, api_key: String, api_url: String) -> std::io::Result<()> {
     let ctx = app.ctx();
     let mut generation = ctx.account_generation.lock().unwrap();
     let mut cfg = ctx.config.load().unwrap_or_else(VibeUsageConfig::default);
@@ -241,9 +262,9 @@ fn configure(app: &Backend, api_key: String, api_url: String) -> Result<(), Stri
     if cfg.hostname.is_none() {
         cfg.hostname = AppCtx::hostname();
     }
-    ctx.config.save(&cfg).map_err(|e| e.to_string())?;
+    ctx.config.save(&cfg)?;
     *generation += 1;
-    app.reset_sync_state()?;
+    app.reset_sync_state();
     crate::services::scheduler::start(app.clone());
     Ok(())
 }

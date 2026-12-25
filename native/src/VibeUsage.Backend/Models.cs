@@ -77,7 +77,10 @@ public sealed record AppSettings(bool ShowCostInTray, bool ShowTokensInTray, boo
     QuotaDisplayMode QuotaDisplayMode = QuotaDisplayMode.Used,
     RecentUsageMetric RecentUsageMetric = RecentUsageMetric.Cost, bool ShowQuotaSection = true);
 public sealed record DeviceCode(string UserCode);
-public sealed record DeviceLinkState(string Status, string? Message = null);
+/// <param name="Status"><c>success</c>, <c>denied</c>, <c>expired</c>, <c>error</c> (an answer of the server's) or <c>notSaved</c> (this computer refused the login file).</param>
+/// <param name="Message">The server's word for <c>error</c>, the system's own reason for <c>notSaved</c>.</param>
+/// <param name="Path">The file that could not be written, for <c>notSaved</c>.</param>
+public sealed record DeviceLinkState(string Status, string? Message = null, string? Path = null);
 public sealed record CursorLogin(string State, bool? Supported, string? Email = null, string? Error = null);
 public sealed record CredentialStatus(bool BigModelConfigured, bool ZAiConfigured);
 /// <param name="Paused">An <c>error</c> held back by the system proxy: <paramref name="Message"/> is the whole sentence (#210).</param>

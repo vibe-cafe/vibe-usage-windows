@@ -141,7 +141,7 @@ function Classic-Step([string]$Scene, [string[]]$Names, [bool]$Linked, [long]$Sa
         if ($gap -gt [math]::Ceiling(56 * $s)) { $classicProblems.Add("${Scene}: signed out, $gap px of empty panel above the footer") }
         if ($gap -lt [math]::Floor(30 * $s)) { $classicProblems.Add("${Scene}: signed out, only $gap px above the footer (about 38 DIP expected): the content may be cut") }
         if ($SameHeightAs -gt 0 -and $n[4] -ne $SameHeightAs) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, not the idle $SameHeightAs") }
-        if ($TallerThan -gt 0 -and $n[4] -le $TallerThan) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, not taller than the idle $TallerThan") }
+        if ($TallerThan -gt 0 -and $n[4] -le $TallerThan) { $classicProblems.Add("${Scene}: signed out, the panel is $($n[4]) px, not taller than $TallerThan") }
     }
     return [long]$n[4]
 }
@@ -174,6 +174,13 @@ try {
     Expect-Panel '136l' @('登录没成功', '验证码已过期，请重新登录。', '重新登录')
     Press '重新登录'
     Expect-Panel 'linked' @('详情', '筛选', '更新数据', '退出 Vibe Usage') @('重新登录')
+
+    # Approved, but the login file cannot be written here: the file and the system's reason.
+    $notSaved = '没能写入 C:\Users\demo\.vibe-usage\config.json：另一个程序正在使用此文件，进程无法访问。 (os error 32)'
+    Move-Cursor 0 0
+    $proc = Open-Scene 'win-link-not-saved'
+    Press '登录并链接数据'
+    Expect-Panel 'win-link-not-saved' @('登录没成功', $notSaved, '重新登录')
 
     # The same sign-in on the classic panel (the demo's four starts: no code yet, the code, expired, linked).
     Move-Cursor 0 0
@@ -225,7 +232,7 @@ try {
     Press '取消，重新开始'
     Classic-Step 'classic-cancelled' @('登录并链接数据') $false -SameHeightAs $idle | Out-Null
     Press '登录并链接数据'
-    Classic-Step 'classic-failed' @('验证码已过期，请重新登录。', '登录并链接数据') $false -TallerThan $idle | Out-Null
+    $failed = @(Classic-Step 'classic-failed' @('验证码已过期，请重新登录。', '登录并链接数据') $false -TallerThan $idle)[-1]
     Press '登录并链接数据'
     $dashboard = @(Classic-Step 'classic-linked' @('详情', '排行榜', '设置') $true)[-1]
     # Signing out: Settings → 数据同步 → 重置… → 重置. 「设置」 puts the panel away (pinned or not), so a start of
@@ -258,6 +265,12 @@ try {
         $classicProblems.Add("classic-landed: $($heights -join ' → ') px, not $idle → $code (the code, as in classic-code) → $dashboard (with $waiting before the code at most)")
     }
     Classic-Step 'classic-landed' @('详情', '排行榜', '设置') $true | Out-Null
+
+    # The login file cannot be written here: the reason wraps, so the panel is taller than with a reason of one line.
+    Move-Cursor 0 0
+    $proc = Open-Scene 'win-link-not-saved' @('--test-style=classic')
+    Press '登录并链接数据'
+    Classic-Step 'classic-not-saved' @($notSaved, '登录并链接数据') $false -TallerThan $failed | Out-Null
     if ($classicProblems.Count -eq 0) { Write-Host 'PASS classic panel signed out: content and footer height, the taskbar edge kept, one step to the dashboard' }
 
     Move-Cursor 0 0

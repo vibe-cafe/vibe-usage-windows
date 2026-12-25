@@ -68,6 +68,12 @@ using var quotas = await backend.WatchQuotasAsync(showQuotas);
 
 `get_sync_state` 和 `sync-state` 事件的 `status` 为 `error` 时，`message` 是要显示的整句。因为算不出系统代理的线路而没同步时多一个 `"paused": true`，其他情况不带这个字段；下一次同步开始时清除。
 
+`device-link` 事件的 `status`：`success` 表示登录密钥已存好（后端自己的 `settings.json` 写不写得进去不影响），`denied`、`expired` 没有别的字段，`error` 的 `message` 是服务端返回的、后端不认识的错误。浏览器里已经确认、但登录密钥没能写进本机时是 `notSaved`，`path` 是没写成的 `config.json` 的完整路径，`message` 是系统给的原因原文（系统语言，带 `os error` 号），账号和定时同步保持原样：
+
+```json
+{"status":"notSaved","path":"C:\\Users\\demo\\.vibe-usage\\config.json","message":"拒绝访问。 (os error 5)"}
+```
+
 `discover_usage_sources` 跑一次 CLI 的 `source discover --json`（本机读取，CLI 不联网；启动器照常先查 npm 最新版），运行环境、扫描目录和代理与同步相同，CLI 启动后最多 30 秒（开机自启后要先等代理就绪，最多约 2 分钟）。结果按 `kind` 区分：`ok` 带原样的标准输出 `output`，由宿主解析；`failed` 带标准错误 `error`（已去掉启动器的缓存提示），里面可能有本机路径，宿主只用它认 `Unknown command: source`，不显示、不记日志；`runtimeMissing`、`timedOut`、`cancelled` 没有别的字段。同一时刻只跑一个：新的请求和 `cancel_usage_sources` 都会结束正在跑的那个，它的结果是 `cancelled`。宿主在设置窗口关闭时调用 `cancel_usage_sources`。
 
 `get_usage_feedback_facts` 返回「反馈问题」要的本机事实，不联网：`appBuild`、`system`、`runtime`（`state` 是 `found`、`unavailable` 或 7 秒内没答的 `unread`）、`cachedCliVersion`，以及 CLI 自己的 `sync-history.json` 原文 `cliSyncHistory`（还没同步过时是空记录，读不出时省略）。原文不能直接用，宿主只取其中的固定代码、来源 ID、版本号和计数。

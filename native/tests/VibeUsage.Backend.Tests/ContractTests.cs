@@ -137,6 +137,15 @@ public class ContractTests
         Assert.Equal(typeof(BackendEvent).GetNestedTypes().Length, types.Count);
     }
 
+    /// <summary>A login this computer could not save, as device_link.rs writes it.</summary>
+    [Fact]
+    public void A_login_that_was_not_saved_carries_the_file_and_the_reason()
+    {
+        using var json = JsonDocument.Parse("""{"status":"notSaved","path":"fixture/config.json","message":"fixture"}""");
+        var evt = Assert.IsType<BackendEvent.DeviceLink>(BackendEvent.Parse("device-link", json.RootElement));
+        Assert.Equal(new DeviceLinkState("notSaved", "fixture", "fixture/config.json"), evt.Value);
+    }
+
     /// <summary>The backend writes <c>paused</c> only when it is true (vibe-usage-windows#210).</summary>
     [Theory]
     [InlineData("""{"status":"error","message":"fixture","paused":true}""", true)]

@@ -29,6 +29,8 @@ public sealed record DemoSettingsScene(string Id, string Title, string Page, dou
     public bool MenuOpen { get; init; }
     public bool Linked { get; init; } = true;
     public bool Relinking { get; init; }
+    /// <summary>The link is approved, but its login file cannot be written here.</summary>
+    public bool LinkNotSaved { get; init; }
     public string SyncStatus { get; init; } = "success";
     public string? SyncMessage { get; init; }
     /// <summary>How many of the ten recorded syncs (the newest ones) failed.</summary>
@@ -49,7 +51,7 @@ public sealed record DemoSettingsScene(string Id, string Title, string Page, dou
 
 public static class DemoSettings
 {
-    private const string Home = @"C:\Users\demo";
+    public const string Home = @"C:\Users\demo";
 
     public static DemoSettingsScene? Find(string id) => All.FirstOrDefault(s => s.Id == id);
 
@@ -89,6 +91,7 @@ public static class DemoSettings
         new("sync", "数据同步", "sync"),
         new("sync-unlinked", "没链接", "sync") { Linked = false },
         new("sync-relinking", "重新链接：等浏览器里确认", "sync") { Relinking = true },
+        new("win-sync-not-saved", "重新链接：登录信息没存成", "sync") { Relinking = true, LinkNotSaved = true },
         new("sync-syncing", "同步中", "sync") { SyncStatus = "syncing" },
         new("sync-error", "同步出错", "sync") { SyncStatus = "error", SyncMessage = "API Key 无效，请重新配置", Failures = 2 },
         // 数据目录 (Mac 138d, 142)

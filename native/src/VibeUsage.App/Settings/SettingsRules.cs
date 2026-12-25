@@ -361,6 +361,7 @@ public static class SettingsRules
     {
         "denied" => "你拒绝了链接请求。",
         "expired" => "验证码已过期，请重新登录。",
+        "notSaved" => $"没能写入 {state.Path}：{state.Message}",
         _ => "服务端返回未知错误：" + (state.Message ?? ""),
     };
 

@@ -2,6 +2,7 @@ use super::*;
 use crate::commands::{self, Setting};
 use crate::services::{
     cursor_login::{LoginState, LoginStatus},
+    device_link,
     sync_history::SyncOutcome,
 };
 use crate::{Host, Options};
@@ -174,9 +175,13 @@ struct TestHost {
     quota_events: Mutex<Vec<Value>>,
     update_events: Mutex<Vec<String>>,
     dashboard_events: Mutex<Vec<(String, Value)>>,
+    link_events: Mutex<Vec<Value>>,
 }
 impl Host for TestHost {
     fn event(&self, name: &str, value: Value) {
+        if name == "device-link" {
+            self.link_events.lock().unwrap().push(value.clone());
+        }
         if matches!(name, "update-available" | "update-cleared") {
             self.update_events.lock().unwrap().push(name.to_string());
         }
@@ -1608,4 +1613,140 @@ async fn reset_config_keeps_the_upload_hostname_and_cuts() {
     );
     assert!(!config.is_configured());
     assert!(!config.state_path().exists());
+}
+
+/// The app's own settings.json can no longer be written: a folder has its place.
+fn block_settings(f: &Fixture) {
+    let path = &f.app.ctx().settings_path;
+    let _ = std::fs::remove_file(path);
+    std::fs::create_dir_all(path.join("folder")).unwrap();
+}
+
+/// What the app holds of the account it synced last.
+fn synced_account(f: &Fixture) -> [bool; 3] {
+    let ctx = f.app.ctx();
+    let settings = ctx.settings.lock().unwrap().last_successful_sync_at;
+    let state = ctx.sync_state.lock().unwrap().clone();
+    [
+        settings.is_some(),
+        state.last_sync_at.is_some(),
+        f.app.cached_usage().is_some(),
+    ]
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_login_stands_when_the_apps_own_settings_cannot_be_written() {
+    let f = Fixture::new(false, true, vec![]);
+    f.net.success.store(true, Ordering::SeqCst);
+    settle().await;
+    assert_eq!(synced_account(&f), [true; 3]);
+    f.net.take();
+    crate::services::scheduler::stop(&f.app);
+    block_settings(&f);
+
+    device_link::finish(&f.app, "vbu_new".into(), "https://example.invalid".into());
+
+    assert_eq!(synced_account(&f), [false; 3]);
+    let saved = f.app.ctx().config.load().unwrap();
+    assert_eq!(saved.api_key.as_deref(), Some("vbu_new"));
+    // A sync still running for the old account no longer counts.
+    assert_eq!(*f.app.ctx().account_generation.lock().unwrap(), 1);
+    f.net.success.store(false, Ordering::SeqCst);
+    settle().await;
+    assert_eq!(
+        *f.host.link_events.lock().unwrap(),
+        [serde_json::json!({"status": "success"})]
+    );
+    // The scheduler is running: it syncs the new account at once.
+    assert_eq!(f.net.take(), [Call::Sync]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reset_stands_when_the_apps_own_settings_cannot_be_written() {
+    let f = Fixture::new(false, true, vec![]);
+    f.net.success.store(true, Ordering::SeqCst);
+    settle().await;
+    assert_eq!(synced_account(&f), [true; 3]);
+    block_settings(&f);
+
+    commands::reset_config(f.app.clone()).unwrap();
+
+    assert_eq!(synced_account(&f), [false; 3]);
+    assert!(!f.app.ctx().config.is_configured());
+    assert_eq!(*f.app.ctx().account_generation.lock().unwrap(), 1);
+}
+
+/// config.json can be read, but neither replaced nor written.
+#[cfg(windows)]
+fn while_config_is_held(path: &std::path::Path, run: impl FnOnce()) {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+    let held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)
+        .unwrap();
+    run();
+    drop(held);
+}
+
+#[cfg(unix)]
+fn while_config_is_held(path: &std::path::Path, run: impl FnOnce()) {
+    use std::os::unix::fs::PermissionsExt;
+    let mode = |path: &std::path::Path, bits| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(bits)).unwrap();
+    };
+    mode(path, 0o444);
+    mode(path.parent().unwrap(), 0o555);
+    run();
+    mode(path.parent().unwrap(), 0o755);
+    mode(path, 0o644);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_relink_that_cannot_be_saved_leaves_the_old_account_syncing() {
+    let f = Fixture::new(false, true, vec![]);
+    f.net.success.store(true, Ordering::SeqCst);
+    settle().await;
+    assert_eq!(synced_account(&f), [true; 3]);
+    f.net.take();
+
+    let config = &f.app.ctx().config;
+    while_config_is_held(&config.config_path(), || {
+        device_link::finish(&f.app, "vbu_new".into(), "https://example.invalid".into());
+    });
+    settle().await;
+
+    assert_eq!(f.host.link_events.lock().unwrap()[0]["status"], "notSaved");
+    assert_eq!(synced_account(&f), [true; 3]);
+    let saved = config.load().unwrap();
+    assert_eq!(saved.api_key.as_deref(), Some("fixture"));
+    assert_eq!(*f.app.ctx().account_generation.lock().unwrap(), 0);
+    f.advance(1800).await;
+    assert!(f.net.take().contains(&Call::Sync));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_login_this_computer_cannot_save_names_the_file_and_the_reason() {
+    let f = Fixture::new(false, false, vec![]);
+    let config = &f.app.ctx().config;
+    // A file where ~/.vibe-usage belongs.
+    std::fs::write(&config.config_dir, "").unwrap();
+    let reason = std::fs::create_dir_all(&config.config_dir).unwrap_err();
+
+    device_link::finish(&f.app, "vbu_new".into(), "https://example.invalid".into());
+    settle().await;
+
+    assert_eq!(
+        *f.host.link_events.lock().unwrap(),
+        [serde_json::json!({
+            "status": "notSaved",
+            "path": config.config_path().to_str().unwrap(),
+            "message": reason.to_string(),
+        })]
+    );
+    assert!(reason.raw_os_error().is_some(), "{reason}");
+    assert_eq!(*f.app.ctx().account_generation.lock().unwrap(), 0);
+    assert!(f.app.ctx().scheduler_task.lock().unwrap().is_none());
+    assert!(!f.net.take().contains(&Call::Sync));
 }

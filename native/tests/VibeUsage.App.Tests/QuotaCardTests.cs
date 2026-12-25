@@ -325,6 +325,7 @@ public class DemoSceneTests
 
     /// <summary>The scenes of #224 carry what the backend sends, through the mapping.</summary>
     [Theory]
+    [InlineData("42", "来源：Claude 桌面端记录", null, null)]
     [InlineData("win-desktop-timeout", "来源：Claude 桌面端记录 · 读取超时", "来源：Claude 桌面端记录 · 读取超时", null)]
     [InlineData("win-desktop-paused", "来源：Claude 桌面端记录", "来源：Claude 桌面端记录 · 网络出口在中国大陆，已暂停读取", null)]
     [InlineData("win-claude-account", "来源：Claude Code 登录的账号", null, "来源：Claude Code 登录的账号")]
