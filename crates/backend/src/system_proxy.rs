@@ -781,6 +781,27 @@ pub fn has_own_proxy(lookup: &impl Fn(&str) -> Option<String>) -> bool {
         .any(|name| lookup(name).is_some_and(|value| !value.trim().is_empty()))
 }
 
+/// The routes Claude Code is held to (`egress_check::claude_route`): the
+/// system's (`live`), or, when the app's own variables name a proxy, only the
+/// hosts for which they name an address that cannot be read. The closed port
+/// Claude Code gets in its place (`proxy_variables`) stops nothing its own
+/// settings send past it.
+pub fn routes_to_hold(
+    hosts: &[&str],
+    lookup: &impl Fn(&str) -> Option<String>,
+    live: impl FnOnce(&[Url]) -> Vec<(String, Route)>,
+) -> Vec<(String, Route)> {
+    let urls = host_urls(hosts);
+    if !has_own_proxy(lookup) {
+        return live(&urls);
+    }
+    let own = |url: &Url| route_for(url, &ProxySettings::default(), lookup, &|_, _| None);
+    urls.iter()
+        .filter(|url| own(url) == Route::Unresolved)
+        .map(|url| (url.host_str().unwrap_or_default().to_string(), Route::Unresolved))
+        .collect()
+}
+
 /// The registry `cli-bootstrap.mjs` asks, read the same way: the last
 /// `@vibe-cafe:registry`, else the last `registry`; quotes stripped; https
 /// only; a registry the file holds credentials for (`//host/…:_authToken=`)
