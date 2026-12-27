@@ -64,80 +64,6 @@ pub fn executable_command(path: &Path, args: &[&str]) -> Command {
     cmd
 }
 
-/// Windows system proxy from the registry (Internet Settings), as an
-/// `http(s)://host:port` URL (see `parse_proxy_server`). None when
-/// disabled/unset/unrecognized or on other platforms.
-pub fn system_proxy_url() -> Option<String> {
-    #[cfg(windows)]
-    {
-        use winreg::enums::HKEY_CURRENT_USER;
-        use winreg::RegKey;
-
-        let key = RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
-            .ok()?;
-        let enabled: u32 = key.get_value("ProxyEnable").ok()?;
-        if enabled == 0 {
-            return None;
-        }
-        let server: String = key.get_value("ProxyServer").ok()?;
-        let server = server.trim();
-        if server.is_empty() {
-            return None;
-        }
-        let url = parse_proxy_server(server);
-        if url.is_none() {
-            // Never log the raw value: it may carry user:password.
-            log::warn!("system proxy ignored: unrecognized ProxyServer format");
-        }
-        url
-    }
-    #[cfg(not(windows))]
-    {
-        None
-    }
-}
-
-/// Turn a Windows `ProxyServer` value into a proxy URL Node can use, or `None`
-/// when the value is not something we can express safely. Accepted forms:
-/// `host:port`, `http://host:port`, `https://host:port`, and the per-protocol
-/// list `http=h:p;https=h:p;socks=h:p` (https entry wins, then http; each
-/// entry may itself carry a scheme). `socks`/`ftp` entries and any other
-/// scheme are unsupported by Node's env proxy, so they yield `None` rather
-/// than a malformed URL. Final validation uses the WHATWG `url` parser, the
-/// same rules Node applies, so anything accepted here Node can also parse.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn parse_proxy_server(raw: &str) -> Option<String> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return None;
-    }
-    // Per-protocol list only when every ';'-separated item is "<known protocol>=...".
-    // A '=' elsewhere (e.g. user "alice=name:pw@host") does not make a list.
-    const PROTOCOLS: [&str; 5] = ["http", "https", "ftp", "socks", "gopher"];
-    let parts: Vec<&str> = raw
-        .split(';')
-        .map(str::trim)
-        .filter(|p| !p.is_empty())
-        .collect();
-    let items: Vec<(&str, &str)> = parts.iter().filter_map(|p| p.split_once('=')).collect();
-    let is_list = !parts.is_empty()
-        && items.len() == parts.len()
-        && items
-            .iter()
-            .all(|(k, _)| PROTOCOLS.iter().any(|n| k.trim().eq_ignore_ascii_case(n)));
-    if !is_list {
-        return normalize_proxy_entry(raw);
-    }
-    // Try https first, then http; an empty/invalid https entry falls back.
-    ["https", "http"].into_iter().find_map(|name| {
-        items
-            .iter()
-            .filter(|(k, _)| k.trim().eq_ignore_ascii_case(name))
-            .find_map(|(_, v)| normalize_proxy_entry(v))
-    })
-}
-
 pub(crate) fn normalize_proxy_entry(entry: &str) -> Option<String> {
     let entry = entry.trim();
     let (scheme, rest) = match entry.split_once("://") {
@@ -223,7 +149,15 @@ pub fn kill_child_tree(child: &mut tokio::process::Child) {
 
 #[cfg(test)]
 mod tests {
-    use super::parse_proxy_server as p;
+    use crate::system_proxy::{route_from_proxy_server, Route};
+
+    // Keep the HTTP normalization cases on the same parser as the app.
+    fn p(server: &str) -> Option<String> {
+        match route_from_proxy_server(server, true) {
+            Route::Http(url) => Some(url),
+            _ => None,
+        }
+    }
 
     #[test]
     fn plain_host_port_gets_http() {
@@ -255,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn socks_and_unknown_are_rejected() {
+    fn socks_and_ftp_are_not_http_proxies() {
         assert_eq!(p("socks=127.0.0.1:1080"), None);
         assert_eq!(p("socks5://127.0.0.1:1080"), None);
         assert_eq!(p("socks://127.0.0.1:1080"), None);

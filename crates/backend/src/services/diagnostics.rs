@@ -22,6 +22,7 @@ use crate::services::cli_doctor::{self, CliDoctor};
 use crate::services::sync_engine;
 use crate::services::sync_history::{self, KeyVerdict, SyncRecord};
 use crate::state::SyncStatus;
+use crate::system_proxy::{self, ProxySettings, Route};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -127,8 +128,7 @@ pub struct AccountInfo {
 #[serde(rename_all = "camelCase")]
 pub struct NetworkInfo {
     pub system_proxy: ProxyKind,
-    /// The system proxy is handed to the CLI and the Claude probe only when
-    /// the app's own environment has no `HTTPS_PROXY` (`system_proxy`).
+    /// The CLI takes the manual proxy unless the app has its own proxy.
     pub system_proxy_passed_to_sync: bool,
     /// An automatic proxy script (PAC, 「使用设置脚本」) is configured. Only
     /// its presence; the address is never read out.
@@ -144,6 +144,8 @@ pub enum ProxyKind {
     Loopback,
     /// Enabled, pointing elsewhere.
     Remote,
+    SocksLoopback,
+    SocksRemote,
     /// Enabled, but not a value the app can hand on.
     Unrecognized,
 }
@@ -316,6 +318,8 @@ pub(crate) fn text(report: &DiagnosticsReport) -> String {
         ProxyKind::None => "无",
         ProxyKind::Loopback => "本机地址",
         ProxyKind::Remote => "外部地址",
+        ProxyKind::SocksLoopback => "SOCKS，本机地址",
+        ProxyKind::SocksRemote => "SOCKS，外部地址",
         ProxyKind::Unrecognized => "已开启，格式无法识别",
     };
     let yes = |present| if present { "有" } else { "无" };
@@ -451,8 +455,6 @@ fn collect_local(app: &Backend) -> DiagnosticsReport {
     let environment = vibe_core::quota_product::DiscoveryEnvironment::live();
     let user_names = registry::environment_names(registry::Scope::User);
     let system_names = registry::environment_names(registry::Scope::System);
-    let system_proxy = crate::process_utils::system_proxy_url();
-    let app_has = |name: &str| std::env::var_os(name).is_some_and(|value| !value.is_empty());
 
     DiagnosticsReport {
         schema_version: SCHEMA_VERSION,
@@ -479,18 +481,12 @@ fn collect_local(app: &Backend) -> DiagnosticsReport {
             last_sync_key: sync_history::last_key_verdict(&syncs),
         },
         device_tag: gethostname::gethostname().to_str().map(device_tag),
-        network: NetworkInfo {
-            system_proxy: proxy_kind(system_proxy.as_deref(), registry::system_proxy_enabled()),
-            // Same rule the CLI and Claude probe environments follow
-            // (`system_proxy::proxy_variables`): any proxy variable of the
-            // app's own, ALL_PROXY included, wins over the system's.
-            system_proxy_passed_to_sync: system_proxy.is_some()
-                && !["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
-                    .iter()
-                    .any(|name| app_has(name)),
-            auto_config_script: registry::auto_config_script_set(),
-            variables: proxy_variables(&user_names, &system_names, app_has),
-        },
+        network: network_info(
+            &system_proxy::read_settings(),
+            &user_names,
+            &system_names,
+            |name| std::env::var(name).ok(),
+        ),
         scheduler: SchedulerInfo {
             running: scheduler_running,
             syncing: sync_state.status == SyncStatus::Syncing,
@@ -510,7 +506,8 @@ fn collect_local(app: &Backend) -> DiagnosticsReport {
                     .cloned(),
             ),
             settings: claude_settings(&claude_settings_file()),
-            config_dir_set: app_has("CLAUDE_CONFIG_DIR"),
+            config_dir_set: std::env::var_os("CLAUDE_CONFIG_DIR")
+                .is_some_and(|value| !value.is_empty()),
         },
         doctor: None,
     }
@@ -624,31 +621,38 @@ pub(crate) fn cached_cli_version(cache: &Path) -> Option<String> {
         })
 }
 
-fn proxy_kind(url: Option<&str>, enabled: bool) -> ProxyKind {
-    let Some(url) = url else {
-        return if enabled {
-            ProxyKind::Unrecognized
-        } else {
-            ProxyKind::None
-        };
+fn network_info(
+    settings: &ProxySettings,
+    user: &[String],
+    system: &[String],
+    lookup: impl Fn(&str) -> Option<String>,
+) -> NetworkInfo {
+    // Report the manual HTTPS choice only. Live routes would evaluate PAC.
+    let route = match (settings.proxy_enable, settings.proxy_server.as_deref()) {
+        (true, Some(server)) => system_proxy::route_from_proxy_server(server, true),
+        _ => Route::Direct,
     };
-    let host = url::Url::parse(url).ok().and_then(|parsed| {
-        parsed
-            .host_str()
-            .map(|host| host.trim_matches(['[', ']']).to_ascii_lowercase())
+    let local = route.proxy_endpoint().is_some_and(|(host, _)| {
+        host.eq_ignore_ascii_case("localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
     });
-    match host {
-        Some(host)
-            if host == "localhost"
-                || host == "::1"
-                || host
-                    .parse::<std::net::Ipv4Addr>()
-                    .is_ok_and(|ip| ip.is_loopback()) =>
-        {
-            ProxyKind::Loopback
-        }
-        Some(_) => ProxyKind::Remote,
-        None => ProxyKind::Unrecognized,
+    NetworkInfo {
+        system_proxy: match route {
+            Route::Direct => ProxyKind::None,
+            Route::Unresolved => ProxyKind::Unrecognized,
+            Route::Http(_) if local => ProxyKind::Loopback,
+            Route::Http(_) => ProxyKind::Remote,
+            Route::Socks(_) if local => ProxyKind::SocksLoopback,
+            Route::Socks(_) => ProxyKind::SocksRemote,
+        },
+        system_proxy_passed_to_sync: matches!(route, Route::Http(_) | Route::Socks(_))
+            && !system_proxy::has_own_proxy(&lookup),
+        auto_config_script: settings.auto_config_url.is_some(),
+        variables: proxy_variables(user, system, |name| {
+            lookup(name).is_some_and(|value| !value.trim().is_empty())
+        }),
     }
 }
 
@@ -783,40 +787,6 @@ mod registry {
     pub fn windows_version() -> (Option<u32>, Option<String>) {
         (None, None)
     }
-
-    /// Whether the user turned the system proxy on, even when its value is
-    /// one the app cannot use.
-    #[cfg(windows)]
-    pub fn system_proxy_enabled() -> bool {
-        use winreg::enums::HKEY_CURRENT_USER;
-        use winreg::RegKey;
-        RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
-            .and_then(|key| key.get_value::<u32, _>("ProxyEnable"))
-            .is_ok_and(|enabled| enabled != 0)
-    }
-
-    #[cfg(not(windows))]
-    pub fn system_proxy_enabled() -> bool {
-        false
-    }
-
-    /// Whether 「使用设置脚本」 has a script address. The value itself is not
-    /// returned.
-    #[cfg(windows)]
-    pub fn auto_config_script_set() -> bool {
-        use winreg::enums::HKEY_CURRENT_USER;
-        use winreg::RegKey;
-        RegKey::predef(HKEY_CURRENT_USER)
-            .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
-            .and_then(|key| key.get_value::<String, _>("AutoConfigURL"))
-            .is_ok_and(|url| !url.trim().is_empty())
-    }
-
-    #[cfg(not(windows))]
-    pub fn auto_config_script_set() -> bool {
-        false
-    }
 }
 
 #[cfg(test)]
@@ -909,26 +879,67 @@ mod tests {
         assert_eq!(claude_settings(&file), ClaudeSettings::Unreadable);
     }
 
+    fn manual(server: &str) -> ProxySettings {
+        ProxySettings {
+            proxy_enable: true,
+            proxy_server: Some(server.into()),
+            ..ProxySettings::default()
+        }
+    }
+
     #[test]
     fn proxy_is_classified_without_its_address() {
-        assert_eq!(proxy_kind(None, false), ProxyKind::None);
-        assert_eq!(proxy_kind(None, true), ProxyKind::Unrecognized);
-        assert_eq!(
-            proxy_kind(Some("http://127.0.0.1:7890"), true),
-            ProxyKind::Loopback
-        );
-        assert_eq!(
-            proxy_kind(Some("http://localhost:7890"), true),
-            ProxyKind::Loopback
-        );
-        assert_eq!(
-            proxy_kind(Some("http://[::1]:7890"), true),
-            ProxyKind::Loopback
-        );
-        let remote = proxy_kind(Some("http://user:p%40ss@10.0.0.5:8080"), true);
-        assert_eq!(remote, ProxyKind::Remote);
-        assert_clean(&serde_json::to_string(&remote).unwrap());
+        let mut report = contract_sample();
+        for (server, proxy, passed) in [
+            ("socks=127.0.0.1:7891", "SOCKS，本机地址", "有"),
+            ("socks5://[::1]:7891", "SOCKS，本机地址", "有"),
+            ("socks=user:p%40ss@10.0.0.5:7891", "SOCKS，外部地址", "有"),
+            ("socks=127.0.0.1：7891", "已开启，格式无法识别", "无"),
+            ("http://127.0.0.1:7890", "本机地址", "有"),
+            ("http://localhost:7890", "本机地址", "有"),
+            ("http://[::1]:7890", "本机地址", "有"),
+            ("http://user:p%40ss@10.0.0.5:8080", "外部地址", "有"),
+            ("http=10.0.0.5:8080;socks=127.0.0.1:7891", "外部地址", "有"),
+            ("https=bad:port;socks=localhost", "SOCKS，本机地址", "有"),
+            ("http=;https=;socks=", "无", "无"),
+        ] {
+            report.network = network_info(&manual(server), &[], &[], |_| None);
+            let expected = format!("系统代理 {proxy} · PAC 无 · 系统代理交给同步 {passed}");
+            let summary = text(&report);
+            assert!(summary.lines().any(|line| line == expected), "{server}");
+            let json = serde_json::to_string(&report.network).unwrap();
+            assert_clean(&json);
+            assert!(!json.contains("127.0.0.1") && !json.contains("7891"));
+        }
+    }
 
+    #[test]
+    fn disabled_manual_proxy_and_pac_are_reported_separately() {
+        let mut settings = manual("socks=127.0.0.1:7891");
+        settings.proxy_enable = false;
+        settings.auto_config_url = Some("https://10.0.0.5/proxy.pac".into());
+        let network = network_info(&settings, &[], &[], |_| None);
+        assert_eq!(network.system_proxy, ProxyKind::None);
+        assert!(!network.system_proxy_passed_to_sync);
+        assert!(network.auto_config_script);
+        assert_clean(&serde_json::to_string(&network).unwrap());
+    }
+
+    #[test]
+    fn app_proxy_overrides_the_system_proxy_for_sync() {
+        let settings = manual("socks=127.0.0.1:7891");
+        for key in ["HTTPS_PROXY", "http_proxy", "ALL_PROXY"] {
+            let network = network_info(&settings, &[], &[], |name| {
+                (name == key).then(|| "http://user:p%40ss@10.0.0.5:8080".into())
+            });
+            assert_eq!(network.system_proxy, ProxyKind::SocksLoopback);
+            assert!(!network.system_proxy_passed_to_sync);
+            assert_clean(&serde_json::to_string(&network).unwrap());
+        }
+    }
+
+    #[test]
+    fn proxy_variables_distinguish_user_system_and_app() {
         let variables = proxy_variables(
             &["https_proxy".into(), "Path".into()],
             &["ALL_PROXY".into()],
@@ -1042,12 +1053,12 @@ mod tests {
                 last_sync_key: KeyVerdict::Accepted,
             },
             device_tag: Some(device_tag("ZhangSan-PC")),
-            network: NetworkInfo {
-                system_proxy: proxy_kind(Some("http://user:p%40ss@10.0.0.5:8080"), true),
-                system_proxy_passed_to_sync: true,
-                auto_config_script: false,
-                variables: proxy_variables(&["HTTPS_PROXY".into()], &[], |_| false),
-            },
+            network: network_info(
+                &manual("http://user:p%40ss@10.0.0.5:8080"),
+                &["HTTPS_PROXY".into()],
+                &[],
+                |_| None,
+            ),
             scheduler: SchedulerInfo {
                 running: true,
                 syncing: false,
@@ -1134,14 +1145,15 @@ mod tests {
                 last_sync_key: KeyVerdict::Undetermined,
             },
             device_tag: Some("7c2e".into()),
-            network: NetworkInfo {
-                system_proxy: ProxyKind::Loopback,
-                system_proxy_passed_to_sync: true,
-                auto_config_script: true,
-                variables: proxy_variables(&["HTTPS_PROXY".into()], &["ALL_PROXY".into()], |_| {
-                    false
-                }),
-            },
+            network: network_info(
+                &ProxySettings {
+                    auto_config_url: Some("https://example.invalid/proxy.pac".into()),
+                    ..manual("socks=127.0.0.1:7891")
+                },
+                &["HTTPS_PROXY".into()],
+                &["ALL_PROXY".into()],
+                |_| None,
+            ),
             scheduler: SchedulerInfo {
                 running: true,
                 syncing: false,
