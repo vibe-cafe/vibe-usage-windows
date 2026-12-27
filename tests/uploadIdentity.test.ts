@@ -15,12 +15,13 @@ afterEach(() => {
 });
 
 test("published CLI reports its real version and the Windows App identity", async () => {
-  const appPackage = JSON.parse(readFileSync("package.json", "utf-8"));
+  const project = readFileSync("native/src/VibeUsage.App/VibeUsage.App.csproj", "utf-8");
+  const appVersion = /<Version>([^<]+)<\/Version>/.exec(project)![1];
   const cliPackage = JSON.parse(
     readFileSync(cliPath("package.json"), "utf-8"),
   );
   process.env.VIBE_USAGE_SURFACE = "windows-app";
-  process.env.VIBE_USAGE_SURFACE_VERSION = appPackage.version;
+  process.env.VIBE_USAGE_SURFACE_VERSION = appVersion;
   vi.resetModules();
 
   const { createSyncClient } = await import(
@@ -30,44 +31,37 @@ test("published CLI reports its real version and the Windows App identity", asyn
 
   expect(client.collectorVersion).toBe(cliPackage.version);
   expect(client.surface).toBe("windows-app");
-  expect(client.surfaceVersion).toBe(appPackage.version);
+  expect(client.surfaceVersion).toBe(appVersion);
 });
 
-test("Tauri sync injects the Windows App surface and package version", () => {
-  const source = readFileSync("src-tauri/src/services/sync_engine.rs", "utf-8");
+test("native sync injects the Windows App surface and package version", () => {
+  const source = readFileSync("crates/backend/src/services/sync_engine.rs", "utf-8");
   expect(source).toContain('cmd.env("VIBE_USAGE_SURFACE", "windows-app")');
   expect(source).toContain('"VIBE_USAGE_SURFACE_VERSION"');
-  expect(source).toContain("app.package_info().version.to_string()");
+  expect(source).toContain("app.options().version.clone()");
 });
 
 test("the app resolves the CLI from npm's latest at run time", () => {
   const packageJson = JSON.parse(readFileSync("package.json", "utf-8"));
-  const tauriConf = JSON.parse(readFileSync("src-tauri/tauri.conf.json", "utf-8"));
-  // The Windows overlay is what a Windows bundle actually uses, so both files
-  // have to ship the launcher — a deleted resource directory here fails the
-  // build only on the Windows runner.
-  const windowsConf = JSON.parse(readFileSync("src-tauri/tauri.windows.conf.json", "utf-8"));
+  const project = readFileSync("native/src/VibeUsage.App/VibeUsage.App.csproj", "utf-8");
   const workflow = readFileSync(".github/workflows/release.yml", "utf-8");
   const packageBuild = readFileSync(".github/actions/windows-installer/action.yml", "utf-8");
-  const localRelease = readFileSync("scripts/release-windows.ps1", "utf-8");
+  const payload = readFileSync(".github/actions/native-payload/action.yml", "utf-8");
 
   // A version pin is exactly what run-time resolution replaced: it is the thing
   // that freezes users out of every CLI fix without anyone noticing.
   expect(packageJson.vibeUsageCliChannel).toBe("latest");
   expect(packageJson.vibeUsageCliVersion).toBeUndefined();
-  expect(tauriConf.bundle.resources).toEqual({
-    "resources/cli-bootstrap.mjs": "cli-bootstrap.mjs",
-    // The Lobe Icons MIT notice ships with the app, as on macOS.
-    "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
-  });
-  expect(windowsConf.bundle.resources["../THIRD_PARTY_NOTICES.md"]).toBe("THIRD_PARTY_NOTICES.md");
-  expect(windowsConf.bundle.resources["resources/cli-bootstrap.mjs"]).toBe("cli-bootstrap.mjs");
-  expect(Object.keys(windowsConf.bundle.resources)).not.toContain("resources/cli");
+  expect(project).toContain(String.raw`<BundledResources>$(MSBuildThisFileDirectory)..\..\resources</BundledResources>`);
+  expect(project).toContain(String.raw`<Content Include="$(BundledResources)\cli-bootstrap.mjs" Link="cli-bootstrap.mjs" CopyToOutputDirectory="PreserveNewest" />`);
+  expect(project).toContain(String.raw`<Content Include="$(BundledResources)\node\node.exe" Link="node\node.exe" CopyToOutputDirectory="PreserveNewest"`);
+  expect(project).toContain('<Content Include="THIRD_PARTY_NOTICES.md" CopyToOutputDirectory="PreserveNewest" />');
+  expect(project).not.toMatch(/\\cli[\\/"<]/);
   // The launcher is the app's only path to the CLI, so a release has to prove it
   // can resolve and execute latest.
   expect(workflow).toContain("uses: ./.github/actions/windows-installer");
-  expect(packageBuild).toContain("cli-bootstrap.mjs --version");
-  for (const source of [workflow, packageBuild, localRelease]) {
+  expect(packageBuild).toContain("node native/resources/cli-bootstrap.mjs --version");
+  for (const source of [workflow, packageBuild, payload, project]) {
     expect(source).not.toContain("scripts/vendor-cli.mjs");
   }
 });

@@ -2,11 +2,8 @@
  * Resolves the CLI the app actually runs — `@vibe-cafe/vibe-usage@latest` — the
  * same way the shipped launcher does, and hands its paths to the tests.
  *
- * The app no longer bundles a CLI snapshot: `src-tauri/resources/cli-bootstrap.mjs`
- * resolves npm's `latest` dist-tag at run time. Tests that used to read
- * `src-tauri/resources/cli/...` therefore have to ask for the package instead of
- * assuming a path. Pointing them at the *published* package is the point: these
- * assertions cover Windows behaviour the app depends on (extra roots, config and
+ * `native/resources/cli-bootstrap.mjs` resolves npm's `latest` dist-tag at
+ * run time. These assertions cover Windows behaviour the app depends on (extra roots, config and
  * state dirs, quota contract, client identity), and a vendored copy would hide
  * exactly the drift that made 0.5.12 ship a stale DSH parser.
  *
@@ -21,7 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const LAUNCHER = join(ROOT, "src-tauri", "resources", "cli-bootstrap.mjs");
+const LAUNCHER = join(ROOT, "native", "resources", "cli-bootstrap.mjs");
 /** Stable across runs so the launcher's own cache makes repeat runs cheap.
  *  Deliberately inside the repo (not node_modules): Vite externalizes
  *  node_modules, and `vi.resetModules()` must keep working for these imports. */

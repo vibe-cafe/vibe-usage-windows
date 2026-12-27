@@ -5,9 +5,7 @@ namespace VibeUsage.App.Panel;
 /// <summary>
 /// Every color the classic panel draws, as 0xRRGGBB. Names follow
 /// vibe-usage-app's <c>ClassicPalette</c> (Views/ClassicPalette.swift). Dark
-/// takes the frozen Windows panel's values (<c>src/</c>), the classic baseline
-/// on Windows, so several differ from Mac's dark ones; the frozen panel has no
-/// light look, so <see cref="Light"/> takes Mac's <c>ClassicPalette.light</c>
+/// uses the classic Windows colors. <see cref="Light"/> takes Mac's <c>ClassicPalette.light</c>
 /// one to one. A Mac paint with opacity is the opaque colour it makes on the
 /// surface under it.
 /// </summary>
@@ -141,7 +139,7 @@ internal sealed record ClassicPalette
     public uint SliceColor(int index) => index < Distribution.Count ? Distribution[index] : OtherSlice;
 
     // -- Windows only ----------------------------------------------------------------------------
-    // Mac has no such element, or the frozen panel paints it apart from the
+    // Mac has no such element, or Windows paints it apart from the
     // rest of its Mac paint. The comment names the Mac paint to follow.
     public uint LoadingFill { get; init; } = 0x282828;        // loadingMaterial
     public uint RefreshError { get; init; } = 0xFF6B6B;       // 用量刷新失败; none, error

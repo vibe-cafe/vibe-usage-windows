@@ -4,7 +4,7 @@
 ; (「安装包」).
 ;
 ; It takes over the identity of the Tauri 0.7.x installer it replaces
-; (src-tauri, NSIS template of tauri-cli 2.11.4): product name, install folder,
+; (NSIS template of tauri-cli 2.11.4): product name, install folder,
 ; uninstall registration, shortcuts and main program name stay the same, so an
 ; upgrade in place keeps settings, sign-in, credentials and the autostart
 ; entry, and Windows keeps treating it as the same program.
@@ -477,7 +477,7 @@ Function .onInit
 
   ; A run without arguments over an older registered copy: what app releases
   ; up to 0.7.5 do, and a double-click. Same rule as the Tauri hook
-  ; (src-tauri/windows/installer-hooks.nsh), which relaunched itself with
+  ; in 0.7.x, which relaunched itself with
   ; these switches; here they are simply set.
   ${If} $VuArgs == ""
   ${AndIf} $VuRegistered == 1

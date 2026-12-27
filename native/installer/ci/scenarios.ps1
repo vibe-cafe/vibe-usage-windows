@@ -18,7 +18,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir
 )
 
-$rehearsal = $Scenario -in 'slow-0.7.10', 'slow-0.7.11', 'fallback-in-app', 'fallback-manual'
+$rehearsal = $Scenario -in 'slow-0.7.10', 'slow-0.7.11'
 if ($rehearsal -and $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Run the upgrade rehearsal on a disposable GitHub-hosted Windows runner.'
 }

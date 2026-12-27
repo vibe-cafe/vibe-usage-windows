@@ -6,41 +6,31 @@ Guidance for AI agents and contributors to the Vibe Usage Windows repository.
 
 | Path | Role |
 |---|---|
-| `src-tauri/`, `src/`, `tests/` | Frozen Tauri 2 app, React frontend, and frontend and CLI contract tests. |
+| `tests/` | Launcher, published CLI and Windows installer contracts. |
+| `native/resources/` | CLI launcher and the downloaded Node runtime. |
 | `native/` | WinUI 3 shell (`src/VibeUsage.App`), .NET display library (`src/VibeUsage.Display`), C# backend wrapper (`src/VibeUsage.Backend`), tests, and NSIS installer. |
 | `crates/backend`, `crates/ffi` | Native Rust backend and its C ABI (`vibe_ffi.dll`). See the [host contract](native/contract/README.md) when changing the boundary. |
-| `crates/core` | Rust core shared by both apps. |
-
-The Tauri app stays in CI and is frozen. Only fix serious issues affecting user
-data or security, with case-by-case maintainer approval.
-The only preapproved exception to the freeze covers the Tauri rollback package
-and release workflow changes. Publishing a rollback
-still requires explicit approval for that release. See the [native migration plan](https://github.com/vibe-cafe/vibe-usage-windows/issues/85).
+| `crates/core` | Platform-independent Rust logic. |
 
 ## Quick Commands
 
 Run commands from the repository root. Use Windows with MSVC and the Windows SDK
-for the desktop builds. The Tauri toolchain uses Node 22, pnpm 10, and Rust 1.88.
-The native build uses .NET 10, Rust 1.88, and Node 22, plus NSIS for the installer.
+for desktop builds. Use .NET 10, Rust 1.88 and Node 22, plus NSIS for the
+installer and pnpm 10 for the CLI tests.
 
-### Tauri
+### Checks
 
 ```powershell
 pnpm install --frozen-lockfile
 node scripts/check-version.mjs
 node scripts/fetch-node.mjs
-pnpm tauri dev
-pnpm build
+node --test scripts/test-windows-release.mjs
 pnpm test
 ./scripts/cargo-windows.ps1 test --workspace
 ./scripts/cargo-windows.ps1 test --workspace --features external-test-diagnostics
-pnpm run release:windows
-pnpm run release:windows:test
 ```
 
-The Cargo wrapper handles Windows target path length. The workspace tests cover
-the Tauri and native Rust crates. The `release:windows` and
-`release:windows:test` scripts build local installers.
+The Cargo wrapper handles Windows target path length.
 
 ### Native
 
@@ -63,10 +53,10 @@ for the Rust FFI tests and real-library smoke command.
 
 | Workflow | Coverage |
 |---|---|
-| [ci.yml](.github/workflows/ci.yml) | Windows 2022. Tauri frontend build and tests, Rust workspace tests, external-test update isolation, version and build-path checks, native display tests, and native ABI and DLL smoke checks. |
+| [ci.yml](.github/workflows/ci.yml) | Windows 2022. Launcher, CLI and release tests, Rust workspace tests, external-test update isolation, version and build-path checks, native display tests, and native ABI and DLL smoke checks. |
 | [native-app.yml](.github/workflows/native-app.yml) | Windows 2025. Native shell tests, self-contained trimmed x64 publish, screenshots and UI smoke, and the real-backend chain against local test services. macOS jobs render the Mac settings and panel baselines, and the Windows panel screenshots are paired with the Mac scene of the same number. |
 | [native-installer.yml](.github/workflows/native-installer.yml) | Builds native NSIS installers on Windows 2025 and runs install, upgrade, failure, and uninstall scenarios on Windows 2022. |
-| [release.yml](.github/workflows/release.yml) | `vX.Y.Z` publishes Latest with identical stable and preview manifests. With the native shell enabled, `preview-X.Y.Z` publishes a prerelease and updates only Latest's preview manifest after public readback. Manual candidates, external tests, fallback builds and rehearsals produce Actions artifacts. See [Releasing](docs/RELEASING.md) for tag routing, reruns and the separately authorized fallback release. |
+| [release.yml](.github/workflows/release.yml) | `vX.Y.Z` publishes Latest with identical stable and preview manifests. `preview-X.Y.Z` publishes a prerelease and updates only Latest's preview manifest after public readback. Manual native candidates and slow upgrades from 0.7.10 and 0.7.11 produce Actions artifacts. See [Releasing](docs/RELEASING.md) for tag routing, reruns and withdrawals. |
 
 From macOS, use the Windows CI jobs for Windows-only builds and tests. The
 pure .NET tests and isolated FFI smoke tests documented under `native/` can
@@ -78,9 +68,9 @@ theme and inject test input.
 ## Product and Platform Rules
 
 - **Parity.** Use `vibe-usage-app` (macOS) as the functional and visual baseline. Check mappings and intentional Windows differences in [Parity Notes](docs/PARITY.md).
-- **Classic panel.** Match the frozen Windows panel in `src/` for layout, copy, filters and charts. Both styles use the native tray window and settings. Keep the migration choice outside `settings.json` so Tauri rollbacks preserve it.
-- **CLI version.** Both apps resolve `@vibe-cafe/vibe-usage@latest` through the shared launcher. If resolving, fetching, or installing `latest` fails, the launcher can use the newest complete cache. Never pin or vendor a CLI version. [check-version.mjs](scripts/check-version.mjs) checks the channel and rejects the old version-pin field. See [cli-bootstrap.mjs](src-tauri/resources/cli-bootstrap.mjs).
-- **Windows APIs.** Limit `windows-sys` features to process, system, and network APIs, plus `Win32_Security_Credentials` solely for the app's own sign-ins. Keep low-level keyboard and mouse APIs out of both Rust and the native C# shell, including input hooks, global hotkeys, input-state polling, and input injection. Windows Defender's keylogger heuristics can flag these APIs. The shell's accessibility event hooks track foreground, focus, and capture events. See the [Tauri manifest](src-tauri/Cargo.toml), [backend manifest](crates/backend/Cargo.toml), and [native shell rules](native/README.md).
+- **Classic panel.** Preserve the Windows classic layout, copy, filters and charts. Both styles use the native tray window and settings. Keep the migration choice outside `settings.json` and preserve `window-size.json` as an upgrade marker.
+- **CLI version.** Windows and macOS resolve `@vibe-cafe/vibe-usage@latest` through the shared launcher. If resolving, fetching, or installing `latest` fails, the launcher can use the newest complete cache. Never pin or vendor a CLI version. [check-version.mjs](scripts/check-version.mjs) checks the channel and rejects the old version-pin field. See [cli-bootstrap.mjs](native/resources/cli-bootstrap.mjs).
+- **Windows APIs.** Limit `windows-sys` features to process, system, and network APIs, plus `Win32_Security_Credentials` solely for the app's own sign-ins. Keep low-level keyboard and mouse APIs out of both Rust and the native C# shell, including input hooks, global hotkeys, input-state polling, and input injection. Windows Defender's keylogger heuristics can flag these APIs. The shell's accessibility event hooks track foreground, focus, and capture events. See the [backend manifest](crates/backend/Cargo.toml) and [native shell rules](native/README.md).
 - **Quota empty states.** Display only the state the data source reported. Follow the fallback order under 「空态判定（不猜）」 in [Subscription Quotas](docs/SUBSCRIPTION_QUOTAS.md).
 - **Exit and uninstall.** Read [Windows Process Exit](docs/WINDOWS_PROCESS_EXIT.md) before changing either.
 - **Signing and release.** Read [Windows Code Signing Options](docs/WINDOWS_CODE_SIGNING_OPTIONS.md) and [Releasing](docs/RELEASING.md) before changing signing or the release workflow. Release installers are currently unsigned. Pushing a release tag requires explicit maintainer approval for that release. See [PR #113](https://github.com/vibe-cafe/vibe-usage-windows/pull/113).

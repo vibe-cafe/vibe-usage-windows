@@ -1,4 +1,4 @@
-; The native installer, uninstaller and Tauri fallback read the same file list.
+; The native installer and uninstaller read the same file list.
 !macro VU_MANIFEST_FUNCTIONS UN
 ; $VuLine -> $VuEntry: one manifest line, trimmed. "" for blank lines,
 ; comments and anything that could point outside the installation folder.

@@ -8,7 +8,7 @@ pub mod codex;
 
 use serde::{Deserialize, Serialize};
 
-/// One subscription window (5h or 7d). Serialized camelCase for the frontend.
+/// One subscription window (5h or 7d). Serialized camelCase for the native host.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RateLimitWindow {

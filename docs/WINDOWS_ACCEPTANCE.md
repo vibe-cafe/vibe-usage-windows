@@ -1,12 +1,8 @@
-# Windows follow-up acceptance — exit cleanup and build environment
+# Windows acceptance
 
-Mac handles integration; Windows verifies native behavior. Both repositories use
-`fix/windows-acceptance`. Clone the supplied Git bundles and verify all hashes
-and both actual HEADs against MANIFEST.json before testing. The Windows bundle
-is a source snapshot; `sourceCommit` is the original Mac development commit.
-Diagnostics must record the actual cloned snapshot HEAD.
+Record the tested commit, the native project version and the installed build identity.
 
-## Native update channels (0.8.0 candidate)
+## Native update channels
 
 Use synthetic profiles and a local release service for this checklist. Record the installed version, channel, request paths, counts and both windows' install actions.
 
@@ -14,7 +10,7 @@ Use synthetic profiles and a local release service for this checklist. Record th
 2. Offer stable 0.8.0 and preview 0.8.2 to a 0.8.0 client. Switch back with a preview offer visible and a second check delayed. Both install actions disappear and stay absent after that response. With 0.8.2 installed, stable 0.8.0 offers nothing. Publish 0.8.4 to both fixtures and verify both clients can update.
 3. Return 404 on preview, retry after restoring it, then test stable 404. During download the channel is locked. A missing or wrong SHA-256 prevents installer launch. After failure retry or switch. External-test builds expose neither preference and send zero manifest and installer requests.
 4. With a recording proxy and a local redirect to a second host, verify each manifest and installer hop under manual proxy, explicit PAC (proxy and direct), proxy environment variables, bypass, live changes and proxy failure. Check destinations, counts, absence of account headers and cookies, and firewall logs. Recheck with a real Windows proxy and TUN.
-5. Rehearse native → Tauri rollback → native recovery. Choose preview and disable automatic checks before rollback, save another setting in Tauri, and confirm both original choices after recovery. Verify installer digest, relaunch, sign-in and autostart on the installation VM.
+5. Run the 0.7.10 and 0.7.11 slow upgrade rehearsals. Check the installer digest, relaunch, sign-in and autostart. Withdraw a broken native release from both test feeds and publish the previous good native build with a higher version. Verify both channels offer it to affected clients.
 
 ## Accepted evidence and preserved failures
 
@@ -25,7 +21,7 @@ snapshot `14c7ccb5bf29` / development `458feb52202b` was tested on Windows:
 - CLI and actual vendored CLI: 377 total / 367 pass / 0 fail / 10 explained skips.
   All eight originally failing cases executed successfully, including ACLs.
 - Both real 168-character-source release builds passed: automatic short Cargo
-  target and explicit target override. Source/Vite cwd remained unchanged.
+  target and explicit target override. Source cwd remained unchanged.
 - Installed 0.5.13 / windows-acceptance-1789260418 identity and Codex/Kimi positive
   quotas match diagnostics/screenshots. GUI, installation and final restoration
   evidence has now been reviewed on Mac. This is evidence review, not a second
@@ -37,13 +33,11 @@ snapshot `14c7ccb5bf29` / development `458feb52202b` was tested on Windows:
 - The much older CLI 4ab7b98 result (359 pass / 8 fail / 10 skip) remains a failed
   historical baseline. Do not rewrite it using later passes.
 
-## New revision
+## Native checks
 
-App **0.5.12**, CLI **0.11.0**, unpublished. This revision has not yet run on
-Windows. Read package.json for the app version. That revision predates the
-current CLI model: the app no longer carries a pinned snapshot — it resolves
-`@vibe-cafe/vibe-usage@latest` at run time through
-`src-tauri/resources/cli-bootstrap.mjs`.
+Read the version from `native/src/VibeUsage.App/VibeUsage.App.csproj`.
+The launcher `native/resources/cli-bootstrap.mjs` resolves
+`@vibe-cafe/vibe-usage@latest` at run time.
 
 - LONGPATH-CARGO-01: `scripts/cargo-windows.ps1` applies the same stable short
   target policy to development Cargo commands, forwards arguments and exit
@@ -57,8 +51,9 @@ current CLI model: the app no longer carries a pinned snapshot — it resolves
   jobs and waits up to 5 seconds for them to empty. Job handles also kill their
   members when the app is forcibly terminated. Browser and updater launchers
   are outside this scope. Scope drop cancels descendants on timeout as well.
-  NSIS retries only the packaged node.exe for 3 seconds, then uses /REBOOTOK;
-  it removes only known empty CLI directories, never shared config/credentials.
+  NSIS retries a listed file up to 30 times at 100 ms intervals before
+  deferring deletion. Subsequent files get one attempt. Shared CLI config
+  and credentials must survive.
   Deferred deletion reports exit 3010 (reboot required); do not reinstall into
   that directory before the pending deletion is completed.
   This fixes a source-level cleanup gap consistent with the report; the first
@@ -66,41 +61,24 @@ current CLI model: the app no longer carries a pinned snapshot — it resolves
 - PSMODULEPATH-01: the ACL test child chooses its own Windows PowerShell inbox
   modules, so a PS7 host's module paths do not load incompatible Security DLLs.
   Do not manually clean PSModulePath for the new test; exercise the bad host.
-- TOOL-PATH-01: a pnpm run child recovers existing pnpm shims from npm_execpath
-  and keeps npm_node_execpath's Node first on PATH. No auto-download of pnpm or
-  npm latest is added. If no usable installation exists, fail with instructions.
-- CLI-VERSION-01: `--version` and `-v` print the version from the shipped
-  package.json and exit successfully without reading config or starting sync.
-- PNPM-LONGPATH-01: `.pnpmfile.cjs` uses a short Windows virtual store keyed by
-  the canonical checkout path (pnpm >=10.8, <11). Explicit virtual-store overrides
-  are authoritative; other platforms keep pnpm defaults. Regress A install/build,
-  B production install, A build again, concurrent builds and explicit overrides.
-- RELEASE-PRIVACY-01: the supported Tauri build wrapper remaps source/home paths
-  for rustc, including dependencies, and restores plain/encoded flags on failure.
-  Scan installed EXE payloads, not only compressed setup files; preserve failures.
+- CLI-VERSION-01: verify the launcher runs the resolved CLI and reports its version.
+- RELEASE-PRIVACY-01: scan the installed files, `vibe_ffi.dll` as well as the EXEs,
+  for private build paths. The compressed installer alone is not enough.
 - QUOTA-SELECTOR-01: display discovery separately from a matching quota result;
   never equate an unread product with no-data, or use another provider's snapshot.
-- QUOTA-PRESENTATION-01: every enabled product always renders its own card, in
-  selection order, in one horizontally scrolling row; the section never folds
-  into a generic line, and a third selection never evicts the first. Empty copy
-  is graded by source and never guesses: refresh in flight, the live Codex
-  endpoint's own `allowed:false` / `limit_reached:true` verdict, the same
-  endpoint answering without a window, local detection with nothing read yet,
-  and no local install/login. Verify on Windows that a product whose source
-  cannot tell "used up" apart from "nothing here" never shows 「已用满」, and that
-  four or more enabled products scroll instead of shrinking below 240px.
-- PARITY-UI-01: official provider artwork (six products, transparent container
-  marks) instead of the previous mismatched replacements, and the settings order
-  数据同步 → 订阅配额 → 常规 → 数据目录（高级）→ 测试诊断 → 关于 → 危险操作 with the
-  set-once directory controls collapsed and ZCode's key form inside its own
-  row. Capture cropped screenshots of the panel and the settings window on
-  Windows; browser rendering on macOS is not native evidence.
+- QUOTA-PRESENTATION-01: check enabled subscriptions in settings order. The
+  modern panel folds rows after the first three at five subscriptions. The
+  classic panel scrolls horizontally. Only a source reporting exhaustion may
+  show 「已用完」 (modern) or 「已用满」 (classic). Check pending reads, missing
+  logins and unavailable windows.
+- PARITY-UI-01: inspect all eight provider marks, both panels and the settings
+  pages on Windows. See [Parity Notes](PARITY.md).
 
 ## Commands and evidence
 
-Use Windows x64, Node 22 (node:sqlite), pnpm >=10.8 <11, Rust 1.88 and MSVC/SDK. Keep the
+Use Windows x64, Node 22 (node:sqlite), pnpm 10, .NET 10, NSIS, Rust 1.88 and MSVC/SDK. Keep the
 same deliberately long clone location, with CLI in sibling `vibe-usage`.
-Do not import old target/dist/node_modules. Do not re-vendor npm latest.
+Do not import old target or node_modules. Do not re-vendor npm latest.
 
 In the CLI checkout (with the original PS7 host module-path contamination):
 
@@ -117,14 +95,16 @@ powershell -NoProfile -File scripts/test-windows-build-paths.ps1
 pwsh -NoProfile -File scripts/test-windows-build-paths.ps1
 pnpm install --frozen-lockfile
 pnpm test
-pnpm build
+node --test scripts/test-windows-release.mjs
 node scripts/fetch-node.mjs
 powershell -NoProfile -File scripts/cargo-windows.ps1 test --workspace
 powershell -NoProfile -File scripts/cargo-windows.ps1 test --workspace --features external-test-diagnostics
-powershell -NoProfile -File scripts/cargo-windows.ps1 test -p vibe-usage-app --features external-test-diagnostics process_lifecycle -- --nocapture
-node src-tauri/resources/cli-bootstrap.mjs --version   # 启动器能解析并运行 npm latest
-powershell -NoProfile -File scripts/cargo-windows.ps1 test -p vibe-usage-app --features external-test-diagnostics credential_manager_roundtrip_isolated -- --ignored --nocapture
-pnpm run release:windows:test
+powershell -NoProfile -File scripts/cargo-windows.ps1 test -p vibe-backend --features external-test-diagnostics process_lifecycle -- --nocapture
+node native/resources/cli-bootstrap.mjs --version   # 启动器能解析并运行 npm latest
+powershell -NoProfile -File scripts/cargo-windows.ps1 test -p vibe-backend --features external-test-diagnostics credential_manager_roundtrip_isolated -- --ignored --nocapture
+dotnet test native/tests/VibeUsage.Display.Tests -c Release
+dotnet test native/tests/VibeUsage.App.Tests -c Release
+dotnet test native/tests/VibeUsage.Backend.Tests -c Release
 ```
 
 Native lifecycle tests must execute: shutdown gate, child/grandchild cleanup
@@ -132,20 +112,17 @@ without killing an unrelated helper, cancellation, and bundled-node image
 unlock/removal after shutdown. Do not skip these to obtain green results.
 The Node removal fixture copies only the bundled runtime to a temporary dir,
 launches a no-network dummy script, and removes only its own copy.
-CLI should still run 377 cases with 10 explained Windows skips; compare names
-and reasons. ACL setup/cleanup failures remain failures.
+Compare CLI test names and skip reasons with the tested version. ACL setup/cleanup failures remain failures.
 
 Test the Cargo entry with unset and explicit short CARGO_TARGET_DIR, verify
 that it returns a deliberately failing Cargo command's nonzero code, and that
 its caller environment is restored. Do not claim bare Cargo gained a hook.
-Run release from the isolated pnpm entry used in the failed baseline, without
-manually adding its shim directory to PATH; require the wrapper to recover it.
-Both automatic and explicit target release runs remain required.
 
 ## Quit/uninstall regression
 
-Produce VibeUsage-0.5.12-Windows-External-Test-Setup.exe; record SHA256, bytes,
-Authenticode and diagnostic identity. appBuild is windows-acceptance-<Unix secs>.
+Use the external-test installer from Native installer or follow the
+[native build instructions](../native/README.md). Record SHA256, bytes,
+Authenticode and diagnostic identity.
 The installed executable must run from the installation directory.
 
 1. Exercise UI quit and tray quit while sync and quota work are in flight.
@@ -164,14 +141,13 @@ The installed executable must run from the installation directory.
 5. Recheck quota selection/persistence, real Codex/Kimi, external update isolation,
    windows/tray, sync, dates and filters. For date/filter correctness, capture
    selected values and settled results before/after; opening a menu is not proof
-   of a changed result. Active's shared cumulative-session semantics stay unchanged.
+   of a changed result. Classic uses session totals. The modern panel reads deduplicated activity.
 
 The existing provider subscriptions may be reused; no purchases. no_data is not
 positive quota success. Claude/Grok/ZCode stay BLOCKED without valid conditions.
 Network/sleep disruption needs a user-chosen safe window. Old-version upgrades,
 long running and reset boundaries stay NOT RUN until actually exercised.
-A valid Windows signature is required before public release; no replacement
-certificate or security-setting changes are authorized.
+Release installers are unsigned. No certificate or security-setting changes are authorized.
 
 ## Return package
 
@@ -189,7 +165,7 @@ Do not mark full acceptance passed: report each remaining gap and prerequisite.
 
 前提：npm 上的 CLI 已是 0.15.10 或更新（带 vibe-cafe/vibe-usage#210）；要用真实 Cursor 账号，用谁的账号、什么时候测由维护者当次决定。外测版和正式版用同一条凭据（和 ZCode Key 一样），同一个 Windows 用户下在外测版里「退出」也会删掉正式版的单独登录；要保留正式版的登录，就换一个 Windows 用户测。测完在设置里「退出」，并在 cursor.com 设置的 Sessions 里撤销测试时多出的「Desktop App」条目。截图里不能出现邮箱以外的账号信息，凭据管理器的内容不截图。
 
-1. 设置 →「订阅配额」→ Cursor 开关下面：未登录时左边「未登录」、右边「登录」，没有说明文字。把 npm 的 CLI 换成旧版不可行，所以「CLI 不支持就不显示按钮」只由前端单元测试覆盖。
+1. 设置 →「订阅配额」→ Cursor 开关下面：未登录时左边「未登录」、右边「登录」，没有说明文字。「CLI 不支持就不显示登录按钮」由 `SettingsTests.CursorRowWordsAndButtons` 覆盖。
 2. 点「登录」：默认浏览器打开 `https://cursor.com/loginDeepControl?…`（页面标题「Sign in to Cursor CLI」）；这一行变成「请在浏览器里确认；如果 Cursor 让你去邮箱确认，点完邮件里的链接再回来」+「取消」。确认（需要时去邮箱点链接）后 5 分钟内变成邮箱 +「退出」，随后自动同步一次。
 3. 再点一次「登录」后点「取消」：这一行回到「登录」，任务管理器里没有残留的、属于 Vibe Usage 的 `node.exe`。
 4. 控制面板 → 凭据管理器 → Windows 凭据 → 普通凭据：只多出 `ai.vibecafe.vibe-usage.windows/cursor/login`（凭据长时还有 `/2`），没有动别的条目。Windows 安全中心（Defender）全程没有提示。

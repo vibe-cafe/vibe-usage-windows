@@ -22,8 +22,8 @@ impl UpdateChannel {
     }
 }
 
-/// Switches for the Tauri NSIS template, the same ones tauri-plugin-updater
-/// passes: `/P` passive (progress bar only, closes itself), `/UPDATE` overwrite
+/// Switches read by `native/installer/vibe-usage.nsi`, kept from the 0.7.x
+/// installer: `/P` passive (progress bar only, closes itself), `/UPDATE` overwrite
 /// the installed copy without running the previous uninstaller, `/R` relaunch
 /// the app when done. Approved under the Architecture Approval Gate (Hogan,
 /// 2026-11-11).

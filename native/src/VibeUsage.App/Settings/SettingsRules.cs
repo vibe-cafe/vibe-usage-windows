@@ -42,8 +42,7 @@ public enum CursorPhase { SignedOut, Waiting, SignedIn, Expired }
 
 /// <summary>
 /// The Cursor row's sign-in line: where it stands on the left, its buttons
-/// on the right (Mac <c>CursorLoginBlock</c>, words from the Tauri
-/// <c>lib/cursorLogin.ts</c>, the same as macOS character for character).
+/// on the right (Mac <c>CursorLoginBlock</c>).
 /// </summary>
 public sealed record CursorRow(CursorPhase Phase, string? Text, CursorAction[] Actions, string? Error);
 
@@ -53,9 +52,8 @@ public sealed record SyncLine(StatusKind? Kind, string Text, bool Spinning = fal
 /// <summary>
 /// The Settings window's rules, ported from Mac <c>SettingsModel.swift</c>
 /// (pages, entry points, the 订阅配额 状态 column, the 同步 line and the ten
-/// bars, reordering) with the Windows reasons of the Tauri settings rewrite
-/// (<c>quotaProducts.ts</c>, <c>cursorLogin.ts</c>). Pure, so every rule is
-/// unit-tested on macOS too.
+/// bars, reordering) with Windows-specific failure reasons. These pure rules
+/// can also be tested on macOS.
 /// </summary>
 public static class SettingsRules
 {
@@ -244,7 +242,7 @@ public static class SettingsRules
         return product.IsDetected ? (StatusKind.Ok, "已检测") : (StatusKind.None, "未检测到");
     }
 
-    /// <summary>A read failure in the 状态 column's few words (Mac <c>failureText</c>, Windows-only reasons from the Tauri app).</summary>
+    /// <summary>A read failure in the 状态 column's few words (Mac <c>failureText</c>, plus Windows-specific reasons).</summary>
     public static string FailureText(D.Failure failure, D.Provider provider) => failure switch
     {
         D.Failure.CredentialsNotFound => provider == D.Provider.ZCode ? "需 Key" : "需登录",

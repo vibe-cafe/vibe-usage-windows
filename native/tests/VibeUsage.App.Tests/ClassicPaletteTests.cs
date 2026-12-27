@@ -7,9 +7,7 @@ using Xunit;
 namespace VibeUsage.App.Tests;
 
 /// <summary>
-/// The classic panel's two palettes: dark stays the frozen panel's values the
-/// classic panel has drawn so far (so dark does not move), light is Mac
-/// <c>ClassicPalette.light</c>.
+/// Classic dark uses Windows colors and light matches Mac <c>ClassicPalette.light</c>.
 /// </summary>
 public sealed class ClassicPaletteTests
 {

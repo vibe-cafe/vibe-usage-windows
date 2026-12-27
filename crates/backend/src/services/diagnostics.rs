@@ -10,7 +10,7 @@
 //! hash instead), no environment-variable *value*, no proxy address, no key,
 //! no Claude Code output and no CLI text. Variable names are reported only
 //! when they look like ordinary names (`[A-Z0-9_]`); anything else is counted.
-//! The frontend lays the report out and runs a final scrub over the text.
+//! The backend formats and scrubs the report before returning it to the host.
 //!
 //! The CLI's own `doctor --json` (plan step 2′) runs alongside and is merged
 //! in through `services::cli_doctor`, which applies the same whitelist rule;
@@ -1078,7 +1078,7 @@ mod tests {
         assert_clean(&serde_json::to_string(&report).unwrap());
     }
 
-    /// One report touching every serialized shape the frontend lays out.
+    /// One report touching every serialized field shape.
     fn contract_sample() -> DiagnosticsReport {
         use crate::services::claude_usage::{
             AnswerFields, CandidateNow, DesktopStep, ProbeAttempt, ProbeRecord, ProcessExit,
@@ -1281,20 +1281,23 @@ mod tests {
         }
     }
 
-    /// The frontend formats exactly this file (`tests/diagnostics.test.ts`),
-    /// so a field Rust renames without TypeScript following breaks a test.
-    /// Regenerate with `VIBE_UPDATE_FIXTURES=1 cargo test -p vibe-usage-app`.
+    /// The fixture pins the serialized report fields and their shapes.
+    /// Regenerate it with `VIBE_UPDATE_FIXTURES=1 cargo test -p vibe-backend`.
     #[test]
     fn contract_fixture_matches_what_rust_serializes() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/diagnostics-report.json");
         let actual = serde_json::to_value(contract_sample()).unwrap();
-
+        if std::env::var_os("VIBE_UPDATE_FIXTURES").is_some() {
+            let mut text = serde_json::to_string_pretty(&actual).unwrap();
+            text.push('\n');
+            std::fs::write(&path, text).unwrap();
+        }
         let stored: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
             stored, actual,
-            "tests/fixtures/diagnostics-report.json is out of date; regenerate it"
+            "tests/fixtures/diagnostics-report.json is out of date; regenerate it with VIBE_UPDATE_FIXTURES=1"
         );
     }
 
@@ -1309,5 +1312,22 @@ mod tests {
         assert!(!report.contains("fixture") && !report.contains("alice"));
         assert!(!report.contains("abc123") && !report.contains("private"));
         assert!(report.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"));
+        // One line per shape, each with nothing private left after its label.
+        for line in [
+            r"home C:\Users\张 三\My Projects\-Users-zhangsan-Coding-secret-project\a.jsonl",
+            r"unc \\server\share\张三",
+            "mac /Users/zhangsan/Coding/secret-project",
+            "dir -Users-zhangsan-Coding-secret-project",
+            "key vbu_test_0123456789abcdef",
+            "anthropic sk-ant-api03-FAKEFAKEFAKE",
+            "auth Bearer abc.def",
+            "mail someone@example.com",
+            "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln",
+            "proxy http://user:p%40ss@10.0.0.5:8080",
+            "blob QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5eg==",
+        ] {
+            let label = line.split_once(' ').unwrap().0;
+            assert_eq!(scrub(line), format!("{label} ***"));
+        }
     }
 }

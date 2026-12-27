@@ -1,7 +1,7 @@
 //! Platform-agnostic core logic for Vibe Usage for Windows.
 //!
 //! Everything here is unit-testable on any OS (paths are injectable). The
-//! Tauri shell (`src-tauri`) wires these pieces to windows/tray/network.
+//! backend connects these pieces to the native host.
 
 pub mod claude_code;
 pub mod claude_nonessential;

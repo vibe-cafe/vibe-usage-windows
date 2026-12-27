@@ -200,7 +200,7 @@ public class ClassicClockTests
             ClassicClock.Tip(meter, QuotaDisplayMode.Used, Now, "来源：Claude Code 登录的账号"));
     }
 
-    /// <summary>A fraction of a percent keeps its point where the decimal separator is a comma, as the frozen panel's toFixed.</summary>
+    /// <summary>A fraction of a percent keeps its point where the decimal separator is a comma.</summary>
     [Fact]
     public void ASmallElapsedShareAlwaysUsesAPoint()
     {

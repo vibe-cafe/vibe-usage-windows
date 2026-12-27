@@ -20,7 +20,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..", "..");
 
 const PRODUCTS = { release: "Vibe Usage", "external-test": "Vibe Usage Test" };
-// The backend looks for these at the install root (Tauri layout).
+// The backend looks for these at the install root.
 const REQUIRED = ["vibe-usage-app.exe", "vibe_ffi.dll", "cli-bootstrap.mjs", "node\\node.exe"];
 // Written by the installer itself, or its staging folder.
 const RESERVED = ["install-manifest.txt", "uninstall.exe", ".install-staging"];

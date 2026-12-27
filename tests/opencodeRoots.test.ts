@@ -106,7 +106,7 @@ function probe(
 
 const paths = (result: ProbeResult) => (result.stores ?? []).map((store) => store.path);
 
-describe("vendored OpenCode roots — Windows patch behaviour", () => {
+describe("published OpenCode roots — Windows patch behaviour", () => {
   it("keeps the XDG root and adds %LOCALAPPDATA%\\opencode, XDG first", () => {
     const fixture = makeFixture({ xdg: true, windows: true });
 

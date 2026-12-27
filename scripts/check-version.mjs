@@ -1,16 +1,7 @@
 #!/usr/bin/env node
-// Version consistency gate (counterpart of macOS scripts/check-version.sh):
-// the three app version locations must agree.
-//
-// There is no CLI version to check any more. The app runs
-// `@vibe-cafe/vibe-usage@latest` through `src-tauri/resources/cli-bootstrap.mjs`,
-// which resolves the registry's `latest` dist-tag at run time and caches what it
-// got — a client-side pin rots silently and freezes users out of every CLI fix,
-// the same policy the macOS app follows. `check-cli.mjs` in the macOS repo is
-// the pattern for validating the *published* package's contracts; this app
-// cannot check a version offline because it deliberately does not pin one.
-//
-// This script is offline and only reads the app manifests.
+// The test package and Rust workspace share a version. The installer version
+// and release type are checked against VibeUsage.App.csproj by the release plan.
+// The CLI is resolved through npm's latest dist-tag at run time.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -22,16 +13,14 @@ const read = (p) => fs.readFileSync(path.join(root, p), "utf8");
 const packageJson = JSON.parse(read("package.json"));
 const pkg = packageJson.version;
 const cliChannel = packageJson.vibeUsageCliChannel;
-const tauri = JSON.parse(read("src-tauri/tauri.conf.json")).version;
 const cargo = /\[workspace\.package\][^[]*?version\s*=\s*"([^"]+)"/s.exec(read("Cargo.toml"))?.[1];
 
 console.log(`package.json:     ${pkg}`);
-console.log(`tauri.conf.json:  ${tauri}`);
 console.log(`Cargo.toml:       ${cargo}`);
 console.log(`CLI channel:      ${cliChannel}`);
 
-if (pkg !== tauri || pkg !== cargo) {
-  console.error("✗ version mismatch — update all three before releasing");
+if (pkg !== cargo) {
+  console.error("✗ package.json and Cargo.toml versions disagree");
   process.exit(1);
 }
 // The channel is the one CLI setting a release can get wrong: anything but
@@ -44,8 +33,8 @@ if (packageJson.vibeUsageCliVersion !== undefined) {
   console.error("✗ vibeUsageCliVersion must not come back — the app resolves latest at run time");
   process.exit(1);
 }
-if (!fs.existsSync(path.join(root, "src-tauri/resources/cli-bootstrap.mjs"))) {
-  console.error("✗ src-tauri/resources/cli-bootstrap.mjs is missing — the app has no way to run the CLI");
+if (!fs.existsSync(path.join(root, "native/resources/cli-bootstrap.mjs"))) {
+  console.error("✗ native/resources/cli-bootstrap.mjs is missing — the app has no way to run the CLI");
   process.exit(1);
 }
-console.log("✓ app versions agree; CLI is resolved from the registry's latest at run time");
+console.log("✓ package and workspace versions agree; CLI is resolved from the registry's latest at run time");

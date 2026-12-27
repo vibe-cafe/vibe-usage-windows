@@ -1,5 +1,4 @@
-# Shared by the release wrapper and the signing/build wrapper. Source paths
-# remain canonical; only Cargo output is relocated to avoid MSVC MAX_PATH.
+# Choose the Cargo target directory for Windows builds.
 function Resolve-VibeBuildPaths {
   param(
     [Parameter(Mandatory = $true)][string]$Workspace,
@@ -42,37 +41,7 @@ function Resolve-VibeBuildPaths {
   [PSCustomObject]@{
     Workspace = $workspacePath
     TargetDirectory = $target
-    ReleaseDirectory = Join-Path $target 'release'
-    InstallerDirectory = Join-Path (Join-Path (Join-Path $target 'release') 'bundle') 'nsis'
     ExplicitTarget = $explicitTarget
     AutomaticShortTarget = $automaticShortTarget
-  }
-}
-
-function Find-VibeInstaller {
-  param(
-    [Parameter(Mandatory = $true)]$BuildPaths,
-    [Parameter(Mandatory = $true)][string]$Version,
-    [switch]$ExternalTest
-  )
-  $product = if ($ExternalTest) { 'Vibe Usage Test' } else { 'Vibe Usage' }
-  $installer = Get-ChildItem -LiteralPath $BuildPaths.InstallerDirectory -Filter "${product}_${Version}_*-setup.exe" -File |
-    Sort-Object LastWriteTime -Descending |
-    Select-Object -First 1
-  if (-not $installer) {
-    throw "No NSIS installer found for $product $Version in $($BuildPaths.InstallerDirectory)."
-  }
-  return $installer
-}
-
-# Tauri restores the unpatched build-tree binary after makensis finishes.
-function Get-VibePackagedAppHash([string]$Installer) {
-  $dir = Join-Path ([IO.Path]::GetTempPath()) ('vbu-nsis-' + [guid]::NewGuid())
-  try {
-    7z e "-o$dir" $Installer vibe-usage-app.exe | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw "Could not extract vibe-usage-app.exe from $Installer (7z exit $LASTEXITCODE)" }
-    return (Get-FileHash -LiteralPath (Join-Path $dir 'vibe-usage-app.exe') -Algorithm SHA256 -ErrorAction Stop).Hash
-  } finally {
-    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
   }
 }

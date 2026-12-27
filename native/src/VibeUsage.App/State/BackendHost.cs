@@ -13,7 +13,7 @@ namespace VibeUsage.App.State;
 /// Picks the backend: the Rust DLL (<c>vibe_ffi.dll</c> next to the exe) by
 /// default, the in-memory fake with <c>--fake-backend</c>. The DLL gets the
 /// app's two data folders, the install folder (where the CLI launcher and the
-/// bundled Node sit, as in the Tauri layout), the version and whether this is
+/// bundled Node sit), the version and whether this is
 /// a sign-in start; it does the start-up sequence itself (#85). When the DLL
 /// is missing or refuses to start, the app keeps running with a backend that
 /// fails every command: the panel stays empty instead of showing made-up data.

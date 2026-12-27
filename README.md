@@ -1,6 +1,6 @@
 # Vibe Usage
 
-Windows 应用，自动追踪 AI 编程工具的 Token 用量和费用。App 常驻系统托盘，默认同步的数据可在 [vibefriends.com/usage](https://vibefriends.com/usage) 查看。0.8.0 起是 WinUI 3 原生版，此前的 Tauri 版已冻结。
+Windows 应用，自动追踪 AI 编程工具的 Token 用量和费用。App 常驻系统托盘，默认同步的数据可在 [vibefriends.com/usage](https://vibefriends.com/usage) 查看。0.8.0 起是 WinUI 3 原生版。
 
 ## 下载
 
@@ -24,7 +24,7 @@ Windows 应用，自动追踪 AI 编程工具的 Token 用量和费用。App 常
 - 后台每 30 分钟自动同步数据，也可手动「更新数据」（同步用量，并刷新全部已开启的订阅配额）
 - **近期消耗**：费用、Token、缓存、活跃四个数字，点哪个，下面的曲线就画哪个，费用和 Token 再点可切换单位；展开「详情」看 AI 工时、模型分布、Token 构成、终端分布和工具分布
 - **订阅配额监控**：自动检测 Codex、Claude Code、Kimi Code、ZCode、Grok、Cursor、OpenCode Go 与 Antigravity / AGY，在「设置 → 订阅配额」里逐个开关、拖动排序。面板上每家一行，按设置里的顺序排；5 家起露出前 3 家，其余收进「其余 N 个」。指着一行可看套餐、每个额度的用量和重置时间；点一行，近期消耗只算这一家，再点取消（只开启一家时点了不筛）。额度可以显示已用或剩余。Antigravity / AGY 通过你已登录的官方 agy 或 Antigravity 桌面端读取 5 小时与每周额度。Cursor 由 CLI 读取当前账期额度（悬停可看 Cursor 模型与第三方模型各占多少）：新版 Cursor 加密了本机登录时，在设置里「登录」一次 Cursor 即可，没加密的照旧复用 Cursor 自己的登录
-- 两种面板样式：在「设置 → 外观」切换新版和经典。全新安装默认新版，从 Tauri 版升级默认经典。外观可选浅色、深色或跟随系统
+- 两种面板样式：在「设置 → 外观」切换新版和经典。全新安装默认新版，从 0.7.x 升级且检测到旧数据时默认经典。外观可选浅色、深色或跟随系统
 - 未读到数据时不猜：只有数据源明确报告配额用尽才显示「已用完」，其余情况按来源写明原因，例如「没有生效的额度窗口」「未检测到安装」「没读到额度，原因未知」
 - Codex / Claude 使用只读原生适配；Kimi Code 使用官方 CLI 登录；Grok 由 CLI 运行官方 `grok` 命令行、用它自己的登录查一次当前账期（只查账单，不开对话、不耗额度；没检测到代理时先做出口检测），查不到时读官方 CLI 的结构化配额日志；ZCode 使用用户明确提供的 BigModel（国内）或 Z.ai（海外）Coding Plan Key
 - ZCode Key 只保存在当前 Windows 用户的 Credential Manager 中，不写入设置文件、不回显，也不会跨区域试发
@@ -39,14 +39,6 @@ Windows 应用，自动追踪 AI 编程工具的 Token 用量和费用。App 常
 - 需要下载时，启动器先确认源元数据含有 SHA-512 摘要，校验安装包后再解压到暂存目录，用原子改名完成安装。缺少摘要、校验失败或解析、下载、安装出错时，改跑版本号最高的可用完整缓存。没有可用缓存时才报告启动失败。每次安装成功后保留刚安装的版本和其余最新的两个完整版本，其他启动器仍在使用的版本会额外保留。
 - 外测包可导出严格脱敏的配额诊断；正式 tag Release 不编译诊断实现，设置入口也不会显示
 - 支持开机自启动、单实例、应用内检查更新；「设置 → 关于」可选稳定版或预览版通道，也可关掉自动检查
-
-构建冻结的 Tauri 版需要 pnpm 10.8 或更新的 10.x。仓库 `.pnpmfile.cjs` 在 Windows 将 virtual store 放到 `%LOCALAPPDATA%/vbu-pnpm-vstore/<checkout-path-hash>`；按规范化 checkout 路径隔离，而不是只按版本号隔离。其他平台保留 pnpm 默认目录。用户显式 `virtual-store-dir` 配置优先；不要让独立 checkout 显式共用同一目录。修改 hook 后应同步更新锁文件中的 pnpmfileChecksum，保留原锁定依赖。
-
-Tauri 版的 Release 构建入口在编译阶段重映射用户目录、Cargo/Rustup 自定义目录和源码路径，并恢复调用者的 Rust flags。必须扫描安装后的程序确认无私有构建路径，不能只扫描压缩安装器。额外回归：`node --test scripts/test-pnpm-store.cjs`、`powershell -NoProfile -File scripts/test-windows-rust-paths.ps1`（也用 PowerShell 7 执行）。
-
-Windows 开发时通过 `scripts/cargo-windows.ps1` 执行 Cargo 子命令；原生 `cargo test` 不会自动调用本项目脚本，在长路径下仍可能触发 MSVC LNK1104。
-
-长路径源码目录构建时，这个脚本和 Tauri 版的构建脚本自动把 Cargo 输出放到 `%LOCALAPPDATA%\vbu-t\<工作区哈希>`；源码和 Vite 工作目录保持原路径。显式设置的 `CARGO_TARGET_DIR` 优先，安装包和签名验证都使用实际输出目录。Windows 修复基线及尚未完成的验收见 [任务单](docs/WINDOWS_ACCEPTANCE.md)。
 
 ## 系统要求
 
@@ -73,23 +65,7 @@ node native/installer/build.mjs --app out/app --out out/setup.exe --kind release
 
 开发调试时给主程序加 `--fake-backend`，用内存假数据画面板，不联网、不读写凭据和用户数据。启动前先完全退出正在运行的同一版本（正式版或外测版），否则单实例只会叫出已开着的那个面板，看到的是真账号的数据。构建布局、启动参数和安装包的细节见 [native/README.md](native/README.md)。
 
-冻结的 Tauri 版只处理影响用户数据或安全的严重问题，并留作回退包。它的构建入口：
-
-```powershell
-# 首次：安装工具链 (Node 22 / Rust 1.88 / VS Build Tools)
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-windows-build-env.ps1
-
-pnpm install
-pnpm run release:windows       # 产出 VibeUsage-<version>-Windows-Setup.exe + latest.json
-pnpm run release:windows:test  # 产出带脱敏诊断的本地外测安装包，不生成发布清单
-pnpm tauri dev                 # 开发调试
-```
-
-双击 `BUILD-WINDOWS-EXTERNAL-TEST.cmd` 会安装工具链并打出 Tauri 外测包。Tauri 版的代码签名构建可通过环境变量提供证书：
-
-- `WINDOWS_CODESIGN_PFX_BASE64` + `WINDOWS_CODESIGN_PFX_PASSWORD`：Base64 编码的 PFX 证书及密码
-- `WINDOWS_CODESIGN_CERT_THUMBPRINT`：已安装到证书库的代码签名证书 thumbprint
-- `WINDOWS_CODESIGN_TIMESTAMP_URL`：可选，默认 `http://timestamp.digicert.com`
+Windows 下运行 Cargo 子命令可用 `scripts/cargo-windows.ps1`。长路径工作区会自动使用 `%LOCALAPPDATA%\vbu-t\<工作区哈希>`，显式指定的 `CARGO_TARGET_DIR` 优先。发布目录不在默认位置时，给 `dotnet publish` 传 `-p:VibeFfiDll=<实际 DLL 路径>`。
 
 ## 测试
 
@@ -97,13 +73,16 @@ pnpm tauri dev                 # 开发调试
 dotnet test native/tests/VibeUsage.Display.Tests -c Release   # 面板展示规则（与 Swift 用例同名）
 dotnet test native/tests/VibeUsage.App.Tests -c Release       # 外壳的纯逻辑（打开和收起、定位、筛选、设置等）
 dotnet test native/tests/VibeUsage.Backend.Tests -c Release   # 后端的 C# 封装和接口契约
-powershell -NoProfile -File scripts/cargo-windows.ps1 test --workspace   # Rust 单测，原生和 Tauri 两套（配置迁移、产品发现/选择、配额桥、凭据边界等）
-pnpm test                # Tauri 前端单测（formatters/aggregate/modelFamilies，与 Swift 实现对拍）
+powershell -NoProfile -File scripts/cargo-windows.ps1 test --workspace   # Rust 单测，原生后端和核心库（配置迁移、产品发现/选择、配额桥、凭据边界等）
+pnpm install --frozen-lockfile  # pnpm 10
+pnpm test                       # 启动器、CLI 和安装契约
+node scripts/check-version.mjs
+node --test scripts/test-windows-release.mjs
 powershell -NoProfile -File scripts/cargo-windows.ps1 test --workspace --features external-test-diagnostics # 外测更新隔离
 node --test tests/run-codex-usage-record.mjs   # Codex 用量记录（依赖下面的 CLI 解析）
 ```
 
-涉及 CLI 行为的用例（`cliQuotaContract` / `cliConfigState` / `extraRoots` / `opencodeRoots` / `dshCompat` / `kimiQuota` / `uploadIdentity` / `codexUsageRecord`）不再对内置快照断言：`tests/cliUnderTest.mjs` 会调用发布用的启动器解析一次 npm `latest`，把这些断言指向用户真正会运行的那份 CLI（结果缓存在 `.cli-under-test/`，首次之后的运行只花一次元数据请求）。需要临时改用本地 CLI checkout 时设 `VIBE_USAGE_CLI_DIR`。
+涉及 CLI 行为的用例（`cliCursorLogin` / `cliQuotaContract` / `cliConfigState` / `extraRoots` / `opencodeRoots` / `dshCompat` / `kimiQuota` / `uploadIdentity` / `codexUsageRecord`）由 `tests/cliUnderTest.mjs` 调用 `native/resources/cli-bootstrap.mjs` 解析一次 npm `latest`，把这些断言指向用户真正会运行的那份 CLI（结果缓存在 `.cli-under-test/`，首次之后的运行只花一次元数据请求）。需要临时改用本地 CLI checkout 时设 `VIBE_USAGE_CLI_DIR`。
 
 新版面板的“活跃时长”取服务端去重后的结果。经典面板按会话累加 `activeSeconds`，并行会话会重复计时，Codex 单轮内也没有空闲截断；它不是人的实际使用时长。
 
@@ -128,8 +107,6 @@ vibe_ffi.dll (Rust)             crates/ffi、crates/backend、crates/core
   ├─ cli-bootstrap.mjs   CLI 启动器：解析并缓存 npm latest，再用内置 Node 运行
   └─ node\node.exe       22 LTS（scripts/fetch-node.mjs, 构建时下载）
 ```
-
-`src-tauri/` 和 `src/` 是冻结的 Tauri 版（React + WebView2），和原生版共用 `crates/core` 与 CLI 启动器。
 
 App 会发出哪些请求见 [PRIVACY.md](PRIVACY.md)，联网行为的最高原则、承诺边界和现有缺口见 [docs/NETWORK_PRIVACY.md](docs/NETWORK_PRIVACY.md)。
 

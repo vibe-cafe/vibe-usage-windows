@@ -74,7 +74,7 @@ impl UsageQuery {
         match self {
             Self::Days { days } => vec![("days", days.to_string()), ("tz", local_zone())],
             Self::From { from_iso } => vec![("from", from_iso.clone()), ("tz", local_zone())],
-            // The WebView calculated both instants in this IANA time zone.
+            // The native host calculated both instants in this IANA time zone.
             Self::Custom {
                 from_iso,
                 to_iso,

@@ -361,7 +361,7 @@ mod tests {
         };
         use windows_sys::Win32::System::SystemServices::JOB_OBJECT_MSG_ACTIVE_PROCESS_LIMIT;
         use windows_sys::Win32::System::IO::{CreateIoCompletionPort, GetQueuedCompletionStatus};
-        let node = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/resources/node/node.exe");
+        let node = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/resources/node/node.exe");
         let job = Job::new().unwrap();
         // Associate while the private Job is empty, before any child can emit
         // notifications. The owned port and matching key isolate the evidence.

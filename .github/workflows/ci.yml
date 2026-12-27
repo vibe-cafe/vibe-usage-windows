@@ -55,7 +55,7 @@ jobs:
         with:
           workspaces: ". -> target"
 
-      - name: Install frontend deps
+      - name: Install CLI test dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Version consistency
@@ -68,34 +68,18 @@ jobs:
         shell: pwsh
         run: ./scripts/test-windows-part-growth.ps1
 
-      - name: Release wrapper path regression (Windows PowerShell 5.1)
+      - name: Cargo path regression (Windows PowerShell 5.1)
         shell: powershell
         run: ./scripts/test-windows-build-paths.ps1
 
-      - name: Release wrapper path regression (PowerShell 7)
+      - name: Cargo path regression (PowerShell 7)
         shell: pwsh
         run: ./scripts/test-windows-build-paths.ps1
 
-      - name: Frontend tests
+      - name: Launcher, CLI and installer contracts
         run: pnpm test
 
-      - name: Frontend build
-        run: pnpm build
-
-      - name: Capture frozen panel reference with the native classic fixture
-        shell: pwsh
-        run: |
-          npm install --prefix "$env:RUNNER_TEMP/classic-browser" playwright-core@1.56.1 --no-audit --no-fund
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $env:NODE_PATH = "$env:RUNNER_TEMP/classic-browser/node_modules"
-          node native/ci/tauri-classic-reference.cjs "$env:RUNNER_TEMP/classic-reference"
-      - uses: actions/upload-artifact@v7
-        with:
-          name: tauri-classic-reference
-          path: ${{ runner.temp }}/classic-reference/
-
-      # tauri.windows.conf.json declares resources/node/node.exe as a bundle
-      # resource — tauri-build validates its existence even for cargo check.
+      # Windows process-lifecycle tests run the bundled executable.
       - name: Bundle Node runtime
         run: node scripts/fetch-node.mjs
 
@@ -104,6 +88,3 @@ jobs:
 
       - name: External-test update isolation
         run: ./scripts/cargo-windows.ps1 test --workspace --features external-test-diagnostics
-
-      - name: Rust check (app)
-        run: ./scripts/cargo-windows.ps1 check -p vibe-usage-app

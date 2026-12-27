@@ -1401,7 +1401,7 @@ async fn disabling_background_updates_survives_switching_channels_and_restart() 
     }
     f.advance(86400).await;
     assert!(f.net.take().is_empty());
-    // The rollback app rewrites its own file. Neither preference is lost.
+    // Rewriting the settings file leaves both preferences intact.
     let old = br#"{"quotaSelectionInitialized":true,"showCostInTray":false}"#;
     std::fs::write(f.dir.path().join("roaming/settings.json"), old).unwrap();
     let restarted = f.restart(&f.app);
@@ -1586,7 +1586,7 @@ async fn preloading_panels_about_history_and_settings_snapshots_are_offline() {
 
 // vibe-cafe/vibe-usage#163: 重置配置 through the native command keeps this
 // machine's upload hostname and the Magpie / Kiki cuts, and removes the key.
-// Calling the frozen app's `reset()` here instead would fail this test.
+// Calling `reset()` here instead would fail this test.
 #[tokio::test(start_paused = true)]
 async fn reset_config_keeps_the_upload_hostname_and_cuts() {
     let f = Fixture::new(false, true, vec![]);

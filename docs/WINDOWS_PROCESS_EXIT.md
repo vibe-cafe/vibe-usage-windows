@@ -18,11 +18,11 @@ The Windows supervisor now:
    confirmed only when accounting is zero, every retained handle is signaled,
    and no snapshot/termination error made the result uncertain.
 
-The user-space drain loop has a five-second deadline. Timeout or an uncertain
-snapshot returns **false** and is logged; the application then takes its existing
-bounded exit fallback with kill-on-job-close. `shutdown_attempt_finished` only
-releases the exit-request gate; it does not assert that cleanup succeeded. Kernel
-I/O that does not finish in time is not claimed to be fixed by this mechanism.
+The user-space drain loop has a five-second deadline. On timeout or an uncertain
+snapshot, `Backend::shutdown` returns **false** and the FFI reports
+`Error::Shutdown`. The job retains kill-on-close. The supervisor's
+`attempt_finished` flag records that the attempt ended. Kernel I/O can still
+outlast the deadline.
 Installer exit 3010 still means pending reboot cleanup, not a clean uninstall.
 
 The policy applies only to managed local CLI/probe jobs. It does not enumerate

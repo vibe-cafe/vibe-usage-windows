@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Subprocess entry point for the vendored OpenCode root-resolution tests.
+ * Subprocess entry point for the published OpenCode root-resolution tests.
  *
  * `src/opencode-roots.js` derives its candidate roots from ambient state —
  * `homedir()`, `process.env.LOCALAPPDATA`, `process.env.VIBE_USAGE_OPENCODE_DIRS`
@@ -13,21 +13,20 @@
  * `platform` overrides `process.platform` before the module is called; `-` keeps
  * the real one. `VIBE_USAGE_OPENCODE_ROOTS_PATH` overrides the module under test,
  * which the guard test uses to prove the suite fails against an unpatched module
- * without touching the shipped snapshot.
+ * without touching the resolved CLI.
  */
 
 import { homedir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { cliPath } from './cliUnderTest.mjs';
+import { pathToFileURL } from 'node:url';
 
 const platformOverride = process.argv[2] && process.argv[2] !== '-' ? process.argv[2] : null;
 if (platformOverride) {
   Object.defineProperty(process, 'platform', { value: platformOverride, configurable: true });
 }
 
-const here = dirname(fileURLToPath(import.meta.url));
 const modulePath = process.env.VIBE_USAGE_OPENCODE_ROOTS_PATH?.trim()
-  || join(here, '..', 'src-tauri', 'resources', 'cli', 'src', 'opencode-roots.js');
+  || cliPath('src/opencode-roots.js');
 
 const out = { ok: false, modulePath };
 try {

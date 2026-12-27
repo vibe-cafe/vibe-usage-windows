@@ -1,6 +1,5 @@
 # Dot-sourced by scenarios.ps1 on a disposable Actions VM (one route per VM).
 # The old clients and their 600 s / 60 s production timeouts are unmodified.
-$packages = Split-Path $Installers
 $fixture = 'C:\vu\feed'
 $repoCi = Join-Path $PSScriptRoot '..\..\ci'
 $manifestPath = '/vibe-cafe/vibe-usage-windows/releases/latest/download/latest.json'
@@ -43,14 +42,10 @@ function Wait-InstalledApp($Meta, [int]$Timeout = 120) {
                 if ($hash -ne $Meta.exeSha256) {
                     throw "Registered $registered, pid $($p.ProcessId) at $RelExe has SHA-256 $hash, expected $($Meta.exeSha256)"
                 }
-                if ($Meta.files) {
-                    $pattern = "\[$($p.ProcessId)\] backend: native interface v\d+ version=$([regex]::Escape($Meta.version)) "
-                    Write-Stage "Waiting up to 30 s for '$pattern' in $ShellLog"
-                    if (-not (Wait-AppLine $ShellLog $pattern)) { throw "Timed out after 30 s waiting for '$pattern' in $ShellLog" }
-                    Add-Result "真实原生后端已加载，报告版本 $($Meta.version)" $true
-                } else {
-                    Add-Result "Tauri 主程序版本资源为 $($Meta.version)" ((Get-Item $RelExe).VersionInfo.ProductVersion -eq $Meta.version)
-                }
+                $pattern = "\[$($p.ProcessId)\] backend: native interface v\d+ version=$([regex]::Escape($Meta.version)) "
+                Write-Stage "Waiting up to 30 s for '$pattern' in $ShellLog"
+                if (-not (Wait-AppLine $ShellLog $pattern)) { throw "Timed out after 30 s waiting for '$pattern' in $ShellLog" }
+                Add-Result "真实原生后端已加载，报告版本 $($Meta.version)" $true
                 return $p.ProcessId
             }
         }
@@ -133,16 +128,9 @@ $proxy = $null
 $thumbprint = $null
 $certutil = Join-Path ([Environment]::SystemDirectory) 'certutil.exe'
 try {
-    $slow = $Scenario.StartsWith('slow-')
     Write-Stage 'Installing and checking baseline'
-    if ($slow) {
-        $old = $Scenario.Substring(5)
-        Install-Tauri $old
-    } else {
-        $r = Invoke-Setup $Setup '/S'
-        if ($r.Code) { throw "initial native install exited $($r.Code)" }
-        Assert-Installed '回退前' 'Vibe Usage' $Version
-    }
+    $old = $Scenario.Substring(5)
+    Install-Tauri $old
     Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
     Write-Stage 'Writing synthetic user data'
     Set-FakeUserData -Approved disabled
@@ -171,95 +159,54 @@ try {
         Start-Sleep -Milliseconds 250
     }
 
-    if ($slow) {
-        $feed = Start-Feed $Setup $Expected 620
-        $transferLog = Join-Path $OutDir "feed-$Version.log"
-        $size = (Get-Item $Setup).Length
-        # Windows checks TMP before TEMP. Use the same directory for the Tauri
-        # download, the observer, and the inherited NSIS setup log.
-        $partDir = if ($old -eq '0.7.11') { Split-Path -Parent $Logs['Vibe Usage'] }
-        $app = Start-UpdatingApp $partDir
-        $mark = Get-LogMark 'Vibe Usage'
-        Wait-UiButton $app.Id 'Vibe Usage' '发现更新'
-        $requests = Join-Path $OutDir "requests-$Version.log"
-        Write-Stage "Waiting up to 30 s for GET /candidate.exe in $requests"
-        if (-not (Wait-AppLine $requests 'GET /candidate\.exe HTTP/.*" 200' 0 30)) {
-            throw "Timed out after 30 s waiting for the app's GET /candidate.exe in $requests"
-        }
-        if ($old -eq '0.7.10') {
-            Wait-SlowTransfer $transferLog 0 $size 650 -Cutoff
-            Wait-UiButton $app.Id 'Vibe Usage' '更新失败：下载失败' -Read
-            $reg = (Get-ItemProperty "$UninstRoot\Vibe Usage").DisplayVersion
-            $partialExe = Join-Path $env:TEMP "VibeUsage-$Version-Setup.exe"
-            if ($app.HasExited -or $reg -ne $old -or (Test-Path $partialExe) -or (Get-LogMark 'Vibe Usage') -ne $mark) {
-                throw "Expected v$old still running with no installer after the failed download (registered: $reg)"
-            }
-            Add-Result "0.7.10 下载失败，仍运行旧版本 ($reg)，没有启动安装" $true
-            # Same candidate, same 620-second transfer, this time outside the app.
-            $manual = "$fixture/manual-setup.exe"
-            $retryMark = Get-FileMark $transferLog
-            Write-Stage 'Downloading the same package manually over 620 s (750 s limit)'
-            $download = $feedRoute + @('--fail', '--silent', '--show-error', '--output', $manual, 'https://localhost:18443/candidate.exe')
-            Invoke-TimedCommand $curl $download 750 '620 s manual candidate download'
-            if ((Get-FileHash $manual).Hash -ne $Expected.installerSha256) { throw 'manual download hash mismatch' }
-            Wait-SlowTransfer $transferLog $retryMark $size 10
-            Write-Stage 'Installing the verified manual download without arguments (240 s)'
-            $r = Invoke-Setup $manual
-            Add-Result '手动下载后无参数运行，接管覆盖安装' ($r.Code -eq 0 -and (Any $r.Log 'update 1, relaunch 1, takeover 1'))
-        } else {
-            Write-Stage "Waiting up to 45 s for the Tauri .part file in $partDir to grow (pid $($app.Id))"
-            $sample = & "$PSScriptRoot/wait-part-growth.ps1" $partDir
-            Add-Result "0.7.11 下载期间 $($sample.Path) 从 $($sample.First) 增至 $($sample.Last) 字节（同期目录项 $($sample.Listed) 字节）" $true
-            Wait-SlowTransfer $transferLog 0 $size 660
-        }
-        $newId = Wait-InstalledApp $Expected
-        $expectedRequests = if ($old -eq '0.7.10') { 2 } else { 1 }
-        Add-Result "限速服务记录 $expectedRequests 次传输" (@(Get-Content $transferLog).Count -eq $expectedRequests)
-        if ($old -eq '0.7.11') {
-            Add-Result '0.7.11 从 App 内启动原生安装包' (Any (Read-NewLog 'Vibe Usage' $mark) 'update 1, relaunch 1, takeover 0')
-        }
-        Assert-Installed "从 $old 升级，原生进程 $newId" 'Vibe Usage' $Version
-        Assert-UserData $before "从 $old 升级"
-    } else {
-        $folder = Join-Path $packages 'rehearse-fallback'
-        $fallback = Get-Content "$folder/expected.json" -Raw | ConvertFrom-Json
-        $asset = Join-Path $folder $fallback.release
-        if ((Get-FileHash $asset).Hash -ne $fallback.installerSha256) { throw 'fallback artifact hash mismatch' }
-        $keep = 'installer-ci-unlisted.txt'
-        $Marker | Set-Content (Join-Path $Rel $keep)
-        if ($Scenario -eq 'fallback-in-app') {
-            $feed = Start-Feed $asset $fallback 0
-            $app = Start-UpdatingApp
-            Wait-UiButton $app.Id 'Vibe Usage' '发现更新'
-        } else {
-            Write-Stage "Starting the no-argument fallback installer for $($fallback.version)"
-            $r = Invoke-Setup $asset
-            if ($r.Code) { throw "no-argument fallback exited $($r.Code)" }
-        }
-        # No-argument Tauri NSIS starts a second installer and exits immediately.
-        # Wait for its registration, cleanup and restarted Tauri executable.
-        $fallbackId = Wait-InstalledApp $fallback
-        $wanted = @('cli-bootstrap.mjs', 'node\node.exe', 'THIRD_PARTY_NOTICES.md', 'vibe-usage-app.exe', 'uninstall.exe', $keep)
-        $diff = @(Compare-Object $wanted (Get-RelFiles $Rel))
-        Add-Result "回退版 $($fallback.version) 已重开 ($fallbackId)，原生专属文件和清单已清理" ($diff.Count -eq 0)
-        Add-Result '回退保留安装目录中未列入清单的文件' ((Get-Content (Join-Path $Rel $keep)) -eq $Marker)
-        Assert-UserData $before '回退后'
-        Remove-Item -LiteralPath (Join-Path $Rel $keep)
-
-        # Check the newly installed Tauri updater too. Restart it against the
-        # next offer to trigger its normal startup check (otherwise every 24 h).
-        Stop-ProcsAt $RelExe
-        if ((Get-ProcsAt $RelExe).Count) { throw "Timed out after 10 s waiting for $RelExe to stop before recovery" }
-        Stop-FixtureProcess $feed
-        $folder = Join-Path $packages 'rehearse-recovered'
-        $Expected = Get-Content "$folder/expected.json" -Raw | ConvertFrom-Json
-        $feed = Start-Feed (Join-Path $folder $Expected.release) $Expected 0
-        $app = Start-UpdatingApp
-        Wait-UiButton $app.Id 'Vibe Usage' '发现更新'
-        $newId = Wait-InstalledApp $Expected
-        Assert-Installed "再次升回原生，进程 $newId" 'Vibe Usage' $Expected.version
-        Assert-UserData $before '再次升回原生'
+    $feed = Start-Feed $Setup $Expected 620
+    $transferLog = Join-Path $OutDir "feed-$Version.log"
+    $size = (Get-Item $Setup).Length
+    # Windows checks TMP before TEMP. Use the same directory for the Tauri
+    # download, the observer, and the inherited NSIS setup log.
+    $partDir = if ($old -eq '0.7.11') { Split-Path -Parent $Logs['Vibe Usage'] }
+    $app = Start-UpdatingApp $partDir
+    $mark = Get-LogMark 'Vibe Usage'
+    Wait-UiButton $app.Id 'Vibe Usage' '发现更新'
+    $requests = Join-Path $OutDir "requests-$Version.log"
+    Write-Stage "Waiting up to 30 s for GET /candidate.exe in $requests"
+    if (-not (Wait-AppLine $requests 'GET /candidate\.exe HTTP/.*" 200' 0 30)) {
+        throw "Timed out after 30 s waiting for the app's GET /candidate.exe in $requests"
     }
+    if ($old -eq '0.7.10') {
+        Wait-SlowTransfer $transferLog 0 $size 650 -Cutoff
+        Wait-UiButton $app.Id 'Vibe Usage' '更新失败：下载失败' -Read
+        $reg = (Get-ItemProperty "$UninstRoot\Vibe Usage").DisplayVersion
+        $partialExe = Join-Path $env:TEMP "VibeUsage-$Version-Setup.exe"
+        if ($app.HasExited -or $reg -ne $old -or (Test-Path $partialExe) -or (Get-LogMark 'Vibe Usage') -ne $mark) {
+            throw "Expected v$old still running with no installer after the failed download (registered: $reg)"
+        }
+        Add-Result "0.7.10 下载失败，仍运行旧版本 ($reg)，没有启动安装" $true
+        # Same candidate, same 620-second transfer, this time outside the app.
+        $manual = "$fixture/manual-setup.exe"
+        $retryMark = Get-FileMark $transferLog
+        Write-Stage 'Downloading the same package manually over 620 s (750 s limit)'
+        $download = $feedRoute + @('--fail', '--silent', '--show-error', '--output', $manual, 'https://localhost:18443/candidate.exe')
+        Invoke-TimedCommand $curl $download 750 '620 s manual candidate download'
+        if ((Get-FileHash $manual).Hash -ne $Expected.installerSha256) { throw 'manual download hash mismatch' }
+        Wait-SlowTransfer $transferLog $retryMark $size 10
+        Write-Stage 'Installing the verified manual download without arguments (240 s)'
+        $r = Invoke-Setup $manual
+        Add-Result '手动下载后无参数运行，接管覆盖安装' ($r.Code -eq 0 -and (Any $r.Log 'update 1, relaunch 1, takeover 1'))
+    } else {
+        Write-Stage "Waiting up to 45 s for the Tauri .part file in $partDir to grow (pid $($app.Id))"
+        $sample = & "$PSScriptRoot/wait-part-growth.ps1" $partDir
+        Add-Result "0.7.11 下载期间 $($sample.Path) 从 $($sample.First) 增至 $($sample.Last) 字节（同期目录项 $($sample.Listed) 字节）" $true
+        Wait-SlowTransfer $transferLog 0 $size 660
+    }
+    $newId = Wait-InstalledApp $Expected
+    $expectedRequests = if ($old -eq '0.7.10') { 2 } else { 1 }
+    Add-Result "限速服务记录 $expectedRequests 次传输" (@(Get-Content $transferLog).Count -eq $expectedRequests)
+    if ($old -eq '0.7.11') {
+        Add-Result '0.7.11 从 App 内启动原生安装包' (Any (Read-NewLog 'Vibe Usage' $mark) 'update 1, relaunch 1, takeover 0')
+    }
+    Assert-Installed "从 $old 升级，原生进程 $newId" 'Vibe Usage' $Version
+    Assert-UserData $before "从 $old 升级"
 } catch {
     Write-Stage "Failed: $($_.Exception.Message)"
     throw

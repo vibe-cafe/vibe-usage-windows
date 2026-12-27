@@ -5,7 +5,7 @@ namespace VibeUsage.App.Panel;
 /// <summary>
 /// Provider marks: path data from Lobe Icons (@lobehub/icons-static-svg
 /// 1.104.0, https://github.com/lobehub/lobe-icons), MIT License, Copyright (c)
-/// 2023 LobeHub, the same data the Tauri and macOS apps ship (see
+/// 2023 LobeHub, the same data the macOS app ships (see
 /// THIRD_PARTY_NOTICES.md). 24-unit box, even-odd fill, one colour. The marks
 /// remain trademarks of their owners and only identify each product. Fill
 /// ratios: macOS <c>ProviderGlyph.drawnSize</c>, so every mark reads the same size.

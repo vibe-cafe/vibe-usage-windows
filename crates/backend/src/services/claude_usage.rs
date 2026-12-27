@@ -1134,7 +1134,7 @@ fn parse_window(raw: Option<&Value>, duration: f64, now: f64) -> Option<RateLimi
 /// The raw `limits` rows, then `seven_day_opus` / `seven_day_sonnet` under
 /// their reserved ids (macOS `sevenDayOpus` / `sevenDaySonnet`, read with the
 /// same window rule as 5h and 7d). They ride in the model list so the shared
-/// snapshot type, and with it the frozen Tauri app, stays as it is.
+/// snapshot type stays unchanged.
 fn model_meters(limits: &Value, now: f64) -> Option<Vec<RateLimitMeter>> {
     let mut meters = weekly_meters(limits.get("limits"), now);
     for (key, label) in SEVEN_DAY_MODELS {
@@ -2237,7 +2237,7 @@ mod tests {
         let script = dir.join("claude.cjs");
         std::fs::write(&script, source).unwrap();
         // The Node the app ships, where it was fetched (Windows CI).
-        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/resources/node/node.exe");
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/resources/node/node.exe");
         vec![ClaudeLaunch {
             program: if cfg!(windows) && bundled.is_file() { bundled } else { "node".into() },
             script: Some(script),
