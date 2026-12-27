@@ -2,7 +2,7 @@
 # Example: powershell -NoProfile -File scripts/cargo-windows.ps1 test --workspace
 # Cargo itself has no dynamic pre-command hook to choose a per-user target.
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'windows-rust-paths.ps1')
+. (Join-Path $PSScriptRoot 'windows-build-paths.ps1')
 $oldLocation = (Get-Location).Path
 $oldTarget = [Environment]::GetEnvironmentVariable('CARGO_TARGET_DIR', 'Process')
 try {

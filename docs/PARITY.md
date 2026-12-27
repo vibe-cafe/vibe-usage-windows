@@ -41,7 +41,7 @@
 | 设置中的隔离运行时目录（Codex / Grok / Antigravity） | 原生文件夹选择器 + 同一组 CLI `config roots/add-root/remove-root` 命令 |
 | `SyncScheduler`（30 分钟） | `services/scheduler.rs` |
 | 八产品订阅配额目录与任意数量选择 | Codex / Claude 原生适配；Kimi / ZCode / Grok / OpenCode Go / Antigravity / AGY 使用版本化 typed CLI bridge（OpenCode Go 的凭据读取由CLI 负责：2.x 凭据表 → 1.x `auth.json` 回退；Antigravity 由 CLI 启动用户已登录的 `agy` 读取，Windows 额外查官方默认安装位置，见 `docs/SUBSCRIPTION_QUOTAS.md`「Antigravity / AGY 探测约束」）；Cursor 同样走 CLI（`quota fetch --product cursor`，与 macOS 0.7.4 起一致；有单独登录时凭据经标准输入递给 CLI，见 `docs/SUBSCRIPTION_QUOTAS.md`「Cursor 探测约束」） |
-| `RateLimitCardView` | `Panel/ClassicQuotas.cs` 的图标、滚动和卡片。额度项和 Codex 5h 占位见 `native/src/VibeUsage.Display/ClassicQuota.cs` 的 `Meters` 和 `FiveHourPlaceholder` |
+| `RateLimitCardView`（卡片底部不写「数据截至 N 分钟前」，维护者 2026-10-24 删掉，嫌吵） | `Panel/ClassicQuotas.cs` 的图标、滚动和卡片。额度项和 Codex 5h 占位见 `native/src/VibeUsage.Display/ClassicQuota.cs` 的 `Meters` 和 `FiveHourPlaceholder` |
 | `ProviderRateLimit.Source` / `ProviderRateLimit.LiveFailure` | Rust 的 `RateLimitSource` / `RateLimitLiveFailure`，显示规则见 `native/src/VibeUsage.Display/QuotaReading.cs` 和[订阅配额](SUBSCRIPTION_QUOTAS.md) |
 | `ProviderGlyph` | `Panel/ProviderMarks.cs` 的八家 Lobe Icons 单色路径 |
 | ZCode 两区域 Key | BigModel / Z.ai 分开存入 Windows Credential Manager；只向明确选择的区域请求注入 |
@@ -79,7 +79,7 @@ Windows 和 macOS 共用 `cli-bootstrap.mjs`。每次先查 npm `latest`，命�
 
 启动器访问 npm 时跟着代理走。HTTP 代理由 Node 的 `NODE_USE_ENV_PROXY`（启动器按 22.21+、24.5+ 认定）或 Bun 自己照着走。系统 Node 更旧、不认这个开关时，或者代理是 SOCKS5 时，由启动器自己选线路：该走代理的经代理建隧道，`NO_PROXY` 名单里的主机直连；每次跳转都按新地址重新判断，最多跳三次。代理连不上、拒绝、超时或地址读不懂都算网络失败，改用缓存，不改走直连。
 
-Windows 契约测试使用启动器解析的 CLI。同步时 `crates/backend/src/services/sync_engine.rs` 的 `cli_command` 同时设置 `VIBE_USAGE_CONFIG_DIR` 和 `VIBE_USAGE_STATE_DIR`，两者指向同一配置目录。测试覆盖配置、状态、OpenCode 根目录、DSH 格式和 Codex 持久化用量记录等行为。
+Windows 契约测试使用启动器解析的 CLI。同步时 `crates/backend/src/services/sync_engine.rs` 的 `cli_command` 同时设置 `VIBE_USAGE_CONFIG_DIR` 和 `VIBE_USAGE_STATE_DIR`，两者指向同一配置目录：CLI 的 `src/state.js` 只认后者，不跟随前者，少设一个状态就会落到 `~/.vibe-usage/state.json`。测试覆盖配置、状态、OpenCode 根目录、DSH 格式和 Codex 持久化用量记录等行为。
 
 ## 共享文件契约（与 CLI / macOS 版一致）
 

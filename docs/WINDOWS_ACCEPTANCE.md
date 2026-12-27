@@ -62,13 +62,15 @@ The launcher `native/resources/cli-bootstrap.mjs` resolves
   modules, so a PS7 host's module paths do not load incompatible Security DLLs.
   Do not manually clean PSModulePath for the new test; exercise the bad host.
 - CLI-VERSION-01: verify the launcher runs the resolved CLI and reports its version.
-- RELEASE-PRIVACY-01: scan installed EXE payloads for private build paths.
+- RELEASE-PRIVACY-01: scan the installed files, `vibe_ffi.dll` as well as the EXEs,
+  for private build paths. The compressed installer alone is not enough.
 - QUOTA-SELECTOR-01: display discovery separately from a matching quota result;
   never equate an unread product with no-data, or use another provider's snapshot.
 - QUOTA-PRESENTATION-01: check enabled subscriptions in settings order. The
   modern panel folds rows after the first three at five subscriptions. The
   classic panel scrolls horizontally. Only a source reporting exhaustion may
-  show 「已用满」. Check pending reads, missing logins and unavailable windows.
+  show 「已用完」 (modern) or 「已用满」 (classic). Check pending reads, missing
+  logins and unavailable windows.
 - PARITY-UI-01: inspect all eight provider marks, both panels and the settings
   pages on Windows. See [Parity Notes](PARITY.md).
 
@@ -88,9 +90,9 @@ In the Windows checkout, save every command's full output and native exit code:
 
 ```powershell
 node scripts/check-version.mjs
-powershell -NoProfile -File scripts/test-windows-rust-paths.ps1
+powershell -NoProfile -File scripts/test-windows-build-paths.ps1
 # Also run with pwsh if already installed:
-pwsh -NoProfile -File scripts/test-windows-rust-paths.ps1
+pwsh -NoProfile -File scripts/test-windows-build-paths.ps1
 pnpm install --frozen-lockfile
 pnpm test
 node --test scripts/test-windows-release.mjs

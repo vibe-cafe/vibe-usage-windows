@@ -68,13 +68,13 @@ jobs:
         shell: pwsh
         run: ./scripts/test-windows-part-growth.ps1
 
-      - name: Rust path regression (Windows PowerShell 5.1)
+      - name: Cargo path regression (Windows PowerShell 5.1)
         shell: powershell
-        run: ./scripts/test-windows-rust-paths.ps1
+        run: ./scripts/test-windows-build-paths.ps1
 
-      - name: Rust path regression (PowerShell 7)
+      - name: Cargo path regression (PowerShell 7)
         shell: pwsh
-        run: ./scripts/test-windows-rust-paths.ps1
+        run: ./scripts/test-windows-build-paths.ps1
 
       - name: Launcher, CLI and installer contracts
         run: pnpm test

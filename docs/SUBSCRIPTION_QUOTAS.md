@@ -4,7 +4,7 @@
 
 2026-09-19 已批准：通用时间窗口按周期从短到长排列。确定的通用别名使用紧凑标签（`Daily` → `1d`、`Weekly` / `1w` → `7d`），所以同时存在两个常用窗口时始终显示 `5h` 在上、`7d` 在下。产品专属、模型专属和功能额度随后保持各自原始相对顺序。经典面板由 `native/src/VibeUsage.Display/ClassicQuota.cs` 的 `Meters` 排序；没有 5h 窗口的产品直接从首个真实窗口开始。
 
-经典面板的 Codex 卡片没有 5h 窗口且没有通用额度项时，`native/src/VibeUsage.Display/ClassicQuota.cs` 的 `FiveHourPlaceholder` 为 Pro / Prolite 显示「不限额」。Plus、Business 和 Business ProLite 在接口报告 `fiveHourNotEnforced` 时显示「不限额」，其余情况显示「近 5 小时无活动」。其他套餐不补这一行。
+经典面板的 Codex 卡片没有 5h 窗口，`meters` 里也没有其他额度项时（有没有 7d 窗口不影响），`native/src/VibeUsage.Display/ClassicQuota.cs` 的 `FiveHourPlaceholder` 为 Pro / Prolite 显示「不限额」。Plus、Business 和 Business ProLite 在接口报告 `fiveHourNotEnforced` 时显示「不限额」，其余情况显示「近 5 小时无活动」。其他套餐不补这一行。
 
 用户可以选择任意数量的订阅产品，按设置中的顺序显示。经典面板为每个已选产品画一张卡片，多于两张时横向滚动。新版面板从 5 家起显示前 3 家，其余折叠。自动检测只影响首次推荐（首次启动会勾选全部已检测且已就绪的产品，Antigravity / AGY 除外：Google 表示不支持第三方读取额度，要用户自己打开；已保存的选择不变）；手动选择不受安装路径限制。
 
@@ -55,7 +55,7 @@
 - **用过才问 Google。** CLI 比较本机三个对话库（`~\.gemini\antigravity`、`antigravity-cli`、`antigravity-ide` 下的 `conversations`）里 `.db` / `.db-wal` / `.pb` 的文件名、大小、修改时间，不读内容。本机一条对话都没有就不问；上次读完之后没变化也不问，显示上次读到的数（记录在 `~\.vibe-usage\antigravity-quota.json`，不含任何令牌或账号）。过了重置时间的窗口：期间没用过就显示用了 0%，用过就先不显示，等下次读。确认需要登录时丢掉旧数。两次问之间至少 5 分钟；读失败后按 5、10、20、40、60 分钟退避，退避期间点「重试」不会马上重读。
 - **问的顺序。** ① 官方的 `agy -p /usage --output-format json`（只给 1.1.11 及以后，版本检查结果按程序记住）；② 正在运行的桌面端自己的本机服务：一条 PowerShell 查本会话里路径带 antigravity 的 `language_server` 进程和它监听的端口，用它命令行里自己的本机 CSRF 令牌，只发到这个进程的 `127.0.0.1` 端口（桌面端 2.42.0 的命令行里不再有这个令牌，会跳过这一步）；③ 前两步都不行才临时启动桌面端自带的 `language_server`（agy 用完了这一轮的时间，就留到下一轮，下一轮不问 agy），版本号读安装目录 `resources\app\package.json`，没有就读 `resources\app.asar` 里的 `package.json`，读不到就不启动（不再写死 `2.33.0`）；按它日志里报的协议（2.42.0 是 HTTP，更早是 HTTPS）访问 `127.0.0.1`（vibe-cafe/vibe-usage#297）。
 - **agy 子进程。** 只在我们启动的 agy 里设 `AGY_CLI_DISABLE_AUTO_UPDATE=true`；它的 PATH 最前面放什么都不做的 `rundll32.bat`，`BROWSER` 指向 `browser.bat`，静默登录失败时 agy 想打开浏览器会先碰到它们，CLI 随即结束 agy。agy 若不经这两条路、直接调系统接口打开浏览器，这一层拦不住；CLI 会在 agy 报「需要登录」后停用 agy 这一步，直到 agy 自己的对话库有变化或 agy 换了版本；`/usage` 超时（交互登录会等一分钟）后，桌面端也读不到时才按退避再试，连续三次超时同样停用（vibe-cafe/vibe-usage#293）。2026-12-22 在 Windows 11 虚拟机里用 agy 1.6.1 验证过：未登录时 agy 经 PATH 调 `rundll32`，被替身拦下，没有打开浏览器。
-- **App 这边。** `rate_limits.rs` 的 `max_age` 对 AGY 和 Grok 使用 5 分钟缓存。面板持续打开不会定时重读。手动刷新可以跳过间隔，出口暂停由 `recheck_egress` 在下次刷新时重查。
+- **App 这边。** `rate_limits.rs` 的 `max_age` 对 AGY 和 Grok 使用 5 分钟缓存。面板持续打开不会定时重读。手动刷新可以跳过间隔，出口暂停由 `recheck_egress` 在下次刷新时重查。设置里 AGY 那一行不写「Google 表示不支持第三方读取额度」：维护者 2026-11-26 定从界面删掉（嫌防守性文字多），这个事实只写在 `PRIVACY.md`。
 - CLI 给这一轮最多 20 秒，在 App 30 秒的 CLI 总预算以内；它和 Kimi / ZCode / Grok / OpenCode Go 同一批读取，最慢的一个决定这一批什么时候回来（与 macOS 相同）。
 
 - CLI 找 `agy.exe` 的顺序：`ANTIGRAVITY_CLI_PATH`（测试用）→ `~\.local\bin\agy.exe` → PATH 上的 `agy.exe` → 官方安装位置 `%LOCALAPPDATA%\agy\bin\agy.exe`。最后一项由 vibe-cafe/vibe-usage#176 加入（要等它发到 npm 才生效）；官方文档（antigravity.google/docs/getting-started）和安装脚本 `install.ps1` / `install.cmd` 都装到这里，要等 `agy install` 改了用户环境变量才进 PATH，而开机自启、一直挂在托盘的 App 看不到之后改的 PATH（App 把自己启动时的 PATH 传给 CLI）。CLI 发版前，agy 不在 App 的 PATH 上时卡片会显示「请安装 agy 或 Antigravity」。

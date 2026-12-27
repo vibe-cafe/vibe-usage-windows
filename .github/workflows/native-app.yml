@@ -60,7 +60,7 @@ on:
       - 'native/resources/cli-bootstrap.mjs'
       - 'scripts/fetch-node.mjs'
       - 'scripts/cargo-windows.ps1'
-      - 'scripts/windows-rust-paths.ps1'
+      - 'scripts/windows-build-paths.ps1'
       - '.github/workflows/native-app.yml'
   pull_request:
     paths:
@@ -72,7 +72,7 @@ on:
       - 'native/resources/cli-bootstrap.mjs'
       - 'scripts/fetch-node.mjs'
       - 'scripts/cargo-windows.ps1'
-      - 'scripts/windows-rust-paths.ps1'
+      - 'scripts/windows-build-paths.ps1'
       - '.github/workflows/native-app.yml'
 
 permissions:
