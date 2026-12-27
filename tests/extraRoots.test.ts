@@ -4,8 +4,6 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import { extraRootsLoadPatch, formatInvokeError } from "../src/lib/extraRoots";
-import { ExtraRoots } from "../src/lib/types";
 import { cliPath } from "./cliUnderTest.mjs";
 
 // The CLI is not bundled any more — the app resolves `@vibe-cafe/vibe-usage@latest`
@@ -49,37 +47,6 @@ afterEach(() => {
   }
 });
 
-test("formatInvokeError reads Tauri object payloads instead of [object Object]", () => {
-  const err = { message: "需要包含 sessions/" };
-  expect(String(err)).toBe("[object Object]");
-  expect(formatInvokeError(err)).toBe("需要包含 sessions/");
-  expect(formatInvokeError(new Error("CLI 配置操作失败"))).toBe("CLI 配置操作失败");
-  expect(formatInvokeError("  目录无效  ")).toBe("目录无效");
-});
-
-test("getExtraRoots failure is visible and does not replace lists with empty", () => {
-  const previous: ExtraRoots = { grok: ["C:\\\\old-root"] };
-  const result: PromiseSettledResult<ExtraRoots> = {
-    status: "rejected",
-    reason: { message: "无法读取隔离运行时目录: unexpected eof" },
-  };
-  const patch = extraRootsLoadPatch(result);
-  expect(patch.extraRoots).toBeUndefined();
-  expect(patch.extraRootsError).toContain("无法读取隔离运行时目录");
-  expect(patch.extraRoots ?? previous).toEqual(previous);
-});
-
-test("successful extra-roots load clears the error and replaces the list", () => {
-  const result: PromiseSettledResult<ExtraRoots> = {
-    status: "fulfilled",
-    value: { grok: ["/tmp/grok"] },
-  };
-  expect(extraRootsLoadPatch(result)).toEqual({
-    extraRoots: { grok: ["/tmp/grok"] },
-    extraRootsError: null,
-  });
-});
-
 test("invalid isolated runtime layout is rejected", () => {
   const empty = makeTempDir();
   expect(validateExtraRoot("grok", empty).ok).toBe(false);
@@ -98,7 +65,7 @@ test("CLI add-root / roots / remove-root round-trips a valid grok layout", () =>
 
   const listed = runCli(configDir, ["config", "roots"]);
   expect(listed.status, listed.stderr || listed.stdout).toBe(0);
-  const roots = JSON.parse(listed.stdout) as ExtraRoots;
+  const roots = JSON.parse(listed.stdout) as Record<string, string[]>;
   expect(roots.grok).toEqual([resolve(grokRoot)]);
 
   const removed = runCli(configDir, ["config", "remove-root", "grok", grokRoot]);

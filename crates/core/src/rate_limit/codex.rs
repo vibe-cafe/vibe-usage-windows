@@ -1,7 +1,7 @@
 //! Codex quota reader — port of Services/CodexRateLimitReader.swift.
 //!
-//! The native reader compares the last quota event in each rollout. The frozen
-//! Tauri entry point retains its filename order and default sessions directory.
+//! The native reader compares the last quota event in each rollout. The
+//! default reader retains its filename order and default sessions directory.
 
 use super::{
     now_epoch, ProviderRateLimit, RateLimitProvider, RateLimitSource, RateLimitStatus,

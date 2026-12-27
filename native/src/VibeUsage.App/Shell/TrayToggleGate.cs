@@ -19,7 +19,7 @@ namespace VibeUsage.App.Shell;
 ///    grace for a taskbar dismissal. A dismissal to another app allows an
 ///    immediate fresh tray press.
 ///
-/// A double-click leaves the panel open, as it did in the Tauri app and as a
+/// A double-click leaves the panel open, as a
 /// double-click on a notification icon does across Windows. Explorer reports
 /// its second press as WM_LBUTTONDBLCLK, and the second click also brings a
 /// NIN_SELECT, which a toggle would take as a close. On Windows Server 2025

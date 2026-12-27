@@ -12,7 +12,7 @@ using Xunit;
 
 namespace VibeUsage.App.Tests;
 
-/// <summary>The settings window's rules (Mac <c>SettingsModelTests</c> where they match, Windows reasons from the Tauri settings).</summary>
+/// <summary>The settings window's rules (Mac <c>SettingsModelTests</c> where they match, plus Windows-specific reasons).</summary>
 public class SettingsRulesTests
 {
     private static readonly DateTimeOffset Now = new(2026, 11, 29, 15, 42, 0, TimeSpan.FromHours(8));

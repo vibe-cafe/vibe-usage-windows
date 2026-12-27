@@ -66,11 +66,11 @@
 
   <!-- The Rust backend (crates/ffi, a release build of the vibe-ffi package) and
        the CLI launcher with the bundled Node (scripts/fetch-node.mjs), at the install
-       root as in the Tauri layout: the backend looks for cli-bootstrap.mjs and
+       root: the backend looks for cli-bootstrap.mjs and
        node\node.exe there. A build without the DLL runs only with fake data. -->
   <PropertyGroup>
     <VibeFfiDll Condition="'$(VibeFfiDll)' == ''">$(MSBuildThisFileDirectory)..\..\..\target\release\vibe_ffi.dll</VibeFfiDll>
-    <BundledResources>$(MSBuildThisFileDirectory)..\..\..\src-tauri\resources</BundledResources>
+    <BundledResources>$(MSBuildThisFileDirectory)..\..\resources</BundledResources>
   </PropertyGroup>
   <ItemGroup>
     <Content Include="$(VibeFfiDll)" Link="vibe_ffi.dll" CopyToOutputDirectory="PreserveNewest" Condition="Exists('$(VibeFfiDll)')" />

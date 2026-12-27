@@ -6,12 +6,12 @@ on:
   workflow_dispatch:
     inputs:
       kind:
-        description: Tauri external test or candidate, native candidate, Tauri fallback, or the full upgrade rehearsal
+        description: Build a native candidate or rehearse upgrades from 0.7.10 and 0.7.11
         type: choice
-        options: [external-test, release-candidate, native-candidate, fallback, rehearsal]
-        default: external-test
+        options: [native-candidate, rehearsal]
+        default: native-candidate
       version:
-        description: X.Y.Z candidate version (required for fallback). For rehearsal this is the starting native version.
+        description: Optional X.Y.Z candidate version for the build or rehearsal.
         type: string
 
 permissions:
@@ -32,11 +32,10 @@ jobs:
       - run: node --test scripts/test-windows-release.mjs
       - id: plan
         env:
-          CHANNEL: ${{ vars.WINDOWS_RELEASE_SHELL }}
           KIND: ${{ inputs.kind }}
           VERSION: ${{ inputs.version }}
         run: |
-          builds=$(node scripts/windows-release-plan.mjs "$GITHUB_EVENT_NAME" "$GITHUB_REF_NAME" "$CHANNEL" "$KIND" "$VERSION" "$GITHUB_RUN_NUMBER")
+          builds=$(node scripts/windows-release-plan.mjs "$GITHUB_EVENT_NAME" "$GITHUB_REF_NAME" "$KIND" "$VERSION" "$GITHUB_RUN_NUMBER")
           echo "builds=$builds" >> "$GITHUB_OUTPUT"
       - name: Check retained release tags
         if: github.event_name == 'push'
@@ -53,7 +52,7 @@ jobs:
       fail-fast: false
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.builds) }}
-    runs-on: ${{ matrix.shell == 'native' && 'windows-2025' || 'windows-2022' }}
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v7
       - name: Reuse the original installer and preview baseline on reruns
@@ -68,7 +67,6 @@ jobs:
       - uses: ./.github/actions/windows-installer
         if: steps.retained.outputs.count != '1'
         with:
-          shell: ${{ matrix.shell }}
           version: ${{ matrix.version }}
           kind: ${{ matrix.kind }}
           rehearsal: ${{ inputs.kind == 'rehearsal' }}
@@ -84,11 +82,6 @@ jobs:
           name: ${{ matrix.artifact }}
           path: bundle/
           if-no-files-found: error
-      - uses: actions/upload-artifact@v7
-        if: matrix.kind == 'external-test'
-        with:
-          name: updater-manifest
-          path: latest.json
 
   publish:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
@@ -138,7 +131,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [slow-0.7.10, slow-0.7.11, fallback-in-app, fallback-manual]
+        scenario: [slow-0.7.10, slow-0.7.11]
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
@@ -146,12 +139,12 @@ jobs:
           python-version: '3.12'
       - uses: actions/download-artifact@v8
         with:
-          pattern: rehearse-*
-          path: C:\vu\packages
+          name: rehearse-native
+          path: C:\vu\packages\rehearse-native
       - shell: pwsh
         # Leave time to upload progress.log even if a Windows operation stalls.
         # 0.7.10 needs two transfers (~600 + 620 s), 0.7.11 one (~620 s).
-        timeout-minutes: ${{ matrix.scenario == 'slow-0.7.10' && 34 || matrix.scenario == 'slow-0.7.11' && 22 || 12 }}
+        timeout-minutes: ${{ matrix.scenario == 'slow-0.7.10' && 34 || 22 }}
         env:
           GH_TOKEN: ${{ github.token }}
           SCENARIO: ${{ matrix.scenario }}

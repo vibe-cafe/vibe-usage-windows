@@ -1,5 +1,5 @@
 /**
- * The shipped launcher (`src-tauri/resources/cli-bootstrap.mjs`) run as the app
+ * The shipped launcher (`native/resources/cli-bootstrap.mjs`) run as the app
  * runs it — a separate Node process — with `fetch` replaced by a preloaded stub
  * (`--import`), so every registry answer and failure is reproducible offline
  * and the launcher itself carries no test hook. Cached "CLI versions" are tiny
@@ -20,7 +20,7 @@ import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const LAUNCHER = join(ROOT, "src-tauri", "resources", "cli-bootstrap.mjs");
+const LAUNCHER = join(ROOT, "native", "resources", "cli-bootstrap.mjs");
 const NOTICE = "vibe-usage launcher notice:";
 const FAILURE = "vibe-usage launcher:";
 

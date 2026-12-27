@@ -8,8 +8,7 @@ namespace VibeUsage.App.Panel;
 /// panel's system face has Chinese; Windows draws it in Microsoft YaHei UI,
 /// which has light, regular and bold faces only. Asked for semibold (600) it
 /// gives the regular face with a faint synthetic emboldening, where the Mac's
-/// PingFang has a true semibold and the frozen Tauri panel's browser picks
-/// YaHei Bold for CSS 600. So the Chinese of a semibold text is asked for bold
+/// PingFang has a true semibold. Chinese semibold text therefore requests bold
 /// (700), and only the Chinese: Latin letters, digits and symbols keep their
 /// semibold face. Pure, for the tests.
 /// </summary>

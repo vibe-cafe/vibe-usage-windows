@@ -59,7 +59,7 @@ internal sealed partial class PanelWindow
                 picker.DateChanged += (_, e) => { if (e.NewDate is { } date) set(DateOnly.FromDateTime(date.DateTime)); };
                 return picker;
             }
-            // The frozen panel's 应用 is font-semibold.
+            // Use semibold for 应用.
             var apply = ClassicButton("应用", "date-apply", () => model.ApplyClassicRange(new UsageRange(classicFrom.Value, classicTo.Value)),
                 Classic.ProminentLabel, Classic.ProminentFill, 12, 12, bold: true);
             apply.IsEnabled = !model.ClassicLoading;
@@ -178,7 +178,7 @@ internal sealed partial class PanelWindow
                 toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
                 bool expanded = expandedFamilies.Contains(family.Key);
                 var chevron = Icons.ClassicChevron(9, expanded, ClassicBrush(Classic.FamilyChevron));
-                // The frozen panel's 28 × 28 target: a drawn arrow alone is too small to hit.
+                // Use a 28 × 28 target because a drawn arrow alone is too small to hit.
                 var target = new Grid { Width = 28, Height = 28, Background = Theme.Transparent };
                 target.Children.Add(chevron);
                 var expand = Bare(target, $"expand-{rows.Children.Count}", (expanded ? "收起 " : "展开 ") + family.Label, () => {

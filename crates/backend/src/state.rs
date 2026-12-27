@@ -615,7 +615,7 @@ mod tests {
 
     #[test]
     fn quota_section_shows_unless_stored_off() {
-        // A file from an older build or the frozen Tauri app has no such key.
+        // A file from an older build has no such key.
         let older: AppSettings =
             serde_json::from_value(serde_json::json!({"showTokensInTray": true})).unwrap();
         assert!(older.show_quota_section);

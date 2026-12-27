@@ -10,7 +10,7 @@
 //! hash instead), no environment-variable *value*, no proxy address, no key,
 //! no Claude Code output and no CLI text. Variable names are reported only
 //! when they look like ordinary names (`[A-Z0-9_]`); anything else is counted.
-//! The frontend lays the report out and runs a final scrub over the text.
+//! The backend formats and scrubs the report before returning it to the host.
 //!
 //! The CLI's own `doctor --json` (plan step 2′) runs alongside and is merged
 //! in through `services::cli_doctor`, which applies the same whitelist rule;
@@ -1078,7 +1078,7 @@ mod tests {
         assert_clean(&serde_json::to_string(&report).unwrap());
     }
 
-    /// One report touching every serialized shape the frontend lays out.
+    /// One report touching every serialized field shape.
     fn contract_sample() -> DiagnosticsReport {
         use crate::services::claude_usage::{
             AnswerFields, CandidateNow, DesktopStep, ProbeAttempt, ProbeRecord, ProcessExit,
@@ -1281,9 +1281,7 @@ mod tests {
         }
     }
 
-    /// The frontend formats exactly this file (`tests/diagnostics.test.ts`),
-    /// so a field Rust renames without TypeScript following breaks a test.
-    /// Regenerate with `VIBE_UPDATE_FIXTURES=1 cargo test -p vibe-usage-app`.
+    /// The fixture pins the serialized report fields and their shapes.
     #[test]
     fn contract_fixture_matches_what_rust_serializes() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

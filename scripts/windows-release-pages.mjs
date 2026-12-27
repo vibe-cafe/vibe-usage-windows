@@ -9,14 +9,12 @@ const stableName = "latest.json";
 const previewName = "preview.json";
 
 export function readBundle(dir, repo, tag) {
-  const { version, preview, fallback } = releaseTag(tag);
+  const { version, preview } = releaseTag(tag);
   const read = name => readFileSync(path.join(dir, name));
   const proof = JSON.parse(read("installer-info.json"));
   const name = proof.name;
   const expected = `VibeUsage-${version}-Windows-Setup.exe`;
-  const fallbackRun = /-Fallback-\d+(?=-Setup\.exe$)/;
-  if (proof.product !== "Vibe Usage" || proof.version !== version ||
-      (fallback ? !fallbackRun.test(name) || name.replace(fallbackRun, "") !== expected : name !== expected)) {
+  if (proof.product !== "Vibe Usage" || proof.version !== version || name !== expected) {
     throw Error("Expected the release installer identity, version and filename for " + tag);
   }
   const exe = read(name);
@@ -28,7 +26,7 @@ export function readBundle(dir, repo, tag) {
   }
   const files = new Map([[name, exe], [previewName, manifest]]);
   if (!preview) {
-    if (!manifest.equals(read(stableName))) throw Error("Stable and fallback manifests must be byte-identical");
+    if (!manifest.equals(read(stableName))) throw Error("Stable release manifests must be byte-identical");
     files.set(stableName, manifest);
   }
   return { tag, preview, name, manifest, files };

@@ -3,7 +3,7 @@ using Xunit;
 
 namespace VibeUsage.App.Tests;
 
-// Cases carried over from the sample (poc/winui3-panel), which matched the Tauri prototype.
+// Cases carried over from the sample (poc/winui3-panel).
 public class PlacementTests
 {
     private static readonly Box M = new(0, 0, 1920, 1080);

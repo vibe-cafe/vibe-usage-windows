@@ -207,7 +207,6 @@ impl ConfigManager {
     /// The file is deleted when none of them is there, when it cannot be read,
     /// or when the smaller file cannot be written; only if that delete fails
     /// too can the old file, key included, remain.
-    /// The frozen Tauri app keeps calling `reset`.
     pub fn reset_keeping_upload_identity(&self) -> std::io::Result<()> {
         let path = self.config_path();
         let kept = fs::read_to_string(&path)

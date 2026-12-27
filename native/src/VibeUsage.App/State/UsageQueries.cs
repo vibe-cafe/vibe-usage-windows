@@ -6,8 +6,7 @@ using VibeUsage.Display;
 namespace VibeUsage.App.State;
 
 /// <summary>
-/// The backend's usage query for a period of 近期消耗, the same three shapes
-/// the Tauri panel sends (<c>src/lib/formatters.ts</c>): 今天 from local
+/// The backend's usage query for a period of 近期消耗. 今天 from local
 /// midnight; 24H, 7D, 30D, 90D as a day count; a custom range from its first
 /// local midnight to the last millisecond of its last day, with the IANA zone
 /// the dates were picked in.

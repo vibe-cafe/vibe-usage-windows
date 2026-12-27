@@ -19,12 +19,12 @@ internal sealed partial class PanelWindow
     private bool classicInstallerStarted;
     private static ClassicPalette Classic => ClassicPalette.For(!Theme.Palette.IsDark);
     private static SolidColorBrush ClassicBrush(uint rgb) => Theme.Solid(Theme.Hex(rgb));
-    /// <summary>The frozen panel's text; <paramref name="bold"/> is its font-semibold (CSS 600).</summary>
+    /// <summary>Classic panel text with optional semibold weight (600).</summary>
     private static TextBlock ClassicText(string value, double size, uint color, bool bold = false) =>
         ClassicText(value, size, color, (ushort)(bold ? 600 : 400));
 
     /// <summary>
-    /// The frozen panel's text at a CSS <paramref name="weight"/>: 600 (font-semibold) or 700
+    /// Classic panel text at a CSS <paramref name="weight"/>: 600 (font-semibold) or 700
     /// (font-bold), which the browser draws in the system face's semibold or bold and, for Chinese,
     /// in YaHei's bold face (it has no semibold); so the Chinese of a 600 or 700 text is asked for 700
     /// here and the rest keeps the weight given (<see cref="CjkText"/>, #167).
@@ -44,7 +44,7 @@ internal sealed partial class PanelWindow
         return text;
     }
 
-    // The frozen panel's font-mono uses JetBrains Mono; WinUI can synthesize the heavier weights.
+    // WinUI can synthesize the heavier weights of JetBrains Mono.
     private static TextBlock ClassicMono(string value, double size, uint color, ushort weight = 400)
     {
         var text = ClassicText(value, size, color);
@@ -108,7 +108,7 @@ internal sealed partial class PanelWindow
 
     private static Border ClassicDivider() => new() { Background = ClassicBrush(Classic.Rule), Height = 1 };
 
-    // The frozen panel keeps the last six characters visible in narrow columns.
+    // Keep the last six characters visible in narrow columns.
     private static FrameworkElement ClassicName(string value, double size, uint color)
     {
         if (value.Length <= 6) return ClassicText(value, size, color);
@@ -180,7 +180,7 @@ internal sealed partial class PanelWindow
     /// <summary>The invite banner as drawn (its buttons stay when the usage part is drawn again).</summary>
     private FrameworkElement? classicBanner;
 
-    /// <summary>A refresh that failed: the figures shown may be old (above the quotas, as in the frozen panel).</summary>
+    /// <summary>A refresh that failed: the figures shown may be old (above the quotas).</summary>
     private TextBlock? ClassicAlert()
     {
         if (!model.IsConfigured || model.ClassicError is not { } error) return null;
@@ -298,7 +298,7 @@ internal sealed partial class PanelWindow
 
     private Grid ClassicHeader()
     {
-        // The frozen panel's title is font-bold (HeaderBar), as is Mac PopoverView's.
+        // Bold title, as in Mac PopoverView.
         var title = Across(6, ClassicText("Vibe Usage", 15, Classic.Text, 700));
         if (model.Status?.IsDev == true) title.Children.Add(ClassicMono("DEBUG", 10, Classic.DebugBadge, 700));
         if (model.UpdateOffer != null)
@@ -314,7 +314,7 @@ internal sealed partial class PanelWindow
             update.MaxWidth = 180;
             title.Children.Add(update);
         }
-        // All three buttons look alike, as in the frozen panel (HeaderBar's btnStyle).
+        // All three buttons share a style.
         Border HeaderBox(UIElement content) => ClassicBox(content, new Thickness(8, 3, 8, 3), Classic.HeaderButton, 4, Classic.HeaderButtonBorder, .5);
         Button Link(string label, string key, string page) => Bare(HeaderBox(Across(3,
             ClassicText(label, 11, Classic.SecondaryText), Icons.ArrowUpRight(ClassicBrush(Classic.SecondaryText)))), key, label, () => model.OpenWeb(page));
@@ -325,7 +325,7 @@ internal sealed partial class PanelWindow
         var row = Split(title, Across(6, web, rank, Bare(HeaderBox(settings), "settings", "设置",
             () => SettingsRequested?.Invoke(SettingsDestination.Default), on => settings.Opacity = on ? .8 : 1)));
         // Centred between the window's top edge and the rule, as Mac PopoverView.headerBar after
-        // vibe-usage-app#302 (10 and 10, not the frozen panel's pt-3 pb-2): the same 20 in all,
+        // vibe-usage-app#302. The top and bottom padding total 20 DIP,
         // so the header and the scrolling middle keep their heights.
         row.Padding = new Thickness(16, 10, 16, 10);
         return row;
@@ -370,8 +370,7 @@ internal sealed partial class PanelWindow
         model.ClassicFigures(editingClassicDates && classicFrom is { } from && classicTo is { } to ? new UsageRange(from, to) : null);
 
     /// <summary>
-    /// A tick of the panel's clock on the classic panel, as the frozen Tauri
-    /// panel's React re-render did it: 「上次同步: N 分钟前」 and each quota
+    /// On a classic panel clock tick, 「上次同步: N 分钟前」 and each quota
     /// meter's elapsed bar and hover lines change in place. False when the
     /// usage part's slots or totals moved on (a new hour, the 24 hours sliding):
     /// that part needs drawing again. A new day, signed in, is read again as a new
@@ -395,8 +394,7 @@ internal sealed partial class PanelWindow
     private (FrameworkElement Section, SizeChangedEventHandler Placed)? classicQuotaFollow;
 
     /// <summary>
-    /// A change reached these parts of the classic panel (#163; the frozen
-    /// Tauri panel re-rendered through React, which changes only what differs):
+    /// Update the affected parts of the classic panel (#163):
     /// the header drawn again, the quotas drawn again alone, the footer in place,
     /// a usage reading's usage part drawn again alone (<see cref="RefreshClassicUsage"/>).
     /// A new usage selection, and anything wider, draws the whole classic panel as before.
@@ -518,13 +516,13 @@ internal sealed partial class PanelWindow
         }
         if (model.LinkError is { } error)
         {
-            // Whole, as in the frozen panel: a path with the system's reason is longer than a line.
+            // Show the full message. A path with the system reason can take several lines.
             var reason = ClassicText(error, 12, Classic.Error);
             reason.TextWrapping = TextWrapping.Wrap;
             stack.Children.Add(reason);
         }
         var label = model.Linking ? "等待浏览器确认…" : "登录并链接数据";
-        // The frozen panel's button is font-medium (500), which the browser draws in YaHei's regular face.
+        // YaHei uses the regular face for medium weight (500).
         var face = ClassicText(label, 13, Classic.ProminentLabel);
         face.HorizontalAlignment = HorizontalAlignment.Center;
         var login = Bare(ClassicBox(face, new Thickness(8), Classic.ProminentFill, 6), "link", label, () => _ = model.StartLinkAsync());

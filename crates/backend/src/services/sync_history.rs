@@ -58,7 +58,7 @@ pub enum LauncherStage {
 }
 
 /// `rename_all` renames only the variant tags; `rename_all_fields` makes the
-/// fields camelCase too, so the frontend reads `exitCode`.
+/// fields camelCase too, so the native host reads `exitCode`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "code",

@@ -10,18 +10,19 @@ import { readPublicBytes } from "./publish-windows-release.mjs";
 import { checkVersionHistory, releaseTag } from "./windows-release-plan.mjs";
 import { captureBaseline, readBundle, sha256, stageRelease, verifyAndRoute } from "./windows-release-pages.mjs";
 
-const tauri = JSON.parse(readFileSync("package.json")).version;
 const native = /<Version>([^<]+)<\/Version>/.exec(readFileSync("native/src/VibeUsage.App/VibeUsage.App.csproj", "utf8"))[1];
-function plan(event, ref, shell = "", kind = "", version = "", cwd = ".") {
-  const args = [path.resolve("scripts/windows-release-plan.mjs"), event, ref, shell, kind, version, "42"];
+function plan(event, ref, kind = "", version = "", cwd = ".") {
+  const args = [path.resolve("scripts/windows-release-plan.mjs"), event, ref, kind, version, "42"];
   return JSON.parse(execFileSync(process.execPath, args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
 }
 
-test("a tag builds one selected shell and must match its checked-in version", () => {
-  assert.deepEqual(plan("push", "v" + tauri).map(b => [b.shell, b.kind]), [["tauri", "release"]]);
-  assert.throws(() => plan("push", "v" + native));
-  assert.throws(() => plan("push", "v" + tauri, "native"));
-  assert.throws(() => plan("push", "v0.7.11", "typo"));
+test("a public tag uses the native project version and release type", () => {
+  const project = readFileSync("native/src/VibeUsage.App/VibeUsage.App.csproj", "utf8");
+  const preview = project.includes("<WindowsReleaseType>preview</WindowsReleaseType>");
+  assert.deepEqual(plan("push", (preview ? "preview-" : "v") + native), [
+    { kind: preview ? "preview" : "release", version: native, artifact: "release-input" },
+  ]);
+  assert.throws(() => plan("push", "v0.7.11"));
 });
 
 // The same protocol as the tagged job, with synthetic Windows version
@@ -64,12 +65,12 @@ function fixture(t, tag, product = "Vibe Usage") {
   const dir = mkdtempSync(path.join(tmpdir(), "vu-bundle-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const repo = "example/windows";
-  const { version, preview, fallback } = releaseTag(tag);
-  const name = `VibeUsage-${version}-Windows${fallback ? "-Fallback-42" : ""}-Setup.exe`;
+  const { version, preview } = releaseTag(tag);
+  const name = `VibeUsage-${version}-Windows-Setup.exe`;
   const bytes = Buffer.from("synthetic installer: " + product + " " + version);
   writeFileSync(path.join(dir, name), bytes);
   writeFileSync(path.join(dir, "installer-info.json"), JSON.stringify({ name, product, version, sha256: sha256(bytes) }));
-  const flag = preview ? "--preview-version" : fallback ? "--fallback-version" : "--release-version";
+  const flag = preview ? "--preview-version" : "--release-version";
   execFileSync(process.execPath, ["scripts/generate-updater-manifest.mjs", path.join(dir, name), flag, version], {
     env: { GITHUB_REPOSITORY: repo },
   });
@@ -104,11 +105,12 @@ test("stable -> preview -> stable routes only the opted-in feed, including publi
 
 test("withdraw one preview, a native stable or the channel; retained fallback and preview tags reserve their numbers", async t => {
   const store = new Pages();
-  const legacy = fixture(t, "v0.7.11"), native = fixture(t, "v0.8.0");
-  const first = fixture(t, "preview-0.8.1"), broken = fixture(t, "preview-0.8.2");
+  const legacy = fixture(t, "v0.7.11"), previous = fixture(t, "v0.8.0"), native = fixture(t, "v0.8.1");
+  const first = fixture(t, "preview-0.8.2"), broken = fixture(t, "preview-0.8.3");
   await publish(store, legacy);
   store.remove(store.latest().assets.find(item => item.name === "preview.json")); // historical 0.7.11
   await assert.rejects(() => captureBaseline(store), /first native/);
+  await publish(store, previous);
   await publish(store, native);
   await publish(store, first);
   const saved = await publish(store, broken);
@@ -118,17 +120,11 @@ test("withdraw one preview, a native stable or the channel; retained fallback an
   assert.deepEqual(store.publicBytes(null, "preview.json"), first.manifest);
   assert.deepEqual(store.publicBytes(null, "latest.json"), native.manifest);
   assert.throws(() => stageRelease(store, broken, saved), /Missing or conflicting/);
-  assert.throws(() => checkVersionHistory("v0.8.2", store.tags()), /retained tag/);
-  assert.throws(() => checkVersionHistory("fallback-0.8.1", store.tags()), /retained tag/);
-  const previous = store.find(legacy.tag);
-  store.upload(previous.id, "preview.json", store.publicBytes(legacy.tag, "latest.json"));
-  store.latestId = previous.id;
-  withdrawExe(store, native);
-  for (const name of ["latest.json", "preview.json"]) assert.deepEqual(store.publicBytes(null, name), legacy.manifest);
-  const fallback = fixture(t, "fallback-0.8.3");
-  await publish(store, fallback);
-  assert.deepEqual(store.publicBytes(null, "preview.json"), fallback.manifest);
   assert.throws(() => checkVersionHistory("v0.8.3", store.tags()), /retained tag/);
+  assert.throws(() => checkVersionHistory("fallback-0.8.1", store.tags()), /Invalid release tag/);
+  store.latestId = store.find(previous.tag).id;
+  withdrawExe(store, native);
+  for (const name of ["latest.json", "preview.json"]) assert.deepEqual(store.publicBytes(null, name), previous.manifest);
   const recovered = fixture(t, "v0.8.4"), lastPreview = fixture(t, "preview-0.8.5");
   await publish(store, recovered);
   await publish(store, lastPreview);
@@ -237,7 +233,7 @@ test("a Latest move during upload restores only the saved stable page", async t 
 
 test("each release type must exceed retained tags even when the release page is gone", () => {
   for (const retained of ["v0.8.10", "preview-0.8.10", "fallback-0.8.10"]) {
-    for (const prefix of ["v", "preview-", "fallback-"]) {
+    for (const prefix of ["v", "preview-"]) {
       assert.throws(() => checkVersionHistory(prefix + "0.8.9", [retained]), /retained tag/);
       if (prefix + "0.8.10" !== retained) {
         assert.throws(() => checkVersionHistory(prefix + "0.8.10", [retained]), /retained tag/);
@@ -252,27 +248,30 @@ test("native tags must agree with both the source version and the release type",
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const project = "native/src/VibeUsage.App/VibeUsage.App.csproj";
   mkdirSync(path.join(dir, path.dirname(project)), { recursive: true });
-  writeFileSync(path.join(dir, "package.json"), JSON.stringify({version: tauri}));
   for (const [type, tag, kind] of [["stable", "v1.2.3", "release"], ["preview", "preview-1.2.3", "preview"]]) {
     writeFileSync(path.join(dir, project), `<Version>1.2.3</Version><WindowsReleaseType>${type}</WindowsReleaseType>`);
-    const route = ref => plan("push", ref, "native", "", "", dir);
-    assert.equal(route(tag)[0].kind, kind);
+    const route = ref => plan("push", ref, "", "", dir);
+    assert.deepEqual(route(tag), [{ kind, version: "1.2.3", artifact: "release-input" }]);
     for (const wrong of [type === "stable" ? "preview-1.2.3" : "v1.2.3", tag + "-beta.1", "fallback-1.2.3", "v1.2.4"]) {
       assert.throws(() => route(wrong));
     }
-    assert.throws(() => plan("push", "preview-1.2.3", "", "", "", dir));
   }
 });
 
-test("manual tag runs stay candidates, with increasing versions across the round trip", () => {
-  assert.equal(plan("workflow_dispatch", "v0.7.11", "native", "release-candidate", "1.0.0")[0].kind, "release-candidate");
-  const matrix = plan("workflow_dispatch", "branch", "", "rehearsal", "0.8.9");
-  assert.deepEqual(matrix.map(b => [b.shell, b.version]), [["native", "0.8.9"], ["tauri", "0.8.10"], ["native", "0.8.11"]]);
-  assert.equal(new Set(matrix.map(b => b.artifact)).size, 3);
-  assert.throws(() => plan("workflow_dispatch", "branch", "", "fallback", native));
-  assert.throws(() => plan("workflow_dispatch", "branch", "", "native-candidate", "0.8.1-pre"));
-  assert.throws(() => plan("workflow_dispatch", "v0.8.0", "native", "release"));
-  assert.throws(() => plan("workflow_dispatch", "branch", "native", "external-test"));
+test("manual runs only build a candidate, including rehearsals and runs on tags", () => {
+  assert.deepEqual(plan("workflow_dispatch", "v0.7.11", "native-candidate", "1.0.0"), [
+    { kind: "native-candidate", version: "1.0.0", artifact: "windows-native-candidate-42" },
+  ]);
+  assert.deepEqual(plan("workflow_dispatch", "branch", "rehearsal", "0.8.9"), [
+    { kind: "native-candidate", version: "0.8.9", artifact: "rehearse-native" },
+  ]);
+  for (const kind of ["native-candidate", "rehearsal"]) {
+    assert.equal(plan("workflow_dispatch", "branch", kind)[0].version, native);
+    assert.throws(() => plan("workflow_dispatch", "branch", kind, "0.8.1-pre"));
+  }
+  for (const kind of ["release", "preview", "fallback", "release-candidate", "external-test"]) {
+    assert.throws(() => plan("workflow_dispatch", "v0.8.0", kind, "1.2.3"));
+  }
 });
 
 test("public readback waits for missing and stale CDN responses", async t => {
@@ -294,16 +293,11 @@ test("native manifest names the native tag and hashes the final bytes", () => {
   try {
     const file = path.join(dir, "VibeUsage-1.2.3-Windows-Setup.exe");
     writeFileSync(file, "synthetic installer");
-    execFileSync(process.execPath, ["scripts/generate-updater-manifest.mjs", file, "--version", "1.2.3"], options);
+    execFileSync(process.execPath, ["scripts/generate-updater-manifest.mjs", file, "--release-version", "1.2.3"], options);
     const manifest = JSON.parse(readFileSync(path.join(dir, "latest.json")));
     assert.equal(manifest.version, "1.2.3");
     assert.ok(manifest.url.endsWith("/v1.2.3/" + path.basename(file)));
     assert.equal(manifest.sha256, createHash("sha256").update("synthetic installer").digest("hex"));
-    execFileSync(process.execPath, ["scripts/generate-updater-manifest.mjs", file, "--fallback-version", "1.2.3"], options);
-    const emergency = JSON.parse(readFileSync(path.join(dir, "latest.json")));
-    assert.equal(emergency.version, manifest.version);
-    assert.equal(emergency.sha256, manifest.sha256);
-    assert.ok(emergency.url.endsWith("/fallback-1.2.3/" + path.basename(file)));
     assert.deepEqual(readFileSync(path.join(dir, "latest.json")), readFileSync(path.join(dir, "preview.json")));
     execFileSync(process.execPath, ["scripts/generate-updater-manifest.mjs", file, "--preview-version", "1.2.3"], options);
     const preview = JSON.parse(readFileSync(path.join(dir, "preview.json")));

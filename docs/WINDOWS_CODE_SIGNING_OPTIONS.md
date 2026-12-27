@@ -2,7 +2,7 @@
 
 Last updated: 2026-07-05
 
-This document compares practical signing choices for `vibe-usage-app-windows`, a Tauri Windows app that currently publishes an NSIS `.exe` installer through GitHub Releases.
+This document compares practical signing choices for `vibe-usage-windows`, a WinUI 3 app that currently publishes an NSIS `.exe` installer through GitHub Releases.
 
 The goal is to help the client choose a route that balances:
 
@@ -30,7 +30,7 @@ For this project, the practical recommendation is:
 1. If the client requires zero money cost and accepts open-source conditions: apply for SignPath Foundation.
 2. If the client can pay a small recurring fee and wants a smoother CI-owned workflow: use Microsoft Trusted Signing.
 3. If the client wants a traditional certificate under their legal company name and does not want Azure: buy OV code signing with cloud signing or HSM support.
-4. Keep the current self-signed certificate only for local QA. It is not a public distribution solution.
+4. Limit self-signed certificates to local QA. It is not a public distribution solution.
 
 ## Important Concepts
 
@@ -38,8 +38,8 @@ For this project, the practical recommendation is:
 
 For this app, the installer and executable need Microsoft Authenticode signatures:
 
-- `target/release/vibe-usage-app.exe`
-- `target/release/bundle/nsis/*-setup.exe`
+- `out/app/vibe-usage-app.exe`
+- `bundle/VibeUsage-X.Y.Z-Windows-Setup.exe`
 - Any other first-party `.exe` / `.dll` that the app launches or ships
 
 Signing the Git tag, adding a checksum, or publishing through GitHub Releases is useful, but it does not replace Authenticode.
@@ -54,7 +54,7 @@ EV certificates and Microsoft-managed signing may help establish identity more s
 
 Every production signature should include a trusted timestamp. Without timestamping, signatures may become invalid or less useful after a certificate expires.
 
-Our current script defaults to:
+Example timestamp service
 
 ```text
 http://timestamp.digicert.com
@@ -245,14 +245,7 @@ Medium.
 
 CI is straightforward if the CA provides a cloud signing API or a PFX-like importable certificate. It is harder if signing requires a physical USB token, because GitHub-hosted runners cannot use a local USB token.
 
-The current repository already supports:
-
-- `WINDOWS_CODESIGN_PFX_BASE64`
-- `WINDOWS_CODESIGN_PFX_PASSWORD`
-- `WINDOWS_CODESIGN_CERT_THUMBPRINT`
-- `WINDOWS_CODESIGN_TIMESTAMP_URL`
-
-However, many modern public code signing certificates require protected private keys, so the final implementation may need cloud signing or a self-hosted runner.
+Many modern public code signing certificates require protected private keys, so the final implementation may need cloud signing or a self-hosted runner.
 
 ### User Experience
 
@@ -603,12 +596,6 @@ These are official vendor pages for quote gathering and eligibility checks. They
 - Sectigo code signing certificates: https://www.sectigo.com/ssl-certificates-tls/code-signing
 - GlobalSign code signing certificates: https://www.globalsign.com/en/code-signing-certificate
 
-### Tauri / App Build Tooling
-
-- Tauri Windows code signing: https://v2.tauri.app/distribute/sign/windows/
-- Tauri Windows installer distribution: https://v2.tauri.app/distribute/windows-installer/
-- Tauri Windows bundler configuration: https://v2.tauri.app/reference/config/#windowsconfig
-
 ### GitHub Release Integrity
 
 - GitHub Releases: https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository
@@ -693,7 +680,7 @@ Implementation plan:
 1. Client buys OV certificate from a public CA.
 2. Prefer cloud signing over physical USB token for CI.
 3. Add CA signing credentials to GitHub Actions or self-hosted runner.
-4. Use existing repo signing variables where possible.
+4. Configure the signing step in the native build.
 5. Sign app executable and installer.
 
 Expected cost:
@@ -708,25 +695,7 @@ Main tradeoff:
 
 ## Current Repository Readiness
 
-The repository already has a release path that supports classic Authenticode signing inputs:
-
-- `WINDOWS_CODESIGN_PFX_BASE64`
-- `WINDOWS_CODESIGN_PFX_PASSWORD`
-- `WINDOWS_CODESIGN_CERT_THUMBPRINT`
-- `WINDOWS_CODESIGN_TIMESTAMP_URL`
-
-This is enough for:
-
-- PFX-based signing, if a certificate provider allows it.
-- Thumbprint-based signing, if the certificate is already available in the Windows certificate store on the runner.
-
-It is not yet enough for:
-
-- SignPath Foundation signing flow.
-- Microsoft Trusted Signing cloud flow.
-- CA-specific cloud signing APIs such as eSigner.
-
-Those need dedicated CI steps.
+The native build publishes unsigned installers. Any signing route needs a dedicated CI step. See [the native packaging notes](../native/README.md) for the first-party files to sign.
 
 ## What The Client Must Decide
 

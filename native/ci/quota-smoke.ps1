@@ -580,16 +580,16 @@ Add-Result 'Q12m 经典面板读额度时有卡片和标签变字：只单独重
 Shot 'classic-05-after-reading'
 Move-Cursor 0 0
 
-# The front tab (Mac and the frozen Tauri panel): a tab clicked or the strip scrolled moves the
+# The front tab: a tab clicked or the strip scrolled moves the
 # highlight, and the strip scrolls; nothing is drawn again. Scene 05 in the classic style has four
 # cards, two in view. Kimi's tab (the last card, which the strip cannot bring to its leading edge,
 # stopping where Cursor's would): Kimi is in front, not Cursor. Codex's tab: Codex. Then the wheel over
 # the strip until it reaches its right edge: the last card, Kimi, is in front (Mac picks the last card
 # at the right edge). Then Cursor's tab (the strip at its right end, Cursor in front), a real click on
 # Cursor's card that never drags, and a real drag of 20 DIP to the left, against the strip's end, which
-# cannot scroll further: neither changes the front tab (Mac acts on the user's actual scroll only, the
-# frozen panel on a drag that moved). Last, Kimi's tab (the strip at its right end, Kimi in front) and a
-# real drag of 16 DIP to the right, letting go with the strip at 480 DIP: the strip follows the pointer
+# cannot scroll further: neither changes the front tab. Last, Kimi's tab (the strip at its right end,
+# Kimi in front) and a real drag of 16 DIP to the right, letting go with the strip at 480 DIP:
+# the strip follows the pointer
 # while held (Kimi's title moves with it), Cursor's card is nearest at the let-go, so Cursor is in front,
 # and the strip snapping back to its end does not make it Kimi again. The tabs keep their controls
 # throughout.

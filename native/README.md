@@ -31,13 +31,13 @@ DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_HOME="$(pwd)/.display-c
 
 新版按终端、工具、模型筛选。切换模型时用该周期缓存的用量桶重建 `UsageDisplaySnapshot`。活跃时长由服务端单独汇总，`LoadedActivity.For` 只接受与当前条件相符的结果。打开面板后的快捷周期预取至少间隔 60 秒，每次最多 8 个请求，预取的结果在 5 分钟内复用。
 
-经典沿用 Tauri 的 24H 默认周期和四维筛选，项目分布来自用量桶，活跃时长来自同一回复的会话。两种样式沿用 Windows 的 Claude 桌面端「记录时间」、凭据管理器错误及 ZCode 区域文案；桌面端记录的来源，新版照 Mac 写，经典照 Tauri 写。样式可在「设置 → 外观」切换。CI 的 `--test-demo=classic` 与冻结前端共用 `native/ci/classic-fixture.json`。
+经典使用 24H 默认周期和四维筛选，项目分布来自用量桶，活跃时长来自同一回复的会话。两种样式沿用 Windows 的 Claude 桌面端「记录时间」、凭据管理器错误及 ZCode 区域文案；桌面端记录的来源，新版照 Mac 写，经典沿用 Windows 文案。样式可在「设置 → 外观」切换。CI 的 `--test-demo=classic` 使用 `native/ci/classic-fixture.json`。
 
 ## 原生外壳
 
 `src/VibeUsage.App` 是 WinUI 3 托盘程序（Windows App SDK、.NET 10），自包含、免安装、完整裁剪（#86 的结论，不用预编译成本机代码），只出 x64。主程序名 `vibe-usage-app.exe`。
 
-外壳默认加载随包的 Rust 后端 `vibe_ffi.dll`（`State/BackendHost.cs`）：传入当前构建的漫游配置目录和本地数据目录（见「安装包」的身份表）、安装目录、版本号和是否开机自启，启动顺序由后端自己做（#85）。发布产物的安装根目录里有后端 DLL、CLI 启动器 `cli-bootstrap.mjs` 和内置 Node `node\node.exe`，和 Tauri 版布局相同，后端按这个位置找。DLL 缺失或拒绝启动时外壳照常运行，但所有命令都失败，面板留空，不显示假数据。带 `--fake-backend`（或任一 `--test-demo=`）时改用内存假后端（`State/DemoBackend.cs`，数据是 Mac 面板离屏渲染的样例数，场景见 `State/DemoScenes*.cs`，一张卡片一个文件），不联网、不读写凭据和用户数据，供开发、截图和托盘冒烟用；同一身份的 App 已在运行时，单实例只会叫出那一个的面板（真后端），要先完全退出它；假后端里「刷新额度」只是转两秒再回到同一组数，设置里拖动的顺序存在内存里；用量读取和活跃时长按场景回答（`State/DemoUsage.cs`，时钟从今天 15:42 起，默认不走，带 `--test-clock-rate=` 就按倍数走，可以让某个周期一直读不回来或读失败）。
+外壳默认加载随包的 Rust 后端 `vibe_ffi.dll`（`State/BackendHost.cs`）：传入当前构建的漫游配置目录和本地数据目录（见「安装包」的身份表）、安装目录、版本号和是否开机自启，启动顺序由后端自己做（#85）。发布产物的安装根目录里有后端 DLL、CLI 启动器 `cli-bootstrap.mjs` 和内置 Node `node\node.exe`。资源来自 `native/resources/`，后端在安装根目录查找。DLL 缺失或拒绝启动时外壳照常运行，但所有命令都失败，面板留空，不显示假数据。带 `--fake-backend`（或任一 `--test-demo=`）时改用内存假后端（`State/DemoBackend.cs`，数据是 Mac 面板离屏渲染的样例数，场景见 `State/DemoScenes*.cs`，一张卡片一个文件），不联网、不读写凭据和用户数据，供开发、截图和托盘冒烟用；同一身份的 App 已在运行时，单实例只会叫出那一个的面板（真后端），要先完全退出它；假后端里「刷新额度」只是转两秒再回到同一组数，设置里拖动的顺序存在内存里；用量读取和活跃时长按场景回答（`State/DemoUsage.cs`，时钟从今天 15:42 起，默认不走，带 `--test-clock-rate=` 就按倍数走，可以让某个周期一直读不回来或读失败）。
 
 本机要打出带后端的包：先在仓库根目录 `cargo build --release -p vibe-ffi`、`node scripts/fetch-node.mjs`，再发布；工程默认从 `target\release\vibe_ffi.dll` 取 DLL，也可用 `-p:VibeFfiDll=<路径>` 指定。
 
@@ -99,12 +99,12 @@ DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_HOME="$(pwd)/.display-c
 
 **顺序（先检查再动手）**：系统版本和架构（低于 1809、32 位、Windows 10 on Arm 拒装）→ 新文件解到安装目录里的 `.install-staging`，逐个核对齐全 → 请本安装目录的 App 退出，再按完整路径清理仍在运行的 App 和内置 Node（向导里先问一句）→ 独占打开每个要被替换的旧文件，确认没有别的程序占着（最多等 5 秒）→ 逐个改名换入 → 删掉旧清单有、新清单没有的文件 → 写卸载程序 → 换上新清单 → 写登记和快捷方式。解压前检查系统临时目录与安装目录所在卷的可用空间，同卷按两份新版大小（NSIS 解压和安装暂存各一份）合计再加一成，分卷各按一份再加一成，查询失败则跳过预检。前四步失败时（包括解压时真的写不进去：写不进的文件跳过，由核对接住，不弹 NSIS 的中止/重试框）安装目录一个文件都没动：清掉本次解压的暂存文件，本次结束过的 App 或带 `/R` 时原来的 App 会重新打开（重试过几轮也算）；换入中途失败时登记和清单还是旧版，再运行一次安装包就能补全。拒装和失败时要重开的 App 如果还在（0.7.x 的更新器启动安装包后才退出，最多约 5 秒），先等它退出最多 10 秒再打开；10 秒后仍在运行的是用户开着的，不再多开一个。
 
-**安装清单** `install-manifest.txt`：ASCII 文本，第一行是 `#` 开头的说明，之后每行一个相对安装目录的文件路径（反斜杠），不含清单自己和 `uninstall.exe`。升级时，没有清单的安装按 Tauri 0.7.x 的四个文件处理；0.7.2 及更早的 `cli\` 目录在两个入口文件都在时整个删掉（沿用 Tauri 钩子）。没能删掉的旧文件会留在新清单里，下次更新或卸载再删。卸载按清单删文件和空目录。勾选删除应用数据时，只删本身份的漫游和本地数据目录。开机自启项只在它指向本安装的主程序时删除。外测卸载器也按这个条件清理旧外测写在 `Vibe Usage` 名下的登记。回退包的清理钩子读的是同一份清单。
+**安装清单** `install-manifest.txt`：ASCII 文本，第一行是 `#` 开头的说明，之后每行一个相对安装目录的文件路径（反斜杠），不含清单自己和 `uninstall.exe`。升级时，没有清单的安装按 Tauri 0.7.x 的四个文件处理；0.7.2 及更早的 `cli\` 目录在两个入口文件都在时整个删掉（沿用 Tauri 钩子）。没能删掉的旧文件会留在新清单里，下次更新或卸载再删。卸载按清单删文件和空目录。勾选删除应用数据时，只删本身份的漫游和本地数据目录。开机自启项只在它指向本安装的主程序时删除。外测卸载器也按这个条件清理旧外测写在 `Vibe Usage` 名下的登记。
 
 **退出码**：0 成功；1 用户取消；10 系统不支持（什么都没改）；11 文件被占用（什么都没改）；12 换入中途失败（再运行一次补全）；13 解压失败或不完整（什么都没改）；15 磁盘空间不够（解压前就查，什么都没改）；14 已有安装程序在运行。卸载 3010：有文件要重启后才删得掉（沿用 Tauri 卸载钩子）。每次运行追加日志到 `%TEMP%\VibeUsage-Setup.log`（外测版 `VibeUsage-Test-Setup.log`），只记版本、模式、路径和结束了哪些进程，超过 1 MB 从头写。
 
-**回退包**沿用冻结的 Tauri 代码和原地升级参数。打包时传入高于原生版的版本，额外加载 `src-tauri/windows/fallback-hooks.nsh`。Tauri 写完自己的文件后，钩子用原生安装器共用的清单读取函数，保留两个外壳共有的四个资源，删除列出的原生专属文件及随之变空的目录，最后删除清单。遇到文件占用等清理错误，安装失败并保留清单，关闭占用程序后用同一包带 `/P /UPDATE /R` 重试。发布渠道切换见 [Windows 发版说明](../docs/RELEASING.md)，限速和双向升级的四条 CI 路线见 [Windows 一键更新](../docs/WINDOWS_UPDATE.md)。
+升级演练覆盖从 0.7.10 和 0.7.11 升级到原生候选包，见 [Windows 一键更新](../docs/WINDOWS_UPDATE.md)。发布与撤回见 [Windows 发版说明](../docs/RELEASING.md)。
 
-**签名范围**（SignPath 年度额度已用完，当前发布不签名）：要签的是我们自己的文件——`vibe-usage-app.exe`、`vibe-usage-app.dll`、`VibeUsage.Backend.dll`、`VibeUsage.Display.dll`、`vibe_ffi.dll`，以及卸载程序（makensis 的 `!uninstfinalize`）和安装包（`!finalize` 或打包后签）。`node.exe`（OpenJS 已签）和 Windows App SDK、.NET 运行库（微软已签）不重签。接 SignPath 时用 `scripts/signpath-tauri-sign.ps1 <文件>` 这个原地签名的接口。
+**签名范围**（SignPath 年度额度已用完，当前发布不签名）：要签的是我们自己的文件——`vibe-usage-app.exe`、`vibe-usage-app.dll`、`VibeUsage.Backend.dll`、`VibeUsage.Display.dll`、`vibe_ffi.dll`，以及卸载程序（makensis 的 `!uninstfinalize`）和安装包（`!finalize` 或打包后签）。`node.exe`（OpenJS 已签）和 Windows App SDK、.NET 运行库（微软已签）不重签。
 
 **CI**：`.github/workflows/native-installer.yml`。`build` 在 Windows 2025 上发布 App、打正式版和外测版安装包（体积写进运行摘要），另打几个只给 CI 用的测试包：版本号加一并多一个文件、解压完就退出、换到一半就退出、要求一个不存在的系统版本号。`scenarios` 在 Windows 2022 上每台机器跑 `installer/ci/scenarios.ps1` 的一个场景：从 GitHub Release 下载 Tauri 0.7.2 / 0.7.5 / 0.7.10 正式安装包（核对 `latest.json` 的 SHA-256）装好，写入编造的设置、CLI 登录（指向本机关闭的端口）、凭据管理器条目、开机自启项（真实的不带引号格式，和带引号的旧格式），再按各进入方式升级、首装、修复、原生版升级和降级、文件被占用（含重试后取消）、解压时真实写入失败、两种中断、拒装（含旧 App 还在退出）、外测版和正式版并存，核对退出码、安装日志、安装目录正好是清单上的文件、登记和快捷方式、哪些进程被结束或启动、用户数据原样、卸载干净。装好的 App 和它的 Node 外连都被防火墙拦住。只改安装器时不触发 `native-app.yml`；只改场景脚本时可以手动运行并填 `installers-from-run` 复用上一轮的安装包。

@@ -6,7 +6,7 @@ and only identify each product. This file ships with the installed app.
 ## Lobe Icons
 
 The provider marks in the panel's quota tab strip, the quota card headers and
-the Settings product rows (`src/components/ProviderIcon.tsx`) are path data
+the Settings product rows (`native/src/VibeUsage.App/Panel/ProviderMarks.cs`) are path data
 from Lobe Icons (`@lobehub/icons-static-svg` 1.104.0,
 https://github.com/lobehub/lobe-icons): openai, claude, cursor, kimi, zai,
 grok, opencode, antigravity. The macOS app ships the same data

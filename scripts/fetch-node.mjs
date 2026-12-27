@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Download the bundled Node.js runtime (win-x64 node.exe) into
-// src-tauri/resources/node/. Run before `tauri build` on Windows/CI.
+// native/resources/node/. Run before `dotnet publish` on Windows/CI.
 // The bundle guarantees node:sqlite (Node ≥ 22.5) with zero user setup.
 
 import { createHash } from "node:crypto";
@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 const NODE_VERSION = "22.24.0";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const destDir = path.join(root, "src-tauri", "resources", "node");
+const destDir = path.join(root, "native", "resources", "node");
 const dest = path.join(destDir, "node.exe");
 
 function log(msg) {

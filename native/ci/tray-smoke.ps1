@@ -418,8 +418,8 @@ Pump 1500
 $l = New-LogLines
 Add-Result 'D 按住图标 0.9 秒再松开：收起不重开' ((-not (Any $l 'show source=')) -and (Any $l 'hide reason=')) $l
 
-# DC: a double-click on the icon leaves the panel open, from closed and from open (as in the Tauri app;
-# 0.9.0 toggled on each release and closed it again). Two clicks on one spot, the second press about
+# DC: a double-click on the icon leaves the panel open, from closed and from open.
+# Two clicks on one spot, the second press about
 # 150 ms after the first, within the system's double-click time. Judged on the panel's window and the
 # opens and closes logged; the tray lines show the order in which Explorer reported each press
 # (tray press / tray double-click, logged since the fix) and click (tray select). DC3 clicks within

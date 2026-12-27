@@ -17,7 +17,7 @@ public sealed record DemoScenario(string Id)
     /// <summary>One subscription: its row, nothing to pick.</summary>
     public static readonly DemoScenario Single = new("win-single");
 
-    /// <summary>The classic panel on the frozen panel's fixture: 「classic」, or one of its variants (「classic-…」).</summary>
+    /// <summary>The classic panel on the classic demo fixture: 「classic」, or one of its variants (「classic-…」).</summary>
     public bool Classic => Id == "classic" || Id.StartsWith("classic-", StringComparison.Ordinal);
 
     public static DemoScenario Parse(string value) => value switch

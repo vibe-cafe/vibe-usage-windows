@@ -314,7 +314,7 @@ mod tests {
         use tokio::io::{AsyncBufReadExt, BufReader};
         let temporary = tempfile::tempdir().unwrap();
         let executable = temporary.path().join("node.exe");
-        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../src-tauri/resources/node/node.exe");
+        let bundled = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../native/resources/node/node.exe");
         std::fs::copy(bundled, &executable).expect("fetch bundled Node before cargo test");
         let scope = Supervisor::default();
         let mut command = tokio::process::Command::new(&executable);

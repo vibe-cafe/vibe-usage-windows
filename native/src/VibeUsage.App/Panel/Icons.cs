@@ -180,7 +180,7 @@ internal static class Icons
 
     /// <summary>
     /// lucide "chevron-down" (24 units, stroke 3) at <paramref name="size"/>, turned over when open: the
-    /// arrow of the classic filters and model families, as the frozen panel draws it (FilterTags.tsx).
+    /// arrow of the classic filters and model families.
     /// </summary>
     public static Canvas ClassicChevron(double size, bool open, Brush brush)
     {

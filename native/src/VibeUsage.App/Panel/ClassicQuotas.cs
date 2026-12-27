@@ -40,7 +40,7 @@ internal sealed partial class PanelWindow
     /// The classic quotas' frame: the tabs in their order, the cards shown, the display mode, the
     /// error line. Equal across a reading, tabs and cards change in place or one at a time
     /// (<see cref="RefreshClassicQuotasInPlace"/>); different, the quotas are drawn again. A new
-    /// front tab only moves the highlight (Mac and the frozen Tauri panel: the strip is not drawn again).
+    /// front tab only moves the highlight without redrawing the strip.
     /// </summary>
     private string ClassicSectionShape(ClassicQuotaView view) =>
         $"{string.Join(",", view.Order)}|{string.Join(",", view.Visible)}|{model.QuotaMode}|{model.ClassicQuotaError}";
@@ -163,7 +163,7 @@ internal sealed partial class PanelWindow
             scroll.ChangeView(next, null, null, true);
             e.Handled = true;
         };
-        // Dragging the strip with the mouse (the frozen Tauri panel's finishCardsDrag; a touchpad, touch and
+        // Dragging the strip with the mouse (a touchpad, touch and
         // the wheel are the ScrollViewer's own). The press, move and release are taken even when something
         // marked them handled (handledEventsToo, as the panel's root does): a button in a card marks its press
         // handled, and a drag's release never reached the drag's end (#179). A press on a button in a card
@@ -199,7 +199,7 @@ internal sealed partial class PanelWindow
         // The drag ends on the release, or on the strip losing the pointer it took, whichever comes first
         // (#179: the release never reached the drag's end, so a drag scrolled but neither snapped nor
         // changed the front tab). A press that never dragged (a click, a tap, a move under 4 DIP) changes
-        // nothing, as on Mac (didLiveScroll only) and in the frozen panel (finishCardsDrag acts on drag.moved).
+        // nothing, as on Mac (didLiveScroll only).
         void EndDrag()
         {
             if (classicPan is not { } pan) return;
@@ -456,8 +456,7 @@ internal sealed partial class PanelWindow
     }
 
     /// <summary>
-    /// A reading on the classic quotas, in place where it can be (#164 drew them all again, closing
-    /// a hover line; Mac's classic panel, like the frozen Tauri one, changes only what differs).
+    /// Update the classic quotas in place where possible to keep hover lines open.
     /// With the same frame (<see cref="ClassicSectionShape"/>), a card whose shape held takes the new
     /// figures, bars, hover lines, spinner and record time on its own controls; a tab whose words
     /// changed, or a card whose shape changed, is drawn again alone. Null when the frame changed (the

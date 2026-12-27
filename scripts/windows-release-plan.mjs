@@ -7,18 +7,14 @@ function version(value) {
       value.split(".").some(n => Number(n) > 65535)) throw Error("Expected Windows version X.Y.Z: " + value);
   return value;
 }
-function next(value) {
-  const [major, minor, patch] = version(value).split(".");
-  return version([major, minor, Number(patch) + 1].join("."));
-}
 export function compareVersions(a, b) {
   const parts = b.split(".").map(Number);
   return a.split(".").map((n, i) => Number(n) - parts[i]).find(n => n !== 0) ?? 0;
 }
 export function releaseTag(tag) {
-  const match = /^(v|preview-|fallback-)(\d+\.\d+\.\d+)$/.exec(tag);
+  const match = /^(v|preview-)(\d+\.\d+\.\d+)$/.exec(tag);
   if (!match) throw Error("Invalid release tag: " + tag);
-  return { version: version(match[2]), preview: match[1] === "preview-", fallback: match[1] === "fallback-" };
+  return { version: version(match[2]), preview: match[1] === "preview-" };
 }
 export function checkVersionHistory(tag, tags) {
   const current = releaseTag(tag);
@@ -29,48 +25,26 @@ export function checkVersionHistory(tag, tags) {
     }
   }
 }
-function build(shell, kind, value, artifact) {
-  return { shell, kind, version: version(value), artifact };
+function build(kind, value, artifact) {
+  return { kind, version: version(value), artifact };
 }
-function plan(event, ref, channel, kind, override, run) {
-  const tauri = JSON.parse(readFileSync("package.json")).version;
+function plan(event, ref, kind, override, run) {
   const project = readFileSync("native/src/VibeUsage.App/VibeUsage.App.csproj", "utf8");
   const native = /<Version>([^<]+)<\/Version>/.exec(project)[1];
   if (event === "push") {
-    if (channel && channel !== "native") throw Error("WINDOWS_RELEASE_SHELL must be unset or native");
-    const shell = channel || "tauri";
-    const value = shell === "native" ? native : tauri;
-    const type = shell === "tauri" ? "stable" : /<WindowsReleaseType>([^<]+)<\/WindowsReleaseType>/.exec(project)?.[1];
-    const { version: tagged, preview, fallback } = releaseTag(ref);
-    if (fallback || tagged !== value || type !== (preview ? "preview" : "stable") || (shell === "tauri" && !value.startsWith("0.7."))) {
-      throw Error("Tag does not match the enabled release shell, source version and release type");
+    const type = /<WindowsReleaseType>([^<]+)<\/WindowsReleaseType>/.exec(project)?.[1];
+    const { version: tagged, preview } = releaseTag(ref);
+    if (tagged !== native || type !== (preview ? "preview" : "stable")) {
+      throw Error("Tag does not match the source version and release type");
     }
-    return [build(shell, preview ? "preview" : "release", value, "release-input")];
+    return [build(preview ? "preview" : "release", native, "release-input")];
   }
   if (event !== "workflow_dispatch") throw Error("Unsupported release event");
   switch (kind) {
-    case "external-test":
-      if (channel === "native") throw Error("For the native external-test installer, run Native installer");
-      if (override) throw Error("Version overrides are for candidates and fallback");
-      return [build("tauri", kind, tauri, "windows-installer-external-test")];
-    case "release-candidate":
-      return [build("tauri", kind, override || tauri, "windows-installer-candidate-" + run)];
     case "native-candidate":
-      return [build("native", kind, override || native, "windows-native-candidate-" + run)];
-    case "fallback": {
-      const value = version(override);
-      if (compareVersions(value, native) <= 0) throw Error("Fallback version must exceed native " + native);
-      return [build("tauri", kind, value, "windows-fallback-" + run)];
-    }
-    case "rehearsal": {
-      const base = version(override || native);
-      const fallback = next(base);
-      return [
-        build("native", "native-candidate", base, "rehearse-native"),
-        build("tauri", "fallback", fallback, "rehearse-fallback"),
-        build("native", "native-candidate", next(fallback), "rehearse-recovered"),
-      ];
-    }
+      return [build(kind, override || native, "windows-native-candidate-" + run)];
+    case "rehearsal":
+      return [build("native-candidate", override || native, "rehearse-native")];
     default: throw Error("Unknown manual build kind: " + kind);
   }
 }

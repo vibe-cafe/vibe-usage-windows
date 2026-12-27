@@ -20,7 +20,7 @@ import { cliPath } from "./cliUnderTest.mjs";
  * Regression coverage for the DSH (DeepSeek Harness) parser the Windows app runs.
  *
  * The app does not bundle the CLI: `sync_engine.rs` runs
- * `src-tauri/resources/cli-bootstrap.mjs`, which resolves
+ * `native/resources/cli-bootstrap.mjs`, which resolves
  * `@vibe-cafe/vibe-usage@latest` from the registry and executes it with the
  * bundled Node. These tests therefore drive the *published* parser that
  * resolution produced. That is the point of them: 0.5.12 shipped a V0-only DSH

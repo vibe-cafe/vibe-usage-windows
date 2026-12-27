@@ -1,11 +1,8 @@
 node_modules/
-dist/
 target/
-src-tauri/gen/schemas/
-src-tauri/resources/node/
+native/resources/node/
 *.log
 .DS_Store
-tsconfig.tsbuildinfo
 
 # Local acceptance receipts and installers are never source files.
 /win_test/

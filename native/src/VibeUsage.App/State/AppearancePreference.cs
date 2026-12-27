@@ -11,8 +11,7 @@ internal enum AppearanceMode { System, Light, Dark }
 /// The appearance the panel, in either style, and the settings window draw in (Mac
 /// <c>AppearancePreference</c>). The choice lives in the shell's own
 /// <c>appearance.txt</c> next to <c>interface-style.txt</c>, outside
-/// <c>settings.json</c>, so neither a Tauri rollback nor an older native
-/// build rewrites it. With no saved choice, an earlier install (the same
+/// <c>settings.json</c>. With no saved choice, an earlier install (the same
 /// evidence the panel style uses, read before anything is written) keeps
 /// dark, the only appearance it knew; a new install and the external test
 /// build follow the system. 跟随系统 reads Windows' app mode

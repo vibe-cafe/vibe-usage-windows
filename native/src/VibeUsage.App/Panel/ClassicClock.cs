@@ -7,14 +7,12 @@ using VibeUsage.Display;
 namespace VibeUsage.App.Panel;
 
 /// <summary>
-/// What the panel's 30 s clock changes on the classic panel (#161). The frozen
-/// Tauri panel re-rendered through React, which changes the words in place;
-/// these are the words and widths that move with the time, worked out here so
+/// Words and widths that change with the classic panel's 30 s clock (#161), worked out here so
 /// a tick sets them on the controls already drawn. Pure, so they are unit-tested.
 /// </summary>
 internal static class ClassicClock
 {
-    /// <summary>The footer's left words (Tauri <c>FooterBar</c>).</summary>
+    /// <summary>The left side of the footer.</summary>
     public static string SyncText(bool configured, string status, string? message, DateTimeOffset? lastSuccess, DateTimeOffset now) =>
         !configured ? "本地配额可直接使用" : status == "syncing" ? "同步中..." : status == "error" ? message ?? "同步失败" :
         lastSuccess is { } last ? "上次同步: " + SyncLabel.Relative(last, now) : "就绪";
@@ -28,7 +26,7 @@ internal static class ClassicClock
     }
 
     private static string ElapsedPercent(double n) =>
-        // Always a point, as the frozen panel's toFixed: 「0.5%」, never 「0,5%」.
+        // Always a decimal point: 「0.5%」, never 「0,5%」.
         n < .05 ? "0%" : (n < 1 ? n.ToString("F1", CultureInfo.InvariantCulture) : Math.Round(n, MidpointRounding.AwayFromZero).ToString("0", CultureInfo.InvariantCulture)) + "%";
 
     /// <summary>A meter's hover lines: the window, its use, time passed and left, the breakdown, and whose numbers they are (<see cref="ClassicQuota.AccountNote"/>).</summary>

@@ -7,7 +7,7 @@ public sealed record ClassicSession(DateTimeOffset Start, string Host, string So
 public sealed record ClassicSlice(string Label, UsageAmount Amount);
 public sealed record ClassicBar(DateTimeOffset Start, UsageAmount Amount, double Seconds);
 
-// Like the frozen dashboard, each filter matches raw ids except for models,
+// Each filter matches raw ids except for models,
 // which match their server display name. Sessions have no model.
 public sealed class ClassicFilters
 {

@@ -774,8 +774,7 @@ fn now_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// `%LOCALAPPDATA%\<identifier>\logs\sync.log` (Tauri 2's app log
-/// directory), rotated to `sync.log.1` past 512 KB.
+/// `%LOCALAPPDATA%\<identifier>\logs\sync.log`, rotated to `sync.log.1` past 512 KB.
 fn append_sync_log(app: &Backend, entry: &str) {
     let dir = app.options().local_data.join("logs");
     let _ = std::fs::create_dir_all(&dir);
