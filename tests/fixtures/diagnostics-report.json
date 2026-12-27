@@ -254,7 +254,7 @@
   "generatedAt": 1794205920000,
   "network": {
     "autoConfigScript": true,
-    "systemProxy": "loopback",
+    "systemProxy": "socksLoopback",
     "systemProxyPassedToSync": true,
     "variables": [
       {

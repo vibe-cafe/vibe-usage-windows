@@ -490,6 +490,7 @@ public class SettingsModelTests
         Assert.Equal(copied, settings.DiagnosticsText);
         Assert.True(settings.DiagnosticsCopied);
         Assert.StartsWith("Vibe Usage 原生版诊断报告", settings.DiagnosticsText);
+        Assert.Contains("系统代理 SOCKS，本机地址 · PAC 无 · 系统代理交给同步 有", settings.DiagnosticsText);
 
         settings.CollectDiagnostics(_ => false);
         WaitFor(() => !settings.DiagnosticsBusy);

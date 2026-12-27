@@ -155,7 +155,7 @@ public static class DemoSettings
         "Windows 11 24H2（build 26100）· x64 · App 0.8.0 正式版 · App 内置 Node 22.23.1\n" +
         "CLI 启动器已就绪 · 本机缓存 0.14.11\n" +
         "账号已配置 Key · 最近一次同步未被服务器拒绝\n" +
-        "系统代理 本机地址 · PAC 无 · 系统代理交给同步 有\n" +
+        "系统代理 SOCKS，本机地址 · PAC 无 · 系统代理交给同步 有\n" +
         "订阅配额 Claude 正常 · Codex 正常 · Cursor 正常 · Grok 正常\n" +
         "最近同步 10 次 · 成功 10 次";
 

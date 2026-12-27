@@ -262,7 +262,7 @@ fn client_reads(proxy: &Url) -> bool {
 /// so an empty or broken `https=` falls back instead of breaking the route.
 /// When none does, a broken one makes the route unresolved; only a list with
 /// nothing in those entries is direct.
-fn route_from_proxy_server(server: &str, https: bool) -> Route {
+pub(crate) fn route_from_proxy_server(server: &str, https: bool) -> Route {
     const PROTOCOLS: [&str; 5] = ["http", "https", "ftp", "socks", "gopher"];
     let parts: Vec<&str> = server.split(';').map(str::trim).filter(|p| !p.is_empty()).collect();
     let items: Vec<(&str, &str)> = parts.iter().filter_map(|p| p.split_once('=')).collect();
