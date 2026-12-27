@@ -1,7 +1,8 @@
 # Third-party notices
 
 Brand marks shown in the app remain the property of their respective owners
-and only identify each product. This file ships with the installed app.
+and only identify each product. The installed app ships
+`native/src/VibeUsage.App/THIRD_PARTY_NOTICES.md`.
 
 ## Lobe Icons
 

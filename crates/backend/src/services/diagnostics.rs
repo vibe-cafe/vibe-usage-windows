@@ -1282,17 +1282,22 @@ mod tests {
     }
 
     /// The fixture pins the serialized report fields and their shapes.
+    /// Regenerate it with `VIBE_UPDATE_FIXTURES=1 cargo test -p vibe-backend`.
     #[test]
     fn contract_fixture_matches_what_rust_serializes() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/diagnostics-report.json");
         let actual = serde_json::to_value(contract_sample()).unwrap();
-
+        if std::env::var_os("VIBE_UPDATE_FIXTURES").is_some() {
+            let mut text = serde_json::to_string_pretty(&actual).unwrap();
+            text.push('\n');
+            std::fs::write(&path, text).unwrap();
+        }
         let stored: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(
             stored, actual,
-            "tests/fixtures/diagnostics-report.json is out of date; regenerate it"
+            "tests/fixtures/diagnostics-report.json is out of date; regenerate it with VIBE_UPDATE_FIXTURES=1"
         );
     }
 
@@ -1307,5 +1312,22 @@ mod tests {
         assert!(!report.contains("fixture") && !report.contains("alice"));
         assert!(!report.contains("abc123") && !report.contains("private"));
         assert!(report.contains("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"));
+        // One line per shape, each with nothing private left after its label.
+        for line in [
+            r"home C:\Users\张 三\My Projects\-Users-zhangsan-Coding-secret-project\a.jsonl",
+            r"unc \\server\share\张三",
+            "mac /Users/zhangsan/Coding/secret-project",
+            "dir -Users-zhangsan-Coding-secret-project",
+            "key vbu_test_0123456789abcdef",
+            "anthropic sk-ant-api03-FAKEFAKEFAKE",
+            "auth Bearer abc.def",
+            "mail someone@example.com",
+            "jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2ln",
+            "proxy http://user:p%40ss@10.0.0.5:8080",
+            "blob QUJDREVGR0hJSktMTU5PUFFSU1RVVldYWVphYmNkZWZnaGlqa2xtbm9wcXJzdHV2d3h5eg==",
+        ] {
+            let label = line.split_once(' ').unwrap().0;
+            assert_eq!(scrub(line), format!("{label} ***"));
+        }
     }
 }

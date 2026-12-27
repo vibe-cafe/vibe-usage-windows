@@ -56,6 +56,25 @@ public class ClassicUsageTests
         Assert.Equal(["On-demand"], ClassicQuota.Meters(kimi).Select(m => m.Label));
     }
 
+    [Theory]
+    [InlineData("Pro", false, "不限额")]
+    [InlineData("ProLite", false, "不限额")]
+    [InlineData("Plus", true, "不限额")]
+    [InlineData("Plus", false, "近 5 小时无活动")]
+    [InlineData("Business", true, "不限额")]
+    [InlineData("Business ProLite", false, "近 5 小时无活动")]
+    [InlineData("Free", true, null)]
+    [InlineData(null, true, null)]
+    public void CodexWithoutAFiveHourWindowSaysWhy(string? plan, bool unenforced, string? expected)
+    {
+        var week = new QuotaWindow(31, Now.AddDays(3), 7 * 86400);
+        var codex = new QuotaSnapshot(Provider.Codex) { SevenDay = week, PlanLabel = plan };
+        Assert.Equal(expected, ClassicQuota.FiveHourPlaceholder(codex, unenforced));
+        Assert.Null(ClassicQuota.FiveHourPlaceholder(codex with { FiveHour = new(36, Now.AddHours(2), 5 * 3600) }, unenforced));
+        Assert.Null(ClassicQuota.FiveHourPlaceholder(codex with { Meters = [new("credits", "Credits", new(10))] }, unenforced));
+        Assert.Null(ClassicQuota.FiveHourPlaceholder(new(Provider.ClaudeCode) { PlanLabel = plan }, unenforced));
+    }
+
     [Fact]
     public void ModelSelectionUsesDisplayNameAndLeavesMatchingSessionsInTheChart()
     {
