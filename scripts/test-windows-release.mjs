@@ -258,12 +258,9 @@ test("native tags must agree with both the source version and the release type",
   }
 });
 
-test("manual runs only build a candidate, including rehearsals and runs on tags", () => {
+test("manual runs only build native candidates, even on tags", () => {
   assert.deepEqual(plan("workflow_dispatch", "v0.7.11", "native-candidate", "1.0.0"), [
     { kind: "native-candidate", version: "1.0.0", artifact: "windows-native-candidate-42" },
-  ]);
-  assert.deepEqual(plan("workflow_dispatch", "branch", "rehearsal", "0.8.9"), [
-    { kind: "native-candidate", version: "0.8.9", artifact: "rehearse-native" },
   ]);
   for (const kind of ["native-candidate", "rehearsal"]) {
     assert.equal(plan("workflow_dispatch", "branch", kind)[0].version, native);
@@ -272,6 +269,16 @@ test("manual runs only build a candidate, including rehearsals and runs on tags"
   for (const kind of ["release", "preview", "fallback", "release-candidate", "external-test"]) {
     assert.throws(() => plan("workflow_dispatch", "v0.8.0", kind, "1.2.3"));
   }
+});
+
+test("rehearsal builds the base and next native patch within the Windows version limit", () => {
+  const rehearse = version => plan("workflow_dispatch", "branch", "rehearsal", version);
+  assert.deepEqual(rehearse("0.8.9"), [
+    { kind: "native-candidate", version: "0.8.9", artifact: "rehearse-native" },
+    { kind: "native-candidate", version: "0.8.10", artifact: "rehearse-native-next" },
+  ]);
+  assert.equal(rehearse("1.2.65534")[1].version, "1.2.65535");
+  assert.throws(() => rehearse("1.2.65535"), /Expected Windows version X.Y.Z: 1\.2\.65536/);
 });
 
 test("public readback waits for missing and stale CDN responses", async t => {

@@ -43,8 +43,11 @@ function plan(event, ref, kind, override, run) {
   switch (kind) {
     case "native-candidate":
       return [build(kind, override || native, "windows-native-candidate-" + run)];
-    case "rehearsal":
-      return [build("native-candidate", override || native, "rehearse-native")];
+    case "rehearsal": {
+      const base = build("native-candidate", override || native, "rehearse-native");
+      const [major, minor, patch] = base.version.split(".").map(Number);
+      return [base, build("native-candidate", `${major}.${minor}.${patch + 1}`, "rehearse-native-next")];
+    }
     default: throw Error("Unknown manual build kind: " + kind);
   }
 }

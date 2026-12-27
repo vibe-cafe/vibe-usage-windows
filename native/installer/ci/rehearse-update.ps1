@@ -129,8 +129,17 @@ $thumbprint = $null
 $certutil = Join-Path ([Environment]::SystemDirectory) 'certutil.exe'
 try {
     Write-Stage 'Installing and checking baseline'
-    $old = $Scenario.Substring(5)
-    Install-Tauri $old
+    $nativeInApp = $Scenario -eq 'native-in-app'
+    $manualRetry = $Scenario -eq 'slow-0.7.10'
+    if ($nativeInApp) {
+        $old = $Version
+        $r = Invoke-Setup $Setup '/S'
+        if ($r.Code) { throw "initial native install exited $($r.Code)" }
+        Assert-Installed '原生基线' 'Vibe Usage' $Version
+    } else {
+        $old = $Scenario.Substring(5)
+        Install-Tauri $old
+    }
     Remove-Item Env:GH_TOKEN -ErrorAction SilentlyContinue
     Write-Stage 'Writing synthetic user data'
     Set-FakeUserData -Approved disabled
@@ -159,21 +168,31 @@ try {
         Start-Sleep -Milliseconds 250
     }
 
-    $feed = Start-Feed $Setup $Expected 620
-    $transferLog = Join-Path $OutDir "feed-$Version.log"
-    $size = (Get-Item $Setup).Length
-    # Windows checks TMP before TEMP. Use the same directory for the Tauri
-    # download, the observer, and the inherited NSIS setup log.
-    $partDir = if ($old -eq '0.7.11') { Split-Path -Parent $Logs['Vibe Usage'] }
+    if ($nativeInApp) {
+        $folder = Join-Path (Split-Path $Installers) 'rehearse-native-next'
+        $offer = Get-Content (Join-Path $folder 'expected.json') -Raw | ConvertFrom-Json
+        $asset = Join-Path $folder $offer.release
+        if ((Get-FileHash $asset).Hash -ne $offer.installerSha256) { throw 'rehearse-native-next installer hash mismatch' }
+        $feed = Start-Feed $asset $offer 0
+    } else {
+        $offer = $Expected
+        $feed = Start-Feed $Setup $Expected 620
+        $transferLog = Join-Path $OutDir "feed-$Version.log"
+        $size = (Get-Item $Setup).Length
+    }
+    # Windows checks TMP before TEMP. Keep the 0.7.11 .part observer and
+    # the app-launched NSIS setup log in the expected directory.
+    $partDir = if (-not $manualRetry) { Split-Path -Parent $Logs['Vibe Usage'] }
     $app = Start-UpdatingApp $partDir
     $mark = Get-LogMark 'Vibe Usage'
     Wait-UiButton $app.Id 'Vibe Usage' '发现更新'
-    $requests = Join-Path $OutDir "requests-$Version.log"
+    $requests = Join-Path $OutDir "requests-$($offer.version).log"
+    $downloadRequest = 'GET /candidate\.exe HTTP/.*" 200'
     Write-Stage "Waiting up to 30 s for GET /candidate.exe in $requests"
-    if (-not (Wait-AppLine $requests 'GET /candidate\.exe HTTP/.*" 200' 0 30)) {
+    if (-not (Wait-AppLine $requests $downloadRequest 0 30)) {
         throw "Timed out after 30 s waiting for the app's GET /candidate.exe in $requests"
     }
-    if ($old -eq '0.7.10') {
+    if ($manualRetry) {
         Wait-SlowTransfer $transferLog 0 $size 650 -Cutoff
         Wait-UiButton $app.Id 'Vibe Usage' '更新失败：下载失败' -Read
         $reg = (Get-ItemProperty "$UninstRoot\Vibe Usage").DisplayVersion
@@ -193,19 +212,24 @@ try {
         Write-Stage 'Installing the verified manual download without arguments (240 s)'
         $r = Invoke-Setup $manual
         Add-Result '手动下载后无参数运行，接管覆盖安装' ($r.Code -eq 0 -and (Any $r.Log 'update 1, relaunch 1, takeover 1'))
-    } else {
+    } elseif ($Scenario -eq 'slow-0.7.11') {
         Write-Stage "Waiting up to 45 s for the Tauri .part file in $partDir to grow (pid $($app.Id))"
         $sample = & "$PSScriptRoot/wait-part-growth.ps1" $partDir
         Add-Result "0.7.11 下载期间 $($sample.Path) 从 $($sample.First) 增至 $($sample.Last) 字节（同期目录项 $($sample.Listed) 字节）" $true
         Wait-SlowTransfer $transferLog 0 $size 660
     }
-    $newId = Wait-InstalledApp $Expected
-    $expectedRequests = if ($old -eq '0.7.10') { 2 } else { 1 }
-    Add-Result "限速服务记录 $expectedRequests 次传输" (@(Get-Content $transferLog).Count -eq $expectedRequests)
-    if ($old -eq '0.7.11') {
-        Add-Result '0.7.11 从 App 内启动原生安装包' (Any (Read-NewLog 'Vibe Usage' $mark) 'update 1, relaunch 1, takeover 0')
+    $newId = Wait-InstalledApp $offer
+    if ($nativeInApp) {
+        Add-Result "原生 $old 进程 $($app.Id) 已退出" ($app.HasExited -and $newId -ne $app.Id)
+        Add-Result '更新源只收到一次安装包下载请求' ((Count (Get-Content $requests) $downloadRequest) -eq 1)
+    } else {
+        $expectedRequests = if ($manualRetry) { 2 } else { 1 }
+        Add-Result "限速服务记录 $expectedRequests 次传输" (@(Get-Content $transferLog).Count -eq $expectedRequests)
     }
-    Assert-Installed "从 $old 升级，原生进程 $newId" 'Vibe Usage' $Version
+    if (-not $manualRetry) {
+        Add-Result "$old 从 App 内启动原生安装包" (Any (Read-NewLog 'Vibe Usage' $mark) 'update 1, relaunch 1, takeover 0')
+    }
+    Assert-Installed "从 $old 升级，原生进程 $newId" 'Vibe Usage' $offer.version -Meta $offer
     Assert-UserData $before "从 $old 升级"
 } catch {
     Write-Stage "Failed: $($_.Exception.Message)"

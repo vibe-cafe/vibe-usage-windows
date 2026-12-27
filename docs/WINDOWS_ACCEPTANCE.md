@@ -10,7 +10,7 @@ Use synthetic profiles and a local release service for this checklist. Record th
 2. Offer stable 0.8.0 and preview 0.8.2 to a 0.8.0 client. Switch back with a preview offer visible and a second check delayed. Both install actions disappear and stay absent after that response. With 0.8.2 installed, stable 0.8.0 offers nothing. Publish 0.8.4 to both fixtures and verify both clients can update.
 3. Return 404 on preview, retry after restoring it, then test stable 404. During download the channel is locked. A missing or wrong SHA-256 prevents installer launch. After failure retry or switch. External-test builds expose neither preference and send zero manifest and installer requests.
 4. With a recording proxy and a local redirect to a second host, verify each manifest and installer hop under manual proxy, explicit PAC (proxy and direct), proxy environment variables, bypass, live changes and proxy failure. Check destinations, counts, absence of account headers and cookies, and firewall logs. Recheck with a real Windows proxy and TUN.
-5. Run the 0.7.10 and 0.7.11 slow upgrade rehearsals. Check the installer digest, relaunch, sign-in and autostart. Withdraw a broken native release from both test feeds and publish the previous good native build with a higher version. Verify both channels offer it to affected clients.
+5. Run `Release → rehearsal`: the 0.7.10 and 0.7.11 slow upgrades, and the native app updating itself to the next patch (`native-in-app`). Check the installer digest, relaunch, sign-in and autostart. Withdraw a broken native release from both test feeds and publish the previous good native build with a higher version. Verify both channels offer it to affected clients.
 
 ## Accepted evidence and preserved failures
 

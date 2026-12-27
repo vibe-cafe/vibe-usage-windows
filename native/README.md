@@ -103,7 +103,7 @@ DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_CLI_HOME="$(pwd)/.display-c
 
 **退出码**：0 成功；1 用户取消；10 系统不支持（什么都没改）；11 文件被占用（什么都没改）；12 换入中途失败（再运行一次补全）；13 解压失败或不完整（什么都没改）；15 磁盘空间不够（解压前就查，什么都没改）；14 已有安装程序在运行。卸载 3010：有文件要重启后才删得掉（沿用 Tauri 卸载钩子）。每次运行追加日志到 `%TEMP%\VibeUsage-Setup.log`（外测版 `VibeUsage-Test-Setup.log`），只记版本、模式、路径和结束了哪些进程，超过 1 MB 从头写。
 
-升级演练覆盖从 0.7.10 和 0.7.11 升级到原生候选包，见 [Windows 一键更新](../docs/WINDOWS_UPDATE.md)。发布与撤回见 [Windows 发版说明](../docs/RELEASING.md)。
+[升级演练](../docs/WINDOWS_UPDATE.md#升级演练)覆盖从 0.7.10 和 0.7.11 限速升级到原生候选包，以及原生版在 App 内升级到下一补丁版本。发布与撤回见 [Windows 发版说明](../docs/RELEASING.md)。
 
 **签名范围**（SignPath 年度额度已用完，当前发布不签名）：要签的是我们自己的文件——`vibe-usage-app.exe`、`vibe-usage-app.dll`、`VibeUsage.Backend.dll`、`VibeUsage.Display.dll`、`vibe_ffi.dll`，以及卸载程序（makensis 的 `!uninstfinalize`）和安装包（`!finalize` 或打包后签）。`node.exe`（OpenJS 已签）和 Windows App SDK、.NET 运行库（微软已签）不重签。
 
