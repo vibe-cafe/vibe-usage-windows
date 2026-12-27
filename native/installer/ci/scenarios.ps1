@@ -18,7 +18,7 @@ param(
     [Parameter(Mandatory = $true)][string]$OutDir
 )
 
-$rehearsal = $Scenario -in 'slow-0.7.10', 'slow-0.7.11'
+$rehearsal = $Scenario -in 'slow-0.7.10', 'slow-0.7.11', 'native-in-app'
 if ($rehearsal -and $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Run the upgrade rehearsal on a disposable GitHub-hosted Windows runner.'
 }
@@ -379,7 +379,7 @@ function Get-InstallFingerprint([string]$Product, [switch]$SkipStaging) {
     return "$($reg.DisplayVersion)|$($files -join ';')"
 }
 
-function Assert-Installed([string]$Label, [string]$Product, [string]$Ver, [string[]]$ExtraFiles = @()) {
+function Assert-Installed([string]$Label, [string]$Product, [string]$Ver, [string[]]$ExtraFiles = @(), $Meta = $Expected) {
     $dir = if ($Product -eq 'Vibe Usage') { $Rel } else { $Tst }
     $reg = Get-ItemProperty "$UninstRoot\$Product" -ErrorAction SilentlyContinue
     Add-Result "$Label：登记版本 $Ver（实际 $($reg.DisplayVersion)）" ($reg.DisplayVersion -eq $Ver)
@@ -388,7 +388,7 @@ function Assert-Installed([string]$Label, [string]$Product, [string]$Ver, [strin
         $reg.NoModify -eq 1 -and $reg.NoRepair -eq 1 -and $reg.EstimatedSize -gt 0
     Add-Result "$Label：卸载登记和 Tauri 版格式一致、指向 $dir" $regOk
     Add-Result "$Label：HKCU\Software\vibecafe\$Product 记安装目录" ((Get-ItemProperty "HKCU:\Software\vibecafe\$Product" -ErrorAction SilentlyContinue).'(default)' -eq $dir)
-    $want = @($Expected.files) + $ExtraFiles
+    $want = @($Meta.files) + $ExtraFiles
     $have = Get-RelFiles $dir
     $missing = @($want + 'install-manifest.txt', 'uninstall.exe' | Where-Object { $have -notcontains $_ })
     $stray = @($have | Where-Object { ($want + 'install-manifest.txt', 'uninstall.exe') -notcontains $_ })
@@ -399,8 +399,8 @@ function Assert-Installed([string]$Label, [string]$Product, [string]$Ver, [strin
     $exe = (Get-FileHash (Join-Path $dir 'vibe-usage-app.exe') -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
     $ffi = (Get-FileHash (Join-Path $dir 'vibe_ffi.dll') -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash
     $isTest = $Product -eq 'Vibe Usage Test'
-    $wantExe = if ($isTest) { $Expected.testExeSha256 } else { $Expected.exeSha256 }
-    $wantFfi = if ($isTest) { $Expected.testFfiSha256 } else { $Expected.ffiSha256 }
+    $wantExe = if ($isTest) { $Meta.testExeSha256 } else { $Meta.exeSha256 }
+    $wantFfi = if ($isTest) { $Meta.testFfiSha256 } else { $Meta.ffiSha256 }
     Add-Result "$Label：主程序和后端 DLL 与本身份的构建一致" ($exe -eq $wantExe -and $ffi -eq $wantFfi)
     Add-Result "$Label：没有留下暂存目录" (-not (Test-Path (Join-Path $dir '.install-staging')))
 }

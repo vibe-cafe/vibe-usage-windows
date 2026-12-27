@@ -19,7 +19,7 @@
 
 ### 发布前
 
-手动运行 `Release → native-candidate` 生成真机候选包，核对双击、带 `/P /UPDATE /R` 运行（App 内升级就是这样启动安装包的）、SmartScreen、重开和数据保留。运行 `rehearsal` 核对从 0.7.10、0.7.11 的[限速升级](WINDOWS_UPDATE.md#候选包)。两种手动运行只生成 Actions 附件。确认常规 CI、原生应用和安装器场景通过后，核对待发提交、版本、标签和说明。标签必须是 `v` 或 `preview-` 加 `VibeUsage.App.csproj` 的 `Version`，并和 `WindowsReleaseType` 对得上，否则工作流在构建前失败。每次推标签都需 Hogan 当次同意。
+手动运行 `Release → native-candidate` 生成真机候选包，核对双击、带 `/P /UPDATE /R` 运行（App 内升级就是这样启动安装包的）、SmartScreen、重开和数据保留。运行 `rehearsal` 做[升级演练](WINDOWS_UPDATE.md#升级演练)，核对从 0.7.10、0.7.11 限速升级到原生版，以及原生版在 App 内升级到下一补丁版本。两种手动运行只生成 Actions 附件。确认常规 CI、原生应用和安装器场景通过后，核对待发提交、版本、标签和说明。标签必须是 `v` 或 `preview-` 加 `VibeUsage.App.csproj` 的 `Version`，并和 `WindowsReleaseType` 对得上，否则工作流在构建前失败。每次推标签都需 Hogan 当次同意。
 
 ### 公测与中断重跑
 
