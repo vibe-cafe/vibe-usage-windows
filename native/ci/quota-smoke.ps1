@@ -389,12 +389,13 @@ Pump 300
 $before = Elements $proc.Id
 $n88 = Percents $before '88%'
 # 「更新数据」: the sync and a full quota read, done when the sync line says 「刚刚」, Codex reads 93% and
-# 「刷新额度」 takes clicks again.
+# 「刷新额度」 takes clicks again. The row's name changes before its new texts are laid out: wait for them too.
 Invoke-Named $proc.Id '更新数据'
 $synced = Wait-Ui $proc.Id { param($ui)
     $row = FindButton $ui '^Codex，'
     $refresh = FindButton $ui '^刷新额度$'
     [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '上次同步 刚刚' }) -and $row -and $row.Name -match '5h 已用 93%' -and
+    (Percents $ui '93%') -ge $n88 -and
     $refresh -and $refresh.Enabled -and -not $refresh.Status -and [bool]($ui | Where-Object { $_.Focused -and $_.Name -eq '更新数据' }) }
 $updateLines = @(Read-LogUntil { param($l) (Any $l 'sync: success') -and (Any $l 'quotas: refreshing=False') })
 $focusSynced = $synced | Where-Object { $_.Focused } | Select-Object -First 1
