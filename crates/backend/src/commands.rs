@@ -225,18 +225,11 @@ pub async fn set_quota_product_selected(
         let _ = app.emit("rate-limits-updated", &cached);
         return Ok(cached.snapshots);
     }
-    Ok(rate_limits::after_settings_change(&app, Some(provider)).await)
+    Ok(rate_limits::after_enabling(&app, provider).await)
 }
 
 pub fn get_zcode_credential_status() -> Result<zcode_credentials::ZCodeCredentialStatus, String> {
     zcode_credentials::status()
-}
-
-/// A changed region or key reads every card again, or ZCode's alone while no
-/// panel shows the others (「显示订阅配额」 off).
-pub(crate) async fn after_zcode_change(app: &Backend) -> Vec<ProviderRateLimit> {
-    let shown = app.ctx().settings.lock().unwrap().show_quota_section;
-    rate_limits::after_settings_change(app, (!shown).then_some(RateLimitProvider::ZCode)).await
 }
 
 pub async fn set_zcode_quota_region(
@@ -275,7 +268,7 @@ pub async fn set_zcode_quota_region(
         }
         publish_settings(&app);
     }
-    Ok(after_zcode_change(&app).await)
+    Ok(rate_limits::after_zcode_change(&app))
 }
 
 pub async fn set_zcode_api_key(
@@ -317,7 +310,7 @@ pub async fn set_zcode_api_key(
         }
         publish_settings(&app);
     }
-    Ok(after_zcode_change(&app).await)
+    Ok(rate_limits::after_zcode_change(&app))
 }
 
 // -- Cursor sign-in (`services::cursor_login`) ------------------------------------

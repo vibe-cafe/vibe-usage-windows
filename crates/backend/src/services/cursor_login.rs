@@ -25,6 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use crate::Backend;
+use vibe_core::RateLimitProvider::Cursor;
 
 const TARGET: &str = "ai.vibecafe.vibe-usage.windows/cursor/login";
 /// One entry holds 2560 bytes. A sign-in is two JWTs plus a few fields,
@@ -385,14 +386,29 @@ fn emit_status(app: &Backend) {
     let _ = app.emit(EVENT, status(app));
 }
 
-/// The sign-in changed: the Cursor card is read again (with the new state),
-/// and both windows hear of it. Other vendors' cards are not: a background
-/// sync can find the sign-in expired while the panel is closed.
+/// The user signed in or out: the numbers of the old sign-in go at once, both
+/// windows hear of it, and the Cursor card alone is read again.
 pub(crate) fn after_change(app: &Backend, current: LoginStatus) {
+    drop_card(app, current);
+    app.refresh_quotas_after_change(Some(Cursor));
+}
+
+/// Cursor ended the sign-in. A quota read that found out (or was under way)
+/// reads the card again with the new state. A background sync does not:
+/// nobody is looking, and the next open of the panel reads it.
+pub(crate) fn after_end(app: &Backend, current: LoginStatus) {
+    let reading = super::rate_limits::pending(app, Cursor);
+    drop_card(app, current);
+    if reading {
+        app.refresh_quotas_after_change(Some(Cursor));
+    }
+}
+
+fn drop_card(app: &Backend, current: LoginStatus) {
     app.ctx().rate_limits.lock().unwrap().invalidate_cursor();
     let _ = app.emit(EVENT, current);
     let _ = app.emit(CHANGED_EVENT, ());
-    app.refresh_quotas_after_change(Some(vibe_core::RateLimitProvider::Cursor));
+    super::rate_limits::publish(app);
 }
 
 // --- What a CLI run gets ----------------------------------------------------------
@@ -570,7 +586,7 @@ fn current_after_change() -> AfterRejection {
 fn end(app: &Backend, generation: u64, map: &Map<String, Value>) {
     let login = &app.ctx().cursor_login;
     if login.write(&SystemVault, Some(generation), Some(&ended_record(email(map)))) != Write::Stale {
-        after_change(app, status(app));
+        after_end(app, status(app));
     }
 }
 

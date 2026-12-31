@@ -211,7 +211,6 @@ pub struct RateLimitCache {
     pub refresh_scope: Option<RateLimitProvider>,
     pub refreshing_providers: Vec<RateLimitProvider>,
     pub active_group: Vec<RateLimitProvider>,
-    pub completed_forced_reads: u64,
     pub snapshots: HashMap<RateLimitProvider, (ProviderRateLimit, Instant)>,
     last_claude_models: Option<LiveModelHistory>,
     claude_generation: u64,

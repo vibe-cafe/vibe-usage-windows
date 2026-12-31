@@ -834,13 +834,7 @@ async fn only_a_user_refresh_can_bypass_claudes_wait() {
     assert!(!manual(), "the panel opened");
     commands::get_rate_limits(f.app.clone(), true, None).await;
     assert!(manual());
-
-    // The shared entry after changing ZCode's region, saving or clearing its
-    // key. Even fresh cards are read again, without asking Claude Code early.
     f.net.take();
-    rate_limits::after_settings_change(&f.app, None).await;
-    assert_eq!(f.net.take(), [Call::Quotas(vec![ClaudeCode]), Call::Quotas(vec![Grok])]);
-    assert!(!manual(), "ZCode settings changed");
     commands::refresh_quota(f.app.clone(), Grok).await;
     assert_eq!(f.net.take(), [Call::Quotas(vec![Grok])]);
 
@@ -1486,7 +1480,7 @@ async fn cursor_sign_in_ending_during_its_detail_read_does_not_read_another_stal
     let read = tokio::spawn(commands::refresh_quota(f.app.clone(), Cursor));
     settle().await;
     assert_eq!(f.net.take(), [Call::Quotas(vec![Cursor])]);
-    let expired = || cursor_login::after_change(&f.app, LoginStatus {
+    let expired = || cursor_login::after_end(&f.app, LoginStatus {
         state: LoginState::Expired,
         email: None,
         error: None,
@@ -1498,11 +1492,81 @@ async fn cursor_sign_in_ending_during_its_detail_read_does_not_read_another_stal
     read.await.unwrap();
     settle().await;
     assert_eq!(f.net.take(), [Call::Quotas(vec![Cursor])]);
-    // Found by a background sync, the panel closed.
-    f.advance(301).await;
+    // Found by a background sync: nobody is looking. The old numbers go, and
+    // the next open reads, within the minute as well.
     expired();
     settle().await;
+    assert!(f.net.take().is_empty());
+    let shown = f.host.quota_events.lock().unwrap().last().unwrap().clone();
+    assert_eq!(shown["snapshots"][0]["status"]["kind"], "noData");
+    assert_eq!(shown["snapshots"][1]["status"]["kind"], "ok");
+    f.advance(301).await;
+    f.open().await;
+    assert_eq!(f.net.take(), [Call::Quotas(vec![Cursor, Grok])]);
+    expired();
+    f.open().await;
     assert_eq!(f.net.take(), [Call::Quotas(vec![Cursor])]);
+}
+
+/// Antigravity can hold a round for 20 s: the numbers of an account signed out
+/// of or replaced meanwhile do not stay on the panel, nor Settings waiting,
+/// until it is done. Then only the changed product is read again.
+#[tokio::test(start_paused = true)]
+async fn an_account_changed_during_a_round_clears_its_card_at_once() {
+    use RateLimitProvider::{Antigravity, ZCode};
+    let f = Fixture::new(false, false, vec![Cursor, ZCode, Antigravity]);
+    f.net.hold_quotas.store(true, Ordering::SeqCst);
+    *f.net.slow_quota.lock().unwrap() = Some(Antigravity);
+    let shown = || {
+        let event = f.host.quota_events.lock().unwrap().last().unwrap().clone();
+        assert_eq!((&event["refreshing"], &event["providers"]), (&true.into(), &serde_json::json!(["antigravity"])));
+        event["snapshots"].as_array().unwrap().iter().map(|row| row["status"]["kind"] == "ok").collect::<Vec<_>>()
+    };
+    f.open().await;
+    assert_eq!(shown(), [true, true, false]);
+    cursor_login::after_change(&f.app, LoginStatus {
+        state: LoginState::SignedOut, email: None, error: None, supported: Some(true),
+    });
+    settle().await;
+    assert_eq!(shown(), [false, true, false]);
+    f.app.ctx().rate_limits.lock().unwrap().invalidate_zcode();
+    assert!(rate_limits::after_zcode_change(&f.app)[1].five_hour.is_none());
+    settle().await;
+    assert_eq!(shown(), [false, false, false]);
+    assert_eq!(f.quota_calls(), [vec![Cursor, ZCode], vec![Antigravity]]);
+    f.net.finish_quotas.notify_one();
+    settle().await;
+    assert_eq!(f.quota_calls(), [[Cursor], [ZCode]]);
+    let done = f.host.quota_events.lock().unwrap().last().unwrap().clone();
+    assert_eq!(done["refreshing"], false);
+    assert!(done["snapshots"].as_array().unwrap().iter().all(|row| row["status"]["kind"] == "ok"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_zcode_key_reads_zcode_alone_and_again_after_a_read_with_the_old_one() {
+    use RateLimitProvider::{Codex, ZCode};
+    let f = Fixture::new(false, false, vec![Codex, Grok, ZCode]);
+    f.open().await;
+    f.advance(301).await;
+    f.net.take();
+    let change = || {
+        f.app.ctx().rate_limits.lock().unwrap().invalidate_zcode();
+        rate_limits::after_zcode_change(&f.app);
+    };
+    change();
+    settle().await;
+    assert_eq!(f.quota_calls(), [[ZCode]]);
+    // Once more while that key is being read: its answer is dropped.
+    f.net.hold_quotas.store(true, Ordering::SeqCst);
+    change();
+    settle().await;
+    assert_eq!(f.quota_calls(), [[ZCode]]);
+    change();
+    f.net.hold_quotas.store(false, Ordering::SeqCst);
+    f.net.finish_quotas.notify_one();
+    settle().await;
+    assert_eq!(f.quota_calls(), [[ZCode]]);
+    assert!(f.app.ctx().rate_limits.lock().unwrap().snapshots.contains_key(&ZCode));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1583,9 +1647,9 @@ async fn hidden_quotas_are_not_read_until_they_are_shown_and_the_panel_opens() {
     assert!(f.quota_calls().is_empty());
     assert_eq!(kinds(), ["noData"; 4]);
 
-    // ZCode's region or key: its own card, not every card as on the panel.
     f.app.ctx().rate_limits.lock().unwrap().invalidate_zcode();
-    commands::after_zcode_change(&f.app).await;
+    rate_limits::after_zcode_change(&f.app);
+    settle().await;
     assert_eq!(f.quota_calls(), [[ZCode]]);
 
     commands::set_quota_product_selected(f.app.clone(), ZCode, false).await.unwrap();

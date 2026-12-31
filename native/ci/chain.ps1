@@ -328,8 +328,10 @@ try {
     do {
         $codexTunnel = @(Read-Jsonl $proxyLog $openedAt | Where-Object { $_.process -eq 'vibe-usage-app.exe' -and $_.host -eq 'chatgpt.com' -and $_.verdict -eq 'tunnel-to-local-https' })
         $codexReads = @(Read-Jsonl $httpsLog $openedAt | Where-Object { $_.sni -eq 'chatgpt.com' -and $_.path -like '/backend-api/*' })
-        if (!$codexReads.Count) { Pump 250 }
-    } while (!$codexReads.Count -and (Get-Date) -lt $deadline)
+        # The two logs are written by two processes: wait for both.
+        $logged = $codexTunnel.Count -gt 0 -and $codexReads.Count -gt 0
+        if (!$logged) { Pump 250 }
+    } while (!$logged -and (Get-Date) -lt $deadline)
     Add-Result "T2 打开面板才读额度，带厂商账号的 Codex 请求走代理：主程序 CONNECT chatgpt.com $($codexTunnel.Count) 次，额度端点收到 $($codexReads.Count) 次，都经代理进程、带认证头和账号头" ($codexTunnel.Count -gt 0 -and $codexReads.Count -gt 0 -and @($codexReads | Where-Object { $_.process -notmatch '^python' -or -not $_.authorization -or -not $_.account }).Count -eq 0)
     Add-Result 'P1a 近期消耗显示假服务返回的活跃时长（37 分钟写 0.6h）' ('0.6 h' -cin $texts)
     $readsOnOpen = @(Read-Jsonl $fakeLog $openedAt)
@@ -369,6 +371,8 @@ try {
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot/uia-invoke.ps1" -ProcessId $app.Id -WindowName 'Vibe Usage' -Name '24H' | Out-Null
     Pump 61000
     New-LogLines | Out-Null
+    $codexLater = @(Read-Jsonl $httpsLog $reopenedAt | Where-Object { $_.sni -eq 'chatgpt.com' })
+    Add-Result "P1f 重开后面板一直开着一分多钟，额度仍没有重读（$($codexLater.Count) 次，应为 0）" ($codexLater.Count -eq 0)
     New-Item -ItemType File -Path $holdThirty -Force | Out-Null
     $refreshAt = Get-Date
     try {

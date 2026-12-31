@@ -13,7 +13,7 @@ public enum DemoQuotas
     CursorLoading, CursorReadFailed, ClaudeLoginExpired, CursorNotEntitled, ClaudeStale, Dots,
     CursorSignIn, CursorSignInExpired, CodexPausedKept, CodexPausedEmpty, ClaudePolicy, ClaudePolicyKept,
     ClaudeNonSubscription, CodexExhaustedNoWindow, GrokExpired, ClaudeWeeklyFable, ClaudePro, AgyCrowded,
-    CursorBreakdown, KimiIncompatible, FoldedWeekly, ClaudeWeeklyModels, ClaudeCacheReset,
+    AgyNoAnswer, CursorBreakdown, KimiIncompatible, FoldedWeekly, ClaudeWeeklyModels, ClaudeCacheReset,
     /// <summary>Nothing read yet: every snapshot without a time (the start-up wait for the proxy).</summary>
     NeverRead,
     /// <summary>
@@ -104,6 +104,10 @@ public static partial class DemoScenes
             new("48", "指着 Cursor：额度拆分") { Quotas = DemoQuotas.CursorBreakdown, HoveredRow = Provider.Cursor, HoveredBadge = Provider.Cursor },
             new("49", "收起时指着其余 2 个：都只有 7d") { Subscriptions = ["claudeCode", "codex", "antigravity", "cursor", "grok"], Quotas = DemoQuotas.FoldedWeekly, HoveredBadge = Provider.Cursor },
             new("50", "8 个订阅收起时指着其余 5 个") { Subscriptions = eight, HoveredBadge = Provider.KimiCode },
+            // Numbers of two hours ago after a read that gave none (Mac 74, 75).
+            new("74", "Antigravity 没有返回额度：指着看旧数字多久前") { Subscriptions = ["claudeCode", "codex", "antigravity", "cursor"], Quotas = DemoQuotas.AgyNoAnswer, HoveredBadge = Provider.Antigravity },
+            new("75", "Antigravity 没有返回额度：显示两小时前的数字，灰色角标") { Subscriptions = ["claudeCode", "codex", "antigravity", "cursor"], Quotas = DemoQuotas.AgyNoAnswer },
+            new("win-old-numbers-fold", "收起的 Antigravity 是两小时前的数字：指着其余 2 个") { Subscriptions = ["claudeCode", "codex", "cursor", "antigravity", "grok"], Quotas = DemoQuotas.AgyNoAnswer, HoveredBadge = Provider.Antigravity },
 
             // Windows states without a Mac scene of their own.
             new("win-remaining", "剩余模式：同一份额度写剩余") { QuotaDisplayMode = "remaining", HoveredBadge = Provider.Codex },
@@ -258,7 +262,7 @@ public sealed class DemoReadings(DateTimeOffset now)
     /// <summary>
     /// The design's reading of <paramref name="provider"/> from a saved source,
     /// after a live read that timed out or none (Mac <c>savedReading</c>).
-    /// Claude Desktop's record carries the time it was written (the Windows line under the source).
+    /// Claude Desktop's record carries the time it was written, an hour ago.
     /// <paramref name="paused"/>: the code of the pause that kept these numbers instead.
     /// </summary>
     public JsonObject Saved(string provider, string source, bool timedOut, string? paused = null)
@@ -528,6 +532,15 @@ public sealed class DemoReadings(DateTimeOffset now)
                 Set(Snapshot("claudeCode", Window(99, 5, 88), Window(39, 168, 21), "Max"));
                 Set(Snapshot("antigravity", new JsonObject { ["utilization"] = 0 }, Window(100, 168, 91)));
                 break;
+            case DemoQuotas.AgyNoAnswer:
+            {
+                var agy = Snapshot("antigravity", Window(83, 5, 70), Window(92, 168, 88));
+                agy["source"] = "cache";
+                agy["liveFailure"] = new JsonObject { ["code"] = "programNoAnswer" };
+                agy["dataAsOf"] = Now - 2.1 * Hour;
+                Set(agy);
+                break;
+            }
             case DemoQuotas.CursorBreakdown:
             {
                 var cursor = Bare("cursor");

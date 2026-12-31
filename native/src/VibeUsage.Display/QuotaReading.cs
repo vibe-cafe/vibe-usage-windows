@@ -125,32 +125,38 @@ internal sealed record QuotaReading(ReadState State, string? Title = null, strin
         s.Status == QuotaStatus.Ok && s.Source != QuotaSource.DesktopRecord ? s.SourceLabel : null;
 
     /// <summary>
-    /// The new panel popover's source line (Mac <c>sourceNote(inPopover: true)</c>):
-    /// kept numbers name their source even without a failure (「来源：缓存」);
-    /// a pause is already the popover's first line, so its reason is not
-    /// repeated. Claude Desktop's record without a failure is named by the
-    /// caller. A different Claude account and an old reading both matter.
+    /// The new panel popover's source line (Mac <c>sourceNote(popoverNow:)</c>):
+    /// numbers not from the read just made say how old they are, also without
+    /// a failure. An earlier read of our own says when it was (「2 小时前读取」),
+    /// any other source keeps its name before the age; without a time, the
+    /// name alone. A pause is already the popover's first line, so its reason
+    /// is not repeated. Another Claude account is named in front.
     /// </summary>
-    internal static string? PopoverSourceNote(QuotaSnapshot s)
+    internal static string? PopoverSourceNote(QuotaSnapshot s, DateTimeOffset now)
     {
         if (s.Status != QuotaStatus.Ok) return null;
         var account = Account(s);
-        if (s.LiveFailure == null && account == null && s.Source is null or QuotaSource.Live or QuotaSource.DesktopRecord) return null;
+        if (s.LiveFailure == null && account == null && s.Source is null or QuotaSource.Live) return null;
         bool paused = s.LiveFailure is Failure.ClaudeBlockedByPolicy or Failure.ProxyUnsupported or Failure.ProxyUnresolved
             or Failure.ProxyNotDetected or Failure.EgressUnconfirmed or Failure.EgressRegionUnsupported;
         var reason = paused ? null : FailureText(s);
+        var age = s.DataAsOf is { } at ? QuotaFormat.Ago(at, now) : null;
+        bool ownRead = s.Source == QuotaSource.Cache || s.Source == QuotaSource.Live && s.LiveFailure != null;
         var label = s.Source switch
         {
-            QuotaSource.Live when s.LiveFailure != null => "上次实时读取",
+            _ when ownRead && age != null => age + "读取",
+            QuotaSource.Live when ownRead => "上次实时读取",
             QuotaSource.Cache => "缓存",
             QuotaSource.DesktopRecord => "Claude 桌面端记录",
             QuotaSource.LocalLog => "本地日志",
             _ => null
         };
+        if (label != null && !ownRead && age != null) label += " · " + age;
         if (account != null)
             label = s.Provider == Provider.ClaudeCode && label != null ? $"{account} · {label}" : account;
         if (label == null) return reason;
-        return reason == null ? $"来源：{label}" : $"来源：{label} · {reason}";
+        if (account != null || !ownRead || age == null) label = "来源：" + label;
+        return reason == null ? label : $"{label} · {reason}";
     }
 
     internal static string? FailureText(QuotaSnapshot s) => s.LiveFailure switch

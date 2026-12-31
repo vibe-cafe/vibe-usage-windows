@@ -1,4 +1,3 @@
-using System.Globalization;
 using static VibeUsage.Display.Tests.QuotaPanelDisplayTests;
 
 namespace VibeUsage.Display.Tests;
@@ -16,39 +15,18 @@ public class WindowsDisplayTests
         Assert.Equal(text, c.DetailTitle);
         Assert.Equal(("读取失败", (string?)null), (c.EmptyRowMessage, c.RecoveryLabel));
         Assert.Empty(c.Rows);
-        Assert.Null(c.RecordTime);
-    }
-
-    [Fact]
-    public void desktopRecordShowsTheProductionTimeInTheViewersZone()
-    {
-        var s = new QuotaSnapshot(Provider.ClaudeCode)
-        {
-            FiveHour = new(50),
-            DataAsOf = Now.AddHours(-1),
-            FetchedAt = Now,
-            Source = QuotaSource.DesktopRecord,
-            SourceLabel = "Claude 桌面历史额度 · 非实时 · 非本机独占用量"
-        };
-        var c = Card(s);
-        var zone = TimeZoneInfo.FindSystemTimeZoneById("Asia/Singapore");
-        var culture = CultureInfo.GetCultureInfo("zh-CN");
-        Assert.Equal("记录时间 " + TimeZoneInfo.ConvertTime(Now.AddHours(-1), zone).ToString("G", culture), c.RecordTimeText(zone, culture));
-        Assert.Equal("来源：Claude 桌面端记录", c.SourceNote);
-        Assert.Equal(c.SourceNote, Card(s with { SourceLabel = null }).SourceNote);
-        Assert.Null(Card(s with { Source = QuotaSource.Cache }).RecordTimeText(zone, culture));
-        Assert.Null(Card(s with { DataAsOf = null }).RecordTime);
+        Assert.Null(c.SourceNote);
     }
 
     /// <summary>
-    /// The new panel names the record in the Mac's words, the classic card in the record's own. Standing in
-    /// for a live read that gave nothing, both cards say why, and keep the record's time.
+    /// The new panel names the record and its age in the Mac's words, the classic card in the record's own.
+    /// Standing in for a live read that gave nothing, both cards say why.
     /// </summary>
     [Theory]
-    [InlineData(null, "来源：Claude 桌面端记录", null)]
-    [InlineData(Failure.ClaudeTimedOut, "来源：Claude 桌面端记录 · 读取超时", "来源：Claude 桌面端记录 · 读取超时")]
+    [InlineData(null, "来源：Claude 桌面端记录 · 1 小时前", null)]
+    [InlineData(Failure.ClaudeTimedOut, "来源：Claude 桌面端记录 · 1 小时前 · 读取超时", "来源：Claude 桌面端记录 · 读取超时")]
     // A pause is the popover's first line already.
-    [InlineData(Failure.EgressRegionUnsupported, "来源：Claude 桌面端记录", "来源：Claude 桌面端记录 · 网络出口在中国大陆，已暂停读取")]
+    [InlineData(Failure.EgressRegionUnsupported, "来源：Claude 桌面端记录 · 1 小时前", "来源：Claude 桌面端记录 · 网络出口在中国大陆，已暂停读取")]
     public void desktopRecordBehindAFailedReadSaysWhy(Failure? failure, string popover, string? classic)
     {
         var s = new QuotaSnapshot(Provider.ClaudeCode)
@@ -61,10 +39,16 @@ public class WindowsDisplayTests
             EgressRegion = "CN"
         };
         var c = Card(s);
-        Assert.Equal((popover, s.DataAsOf), (c.SourceNote, c.RecordTime));
+        Assert.Equal(popover, c.SourceNote);
+        Assert.Equal(popover, Card(s with { SourceLabel = null }).SourceNote);
         Assert.Equal((classic ?? s.SourceLabel, (string?)null), (ClassicQuota.Source(s), ClassicQuota.AccountNote(s)));
         Assert.Equal(["5h", "7d"], c.RowWindows.Select(m => m.Label));
-        Assert.Equal(failure == Failure.EgressRegionUnsupported ? QuotaAttention.Paused : null, c.TileAttention);
+        Assert.Equal(failure switch
+        {
+            null => null,
+            Failure.EgressRegionUnsupported => QuotaAttention.Paused,
+            _ => (QuotaAttention?)QuotaAttention.Stale,
+        }, c.TileAttention);
         // Without numbers the classic card keeps the record's own line beside its reason.
         var unusable = s with { Status = QuotaStatus.NoData, LiveFailure = Failure.DesktopRecordStale };
         Assert.Equal(s.SourceLabel, ClassicQuota.Source(unusable));
@@ -77,7 +61,7 @@ public class WindowsDisplayTests
         var s = new QuotaSnapshot(Provider.ClaudeCode) { FiveHour = new(64), Source = QuotaSource.Live, SourceLabel = "Claude Code 登录的账号" };
         Assert.Equal("来源：Claude Code 登录的账号", Card(s).SourceNote);
         Assert.Equal(((string?)null, "来源：Claude Code 登录的账号"), (ClassicQuota.Source(s), ClassicQuota.AccountNote(s)));
-        Assert.Null(Card(s).RecordTime);
+        Assert.Equal("来源：Claude Code 登录的账号", Card(s with { DataAsOf = Now }).SourceNote);
 
         // Kept after a read that failed, or was paused; from the live read or from Claude Code's cache.
         foreach (var source in new[] { QuotaSource.Live, QuotaSource.Cache })
@@ -86,6 +70,7 @@ public class WindowsDisplayTests
             var origin = source == QuotaSource.Live ? "上次实时读取" : "缓存";
             Assert.Equal($"来源：Claude Code 登录的账号 · {origin} · 读取超时", Card(kept).SourceNote);
             Assert.Equal($"来源：Claude Code 登录的账号 · {origin}", Card(kept with { LiveFailure = Failure.EgressUnconfirmed }).SourceNote);
+            Assert.Equal("来源：Claude Code 登录的账号 · 3 小时前读取 · 读取超时", Card(kept with { DataAsOf = Now.AddHours(-3) }).SourceNote);
             Assert.Equal(source == QuotaSource.Live ? "来源：上次实时读取 · 读取超时" : "来源：缓存 · 读取超时", ClassicQuota.Source(kept));
         }
 
@@ -97,25 +82,30 @@ public class WindowsDisplayTests
     public void foldedSourcesFollowOnlyClaudesVisibleNumbersAndDoNotRepeatPauses()
     {
         var zone = TimeZoneInfo.Utc;
-        var culture = CultureInfo.InvariantCulture;
         var claude = new QuotaSnapshot(Provider.ClaudeCode)
         {
             FiveHour = new(64), Source = QuotaSource.Cache, SourceLabel = "Claude Code 登录的账号",
             LiveFailure = Failure.ClaudeTimedOut
         };
-        QuotaPopoverItem? Source(QuotaSnapshot s) => Card(s).FoldSource(zone, culture);
-        Assert.Equal(new QuotaPopoverItem("来源：Claude Code 登录的账号 · 缓存 · 读取超时", null), Source(claude));
-        Assert.Equal(new QuotaPopoverItem("来源：缓存 · 读取超时", null), Source(claude with { SourceLabel = null }));
+        string? Source(QuotaSnapshot s) => Card(s).FoldSource;
+        Assert.Equal("来源：Claude Code 登录的账号 · 缓存 · 读取超时", Source(claude));
+        Assert.Equal("来源：缓存 · 读取超时", Source(claude with { SourceLabel = null }));
         Assert.Null(Source(claude with { SourceLabel = null, Source = QuotaSource.Live, LiveFailure = null }));
         Assert.Null(Source(claude with { FiveHour = new(64, Now.AddMinutes(-1)) }));
         Assert.Null(Source(claude with { Status = QuotaStatus.NoData }));
         Assert.Null(Source(new(Provider.Grok) { SevenDay = new(14), Source = QuotaSource.Cache, LiveFailure = Failure.CliTimedOut }));
 
-        var desktop = claude with { Source = QuotaSource.DesktopRecord, SourceLabel = null, DataAsOf = Now.AddHours(-1) };
-        var time = "记录时间 " + desktop.DataAsOf.Value.ToString("G", culture);
-        Assert.Equal(new QuotaPopoverItem("来源：Claude 桌面端记录 · 读取超时", time), Source(desktop));
-        var paused = Card(desktop with { LiveFailure = Failure.EgressUnconfirmed });
-        Assert.Equal(new QuotaPopoverItem("来源：Claude 桌面端记录", time), paused.FoldSource(zone, culture));
+        var desktop = claude with { Source = QuotaSource.DesktopRecord, SourceLabel = null, DataAsOf = Now.AddMinutes(-12) };
+        Assert.Equal("来源：Claude 桌面端记录 · 12 分钟前 · 读取超时", Source(desktop));
+        // Old enough for the badge: said once, among the alerts, unless an allowance takes that place.
+        var old = desktop with { DataAsOf = Now.AddHours(-1) };
+        Assert.Null(Source(old));
+        Assert.Equal(new QuotaPopoverItem("Claude", "来源：Claude 桌面端记录 · 1 小时前 · 读取超时"), Assert.Single(Card(old).PopoverAlerts(zone, named: true)));
+        var fast = old with { FiveHour = new(95) };
+        Assert.Equal("来源：Claude 桌面端记录 · 1 小时前 · 读取超时", Source(fast));
+        Assert.Equal("Claude 5h 额度快用完了", Assert.Single(Card(fast).PopoverAlerts(zone, named: true)).Title);
+        var paused = Card(old with { LiveFailure = Failure.EgressUnconfirmed });
+        Assert.Equal("来源：Claude 桌面端记录 · 1 小时前", paused.FoldSource);
         Assert.Equal("Claude 无法确认网络出口，已暂停读取", Assert.Single(paused.PopoverAlerts(zone, named: true)).Title);
     }
 

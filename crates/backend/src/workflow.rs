@@ -172,7 +172,7 @@ impl Backend {
     pub(crate) fn refresh_quotas_after_change(&self, scope: Option<RateLimitProvider>) {
         let app = self.clone();
         self.spawn(async move {
-            rate_limits::read_after_change(&app, false, scope).await;
+            rate_limits::read_after_change(&app, scope).await;
         });
     }
 

@@ -41,6 +41,11 @@ fn shown_providers(settings: &AppSettings) -> Vec<RateLimitProvider> {
     if settings.show_quota_section { selected_providers(settings) } else { Vec::new() }
 }
 
+/// Tells the host the cards as they stand, without waiting for a read.
+pub(crate) fn publish(app: &Backend) {
+    let _ = app.emit("rate-limits-updated", cached_rate_limits(app));
+}
+
 /// Forgets every reading. With 「显示订阅配额」 off no read follows that could
 /// correct it, so the status column in Settings must not go on naming an old
 /// failure. A round under way stops before its next product.
@@ -50,7 +55,7 @@ pub(crate) fn forget(app: &Backend) {
         cache.refreshing_providers.clear();
         cache.snapshots.clear();
     }
-    let _ = app.emit("rate-limits-updated", cached_rate_limits(app));
+    publish(app);
 }
 
 fn needs_refresh(cache: &RateLimitCache, provider: RateLimitProvider, force: bool) -> bool {
@@ -126,7 +131,7 @@ pub async fn get_rate_limits(
     if scope.is_none() && !ctx.launch_network_ready() {
         // The panel was opened before a login launch's proxy is up: its cards load until then.
         ctx.rate_limits.lock().unwrap().refreshing = true;
-        let _ = app.emit("rate-limits-updated", cached_rate_limits(app));
+        publish(app);
     }
     ctx.wait_launch_network().await;
     let refresh = if force { Refresh::Manual(retry_provider) } else { Refresh::IfDue };
@@ -137,28 +142,18 @@ pub async fn get_rate_limits(
 // read releases the lock: it may have used settings that are no longer valid.
 pub(crate) async fn read_after_change(
     app: &Backend,
-    force: bool,
     scope: Option<RateLimitProvider>,
 ) -> Vec<ProviderRateLimit> {
     let ctx = app.ctx();
     ctx.wait_launch_network().await;
-    // Only a forced read completed while we waited can satisfy another
-    // forced request. A panel read may have skipped fresh cards.
-    let requested_after = ctx.rate_limits.lock().unwrap().completed_forced_reads;
     let _refresh_guard = ctx.rate_limit_refresh.lock().await;
-    let effective_force = {
-        let cache = ctx.rate_limits.lock().unwrap();
-        force && cache.completed_forced_reads == requested_after
-    };
-    let refresh = if effective_force { Refresh::SettingsChanged } else { Refresh::IfDue };
-    read_selected(app, refresh, scope).await
+    read_selected(app, Refresh::IfDue, scope).await
 }
 
-// A settings change and a classic retry can require every card to be read
-// again. Only an explicit refresh of Claude or all cards bypasses Claude's wait.
+// A classic retry can require every card to be read again. Only an explicit
+// refresh of Claude or all cards bypasses Claude's wait.
 enum Refresh {
     IfDue,
-    SettingsChanged,
     Manual(Option<RateLimitProvider>),
 }
 
@@ -200,7 +195,7 @@ async fn read_selected(
         cache.refreshing_providers = due.clone();
         (settings.z_code_quota_region, cache.generation(), due)
     };
-    let _ = app.emit("rate-limits-updated", cached_rate_limits(app));
+    publish(app);
     use RateLimitProvider::{Antigravity, ClaudeCode, Codex};
     let mut fresh_codex = false;
     // Antigravity takes 4 to 20 s: last and in a CLI run of its own, so the
@@ -249,9 +244,6 @@ async fn read_selected(
         cache.refresh_scope = None;
         cache.refreshing_providers.clear();
         cache.active_group.clear();
-        if force && scope.is_none() {
-            cache.completed_forced_reads += 1;
-        }
     }
     let _ = app.emit("rate-limits-updated", CachedRateLimits {
         snapshots: result.clone(),
@@ -368,19 +360,25 @@ fn display_rate_limits(app: &Backend, fresh_codex: bool) -> CachedRateLimits {
     }
 }
 
-/// A newly enabled card or changed credential is read even if the panel is
-/// hidden. While startup waits for a proxy, return the current cards at once.
-pub async fn after_settings_change(
-    app: &Backend,
-    scope: Option<RateLimitProvider>,
-) -> Vec<ProviderRateLimit> {
+/// A newly enabled card is read even if the panel is hidden. While startup
+/// waits for a proxy, return the current cards at once.
+pub async fn after_enabling(app: &Backend, provider: RateLimitProvider) -> Vec<ProviderRateLimit> {
     if !app.ctx().launch_network_ready() {
-        app.refresh_quotas_after_change(scope);
+        app.refresh_quotas_after_change(Some(provider));
         return cached_rate_limits(app).snapshots;
     }
     // Turning a card off dropped its snapshot. A concurrent read after it
-    // was enabled can satisfy it; a credential/region change stays forced.
-    read_after_change(app, scope.is_none(), scope).await
+    // was enabled can satisfy it.
+    read_after_change(app, Some(provider)).await
+}
+
+/// ZCode's region or key changed: the numbers of the old one go at once, and
+/// ZCode alone is read again, after a round under way. Settings waits for
+/// neither.
+pub fn after_zcode_change(app: &Backend) -> Vec<ProviderRateLimit> {
+    publish(app);
+    app.refresh_quotas_after_change(Some(RateLimitProvider::ZCode));
+    cached_rate_limits(app).snapshots
 }
 
 #[cfg(test)]

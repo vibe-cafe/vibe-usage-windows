@@ -291,8 +291,8 @@ public class DemoSceneTests
         Assert.Equal(("已重置，等下次读取", (double?)null), (card.Rows[0].Message, card.Rows[0].Remaining));
         Assert.Null(card.Rows[1].Message);
         Assert.Equal(["7d"], card.RowWindows.Select(m => m.Label));
-        // The failed live read stays on the source line (a scene that lost liveFailure would read 「来源：缓存」).
-        Assert.Equal("来源：缓存 · 读取超时", card.SourceNote);
+        // The failed live read stays on the source line (a scene that lost liveFailure would read 「6 小时前读取」).
+        Assert.Equal("6 小时前读取 · 读取超时", card.SourceNote);
 
         // Classic (Mac QuotaRow): the cached percentage stays, without the time bar; the hover says it reset.
         var now = DemoBackend.Find(backend)!.Now;
@@ -319,22 +319,40 @@ public class DemoSceneTests
         Assert.Equal([D.Provider.Grok, D.Provider.ClaudeCode, D.Provider.OpenCodeGo], fold.Providers);
         var claude = fold.HiddenRows[1];
         Assert.Equal(["5h", "7d"], claude.RowWindows.Select(m => m.Label));
-        var sources = fold.HiddenRows.Select(row => row.FoldSource(TimeZoneInfo.Utc, System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Equal([null, new QuotaPopoverItem("来源：Claude Code 登录的账号", null), null], sources);
+        var sources = fold.HiddenRows.Select(row => row.FoldSource);
+        Assert.Equal([null, "来源：Claude Code 登录的账号", null], sources);
+    }
+
+    /// <summary>The scenes of the old numbers (Mac 74, 75), through the mapping.</summary>
+    [Fact]
+    public async Task OldNumbersAfterAFailedReadCarryTheGreyBadgeAndTheirAge()
+    {
+        foreach (var id in new[] { "74", "75" })
+        {
+            var (backend, display) = await Load(id);
+            using var _ = backend;
+            var agy = display.Overview.Rows.Single(r => r.Provider == D.Provider.Antigravity);
+            Assert.Equal((QuotaAttention.Stale, "2 小时前读取 · 没有返回额度"), (agy.TileAttention, agy.SourceNote));
+        }
+        var (folded, card) = await Load("win-old-numbers-fold");
+        using var __ = folded;
+        var fold = card.Overview.Remainder!;
+        Assert.Equal(QuotaAttention.Stale, fold.BadgeAttention);
+        Assert.Equal(new QuotaPopoverItem("Antigravity / AGY", "2 小时前读取 · 没有返回额度"), Assert.Single(fold.PopoverAlerts(TimeZoneInfo.Utc)));
     }
 
     /// <summary>The scenes of #224 carry what the backend sends, through the mapping.</summary>
     [Theory]
-    [InlineData("42", "来源：Claude 桌面端记录", null, null)]
-    [InlineData("win-desktop-timeout", "来源：Claude 桌面端记录 · 读取超时", "来源：Claude 桌面端记录 · 读取超时", null)]
-    [InlineData("win-desktop-paused", "来源：Claude 桌面端记录", "来源：Claude 桌面端记录 · 网络出口在中国大陆，已暂停读取", null)]
+    [InlineData("42", "来源：Claude 桌面端记录 · 1 小时前", null, null)]
+    [InlineData("win-desktop-timeout", "来源：Claude 桌面端记录 · 1 小时前 · 读取超时", "来源：Claude 桌面端记录 · 读取超时", null)]
+    [InlineData("win-desktop-paused", "来源：Claude 桌面端记录 · 1 小时前", "来源：Claude 桌面端记录 · 网络出口在中国大陆，已暂停读取", null)]
     [InlineData("win-claude-account", "来源：Claude Code 登录的账号", null, "来源：Claude Code 登录的账号")]
     public async Task ClaudesNumbersNameWhereTheyAreFrom(string scene, string popover, string? classic, string? hover)
     {
         var (backend, display) = await Load(scene);
         using var _ = backend;
         var card = display.Subscriptions.Single(s => s.Provider == D.Provider.ClaudeCode);
-        Assert.Equal((popover, hover == null), (card.SourceNote, card.RecordTime != null));
+        Assert.Equal(popover, card.SourceNote);
         Assert.Equal(["5h", "7d"], card.RowWindows.Select(m => m.Label));
         var raw = DisplayMapping.Quota((await backend.GetCachedRateLimitsAsync()).Snapshots.Single(q => q.Provider == B.Provider.ClaudeCode));
         Assert.Equal((classic, hover), (ClassicQuota.Source(raw), ClassicQuota.AccountNote(raw)));
@@ -641,6 +659,9 @@ public class QuotaRefreshTests
         var opening = QuotaRefresh.Opening(new([read, unread, failed], false, []))!;
         Assert.True(QuotaRefresh.Busy(opening));
         Assert.Equal([B.Provider.Grok], QuotaRefresh.Reading(opening, Enabled)!.ToArray());
+        // The scope of the last read (one product turned on in Settings) is not the open's.
+        var scoped = QuotaRefresh.Opening(new([read, unread], false, [B.Provider.Codex], B.Provider.Codex))!;
+        Assert.Equal([B.Provider.Grok], QuotaRefresh.Reading(scoped, Enabled)!.ToArray());
         // Nothing to load, or the backend already said what it reads: as it stands.
         foreach (var cache in new QuotaCache?[] { null, new([read, failed], false, []), new([unread], true, []), new([unread], true, [B.Provider.Codex]) })
             Assert.Same(cache, QuotaRefresh.Opening(cache));

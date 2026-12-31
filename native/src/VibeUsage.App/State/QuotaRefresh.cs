@@ -32,7 +32,7 @@ public static class QuotaRefresh
     {
         if (cache is not { Refreshing: false }) return cache;
         var unread = cache.Snapshots.Where(NeverRead).Select(q => q.Provider).ToArray();
-        return unread.Length == 0 ? cache : cache with { Refreshing = true, Providers = unread };
+        return unread.Length == 0 ? cache : cache with { Refreshing = true, Providers = unread, Scope = null };
     }
 
     /// <summary>The backend's row for a subscription not read since the start (the Mac has no snapshot then).</summary>
