@@ -9,24 +9,10 @@ use std::time::Duration;
 use vibe_core::statusline_hook::StatuslineHook;
 use vibe_core::{ProviderRateLimit, RateLimitLiveFailure, RateLimitProvider, RateLimitStatus};
 
+/// One rule for every product (maintainer, 2026-12-31): opening the panel reads
+/// it, unless it was read within this time, and a click on refresh always does.
+/// Nothing reads while nobody looks (`shown_providers`).
 const MAX_AGE: Duration = Duration::from_secs(60);
-/// Antigravity and Grok are re-read at most every 5 minutes, also while the
-/// window stays visible. Antigravity (maintainer, 2026-11-24,
-/// 《Antigravity额度读取-封号风险与新做法》): the CLI decides whether Google is
-/// asked at all — only after Antigravity was used, never more often than this —
-/// so calling it sooner only starts a process that answers from its record.
-/// Grok (maintainer, 2026-11-25, 《Grok主动读取-审批门方案》): every read starts
-/// the official `grok` CLI, which asks xAI with the user's own sign-in, so a
-/// window left open must not start it every minute. A forced refresh still
-/// reads both.
-const SLOW_MAX_AGE: Duration = Duration::from_secs(5 * 60);
-
-fn max_age(provider: RateLimitProvider) -> Duration {
-    match provider {
-        RateLimitProvider::Antigravity | RateLimitProvider::Grok => SLOW_MAX_AGE,
-        _ => MAX_AGE,
-    }
-}
 
 pub fn statusline_hook(app: &Backend) -> StatuslineHook {
     StatuslineHook::new(crate::services::sync_engine::node_for_statusline(app))
@@ -49,6 +35,29 @@ fn selected_providers(settings: &AppSettings) -> Vec<RateLimitProvider> {
     .collect()
 }
 
+/// What the panel's open and refresh read: nothing while 「显示订阅配额」 is
+/// off, when no panel shows a quota.
+fn shown_providers(settings: &AppSettings) -> Vec<RateLimitProvider> {
+    if settings.show_quota_section { selected_providers(settings) } else { Vec::new() }
+}
+
+/// Tells the host the cards as they stand, without waiting for a read.
+pub(crate) fn publish(app: &Backend) {
+    let _ = app.emit("rate-limits-updated", cached_rate_limits(app));
+}
+
+/// Forgets every reading. With 「显示订阅配额」 off no read follows that could
+/// correct it, so the status column in Settings must not go on naming an old
+/// failure. A round under way stops before its next product.
+pub(crate) fn forget(app: &Backend) {
+    {
+        let mut cache = app.ctx().rate_limits.lock().unwrap();
+        cache.refreshing_providers.clear();
+        cache.snapshots.clear();
+    }
+    publish(app);
+}
+
 fn needs_refresh(cache: &RateLimitCache, provider: RateLimitProvider, force: bool) -> bool {
     // A read the egress check paused is tried again at the next refresh (the
     // check keeps its own one-minute answer, so nothing extra goes out while
@@ -57,8 +66,18 @@ fn needs_refresh(cache: &RateLimitCache, provider: RateLimitProvider, force: boo
         || cache
             .snapshots
             .get(&provider)
-            .map(|(snapshot, at)| at.elapsed() > max_age(provider) || recheck_egress(snapshot))
+            .map(|(snapshot, at)| at.elapsed() > MAX_AGE || recheck_egress(snapshot))
             .unwrap_or(true)
+}
+
+/// A card on the panel has not been read within the interval.
+fn overdue(app: &Backend) -> bool {
+    let ctx = app.ctx();
+    let settings = ctx.settings.lock().unwrap();
+    let cache = ctx.rate_limits.lock().unwrap();
+    shown_providers(&settings)
+        .iter()
+        .any(|p| cache.snapshots.get(p).is_none_or(|(_, at)| at.elapsed() > MAX_AGE))
 }
 
 // A switch turned off removes the product from this round even if it is
@@ -94,17 +113,26 @@ pub async fn get_rate_limits(
     retry_provider: Option<RateLimitProvider>,
 ) -> Vec<ProviderRateLimit> {
     let ctx = app.ctx();
-    // The startup read owns the first pass after the proxy becomes ready.
-    if force && !ctx.launch_network_ready() {
-        ctx.wait_launch_network().await;
-        let _finished = ctx.rate_limit_refresh.lock().await;
+    if scope.is_none() && shown_providers(&ctx.settings.lock().unwrap()).is_empty() {
         return cached_rate_limits(app).snapshots;
     }
-    let Ok(_reading) = ctx.rate_limit_refresh.try_lock() else {
-        // Join the current read even if its start event hasn't reached the UI.
-        let _finished = ctx.rate_limit_refresh.lock().await;
-        return cached_rate_limits(app).snapshots;
+    let _reading = match ctx.rate_limit_refresh.try_lock() {
+        Ok(reading) => reading,
+        Err(_) => {
+            // Join the current read even if its start event hasn't reached the UI.
+            let reading = ctx.rate_limit_refresh.lock().await;
+            // It may have read one product only: the panel's open still owes the rest.
+            if force || !overdue(app) {
+                return cached_rate_limits(app).snapshots;
+            }
+            reading
+        }
     };
+    if scope.is_none() && !ctx.launch_network_ready() {
+        // The panel was opened before a login launch's proxy is up: its cards load until then.
+        ctx.rate_limits.lock().unwrap().refreshing = true;
+        publish(app);
+    }
     ctx.wait_launch_network().await;
     let refresh = if force { Refresh::Manual(retry_provider) } else { Refresh::IfDue };
     read_selected(app, refresh, scope).await
@@ -114,28 +142,18 @@ pub async fn get_rate_limits(
 // read releases the lock: it may have used settings that are no longer valid.
 pub(crate) async fn read_after_change(
     app: &Backend,
-    force: bool,
     scope: Option<RateLimitProvider>,
 ) -> Vec<ProviderRateLimit> {
     let ctx = app.ctx();
     ctx.wait_launch_network().await;
-    // Only a forced read completed while we waited can satisfy another
-    // forced request. A startup or panel read may have skipped fresh cards.
-    let requested_after = ctx.rate_limits.lock().unwrap().completed_forced_reads;
     let _refresh_guard = ctx.rate_limit_refresh.lock().await;
-    let effective_force = {
-        let cache = ctx.rate_limits.lock().unwrap();
-        force && cache.completed_forced_reads == requested_after
-    };
-    let refresh = if effective_force { Refresh::SettingsChanged } else { Refresh::IfDue };
-    read_selected(app, refresh, scope).await
+    read_selected(app, Refresh::IfDue, scope).await
 }
 
-// A settings change and a classic retry can require every card to be read
-// again. Only an explicit refresh of Claude or all cards bypasses Claude's wait.
+// A classic retry can require every card to be read again. Only an explicit
+// refresh of Claude or all cards bypasses Claude's wait.
 enum Refresh {
     IfDue,
-    SettingsChanged,
     Manual(Option<RateLimitProvider>),
 }
 
@@ -158,7 +176,10 @@ async fn read_selected(
     // Lock order is settings -> cache, also used by credential mutation commands.
     let (region, generation, due) = {
         let settings = ctx.settings.lock().unwrap();
-        let mut selected = selected_providers(&settings);
+        let mut selected = match scope {
+            None => shown_providers(&settings),
+            Some(_) => selected_providers(&settings),
+        };
         selected.retain(|p| scope.is_none_or(|one| one == *p));
         if scope.is_some() && selected.is_empty() {
             drop(settings);
@@ -174,11 +195,14 @@ async fn read_selected(
         cache.refreshing_providers = due.clone();
         (settings.z_code_quota_region, cache.generation(), due)
     };
-    let _ = app.emit("rate-limits-updated", cached_rate_limits(app));
-    use RateLimitProvider::{ClaudeCode, Codex};
+    publish(app);
+    use RateLimitProvider::{Antigravity, ClaudeCode, Codex};
     let mut fresh_codex = false;
-    let cli: Vec<_> = due.iter().copied().filter(|p| quota_cli::uses_cli(*p)).collect();
-    for group in [&[Codex][..], &[ClaudeCode], cli.as_slice()] {
+    // Antigravity takes 4 to 20 s: last and in a CLI run of its own, so the
+    // other products' numbers do not wait for it.
+    let (antigravity, cli): (Vec<_>, Vec<_>) =
+        due.iter().copied().filter(|p| quota_cli::uses_cli(*p)).partition(|p| *p == Antigravity);
+    for group in [&[Codex][..], &[ClaudeCode], &cli, &antigravity] {
         let requested: Vec<_> = group.iter().copied().filter(|p| pending(app, *p)).collect();
         if requested.is_empty() {
             continue;
@@ -220,9 +244,6 @@ async fn read_selected(
         cache.refresh_scope = None;
         cache.refreshing_providers.clear();
         cache.active_group.clear();
-        if force && scope.is_none() {
-            cache.completed_forced_reads += 1;
-        }
     }
     let _ = app.emit("rate-limits-updated", CachedRateLimits {
         snapshots: result.clone(),
@@ -326,7 +347,7 @@ fn display_rate_limits(app: &Backend, fresh_codex: bool) -> CachedRateLimits {
         .collect();
     CachedRateLimits {
         snapshots,
-        refreshing: cache.refreshing || !ctx.launch_network_ready(),
+        refreshing: cache.refreshing,
         // Busy with no providers means the startup proxy wait to the host.
         // If the user closed the last outstanding card, only its dispatched
         // group is finishing; the other enabled cards must not start spinning.
@@ -339,19 +360,25 @@ fn display_rate_limits(app: &Backend, fresh_codex: bool) -> CachedRateLimits {
     }
 }
 
-/// A newly enabled card or changed credential is read even if the panel is
-/// hidden. While startup waits for a proxy, return the current cards at once.
-pub async fn after_settings_change(
-    app: &Backend,
-    scope: Option<RateLimitProvider>,
-) -> Vec<ProviderRateLimit> {
+/// A newly enabled card is read even if the panel is hidden. While startup
+/// waits for a proxy, return the current cards at once.
+pub async fn after_enabling(app: &Backend, provider: RateLimitProvider) -> Vec<ProviderRateLimit> {
     if !app.ctx().launch_network_ready() {
-        app.refresh_quotas_after_change(scope);
+        app.refresh_quotas_after_change(Some(provider));
         return cached_rate_limits(app).snapshots;
     }
     // Turning a card off dropped its snapshot. A concurrent read after it
-    // was enabled can satisfy it; a credential/region change stays forced.
-    read_after_change(app, scope.is_none(), scope).await
+    // was enabled can satisfy it.
+    read_after_change(app, Some(provider)).await
+}
+
+/// ZCode's region or key changed: the numbers of the old one go at once, and
+/// ZCode alone is read again, after a round under way. Settings waits for
+/// neither.
+pub fn after_zcode_change(app: &Backend) -> Vec<ProviderRateLimit> {
+    publish(app);
+    app.refresh_quotas_after_change(Some(RateLimitProvider::ZCode));
+    cached_rate_limits(app).snapshots
 }
 
 #[cfg(test)]
@@ -413,20 +440,19 @@ mod tests {
         )));
     }
 
-    #[test]
-    fn antigravity_and_grok_are_reread_at_most_every_five_minutes() {
-        assert_eq!(
-            max_age(RateLimitProvider::Antigravity),
-            Duration::from_secs(300)
-        );
-        assert_eq!(max_age(RateLimitProvider::Grok), Duration::from_secs(300));
-        for provider in [
-            RateLimitProvider::Codex,
-            RateLimitProvider::ClaudeCode,
-            RateLimitProvider::KimiCode,
-            RateLimitProvider::ZCode,
-        ] {
-            assert_eq!(max_age(provider), Duration::from_secs(60));
+    #[tokio::test(start_paused = true)]
+    async fn every_product_is_reread_after_the_same_minute_and_a_click_does_not_wait() {
+        use RateLimitProvider::*;
+        for provider in [Codex, ClaudeCode, Cursor, KimiCode, ZCode, Grok, OpenCodeGo, Antigravity] {
+            let mut cache = RateLimitCache::default();
+            assert!(needs_refresh(&cache, provider, false), "{provider:?} was never read");
+            let row = ProviderRateLimit::empty(provider, RateLimitStatus::Ok);
+            cache.store(row, cache.generation());
+            tokio::time::advance(Duration::from_secs(60)).await;
+            assert!(!needs_refresh(&cache, provider, false), "{provider:?} within the minute");
+            assert!(needs_refresh(&cache, provider, true), "{provider:?} clicked");
+            tokio::time::advance(Duration::from_secs(1)).await;
+            assert!(needs_refresh(&cache, provider, false), "{provider:?} after it");
         }
     }
 

@@ -1,5 +1,3 @@
-using System.Globalization;
-
 namespace VibeUsage.Display;
 
 /// <summary>What a row's corner badge says (Mac <c>ModernQuotaRow.Attention</c>).</summary>
@@ -44,17 +42,22 @@ public sealed class QuotaSubscriptionDisplay
     public string? DetailTitle => Rows.Count == 0 ? StateTitle : null;
     public string? DetailReason { get; }
     public QuotaAction? Action { get; }
-    /// <summary>The popover's last line: where kept numbers came from and why.</summary>
+    /// <summary>The popover's last line: when or where kept numbers were read, and why no newer ones.</summary>
     public string? SourceNote { get; }
-    /// <summary>When Claude Desktop wrote the record the numbers come from (Windows only).</summary>
-    public DateTimeOffset? RecordTime { get; }
-    public string? RecordTimeText(TimeZoneInfo zone, CultureInfo culture) =>
-        RecordTime is { } time ? "记录时间 " + TimeZoneInfo.ConvertTime(time, zone).ToString("G", culture) : null;
+    /// <summary>
+    /// The last read did not succeed and the numbers still shown are at least 30 minutes old:
+    /// without the row's 「!」 they would look current (Mac <c>showsOldNumbers</c>).
+    /// </summary>
+    private readonly bool showsOldNumbers;
+    /// <summary>「其余 N 个」 names the row and its numbers' age among its alerts.</summary>
+    private bool FoldSaysAge => showsOldNumbers && ReadState == ReadState.Normal;
 
-    /// <summary>Under Claude's numbers in 「其余 N 个」, identify the account or saved reading just as in its own popover.</summary>
-    public QuotaPopoverItem? FoldSource(TimeZoneInfo zone, CultureInfo culture) =>
-        Provider == Provider.ClaudeCode && RowWindows.Count > 0 && !string.IsNullOrWhiteSpace(SourceNote)
-            ? new(SourceNote, RecordTimeText(zone, culture)) : null;
+    /// <summary>
+    /// Under Claude's numbers in 「其余 N 个」, identify the account or saved reading just as in its own popover,
+    /// when the alerts above do not say it already.
+    /// </summary>
+    public string? FoldSource =>
+        Provider == Provider.ClaudeCode && RowWindows.Count > 0 && !FoldSaysAge ? SourceNote : null;
 
     /// <summary>The row's name: 「OpenCode」 for OpenCode Go; the popover title keeps the full name.</summary>
     public string RowName => Provider.RowName();
@@ -130,7 +133,7 @@ public sealed class QuotaSubscriptionDisplay
     /// <summary>Numbers are on screen but the whole subscription has more to say (paused, policy): the bars dim.</summary>
     public bool KeepsStateBesideMeters => RowWindows.Count > 0 && ReadState != ReadState.Normal && !ShowsSkeleton;
 
-    /// <summary>Whether this subscription needs a look: an allowance is fast, or reading stopped with numbers kept.</summary>
+    /// <summary>Whether this subscription needs a look: an allowance is fast, reading stopped with numbers kept, or they are old.</summary>
     public QuotaAttention? Attention
     {
         get
@@ -138,7 +141,8 @@ public sealed class QuotaSubscriptionDisplay
             if (ShowsSkeleton) return null;
             if (ReadState == ReadState.Paused) return QuotaAttention.Paused;
             if (Rows.Count > 0 && ReadState != ReadState.Normal) return QuotaAttention.Stale;
-            return Tone == PaceTone.Neutral ? null : QuotaAttention.Alert;
+            if (Tone != PaceTone.Neutral) return QuotaAttention.Alert;
+            return showsOldNumbers ? QuotaAttention.Stale : null;
         }
     }
 
@@ -161,17 +165,12 @@ public sealed class QuotaSubscriptionDisplay
         Rows = s.Status == QuotaStatus.Ok && !exhausted ? QuotaPanelMeter.Rows(s, now) : [];
         DetailReason = reading.Reason;
         Action = reading.Action;
-        SourceNote = Rows.Count > 0 ? QuotaReading.PopoverSourceNote(s) : null;
-        if (Rows.Count > 0 && s.Provider == Provider.ClaudeCode && s.Source == QuotaSource.DesktopRecord)
-        {
-            RecordTime = s.DataAsOf;
-            // The Mac's words; the record's own label is the classic panel's (ClassicQuota.Source).
-            SourceNote ??= "来源：Claude 桌面端记录";
-        }
+        SourceNote = Rows.Count > 0 ? QuotaReading.PopoverSourceNote(s, now) : null;
 
         var plan = Rows.Where(m => !m.IsExtra).ToArray();
         var current = plan.Where(m => m.Remaining.HasValue).ToArray();
         Tightest = current.MinBy(m => m.Remaining);
+        showsOldNumbers = s.LiveFailure != null && Tightest != null && now - s.DataAsOf >= TimeSpan.FromMinutes(30);
         var rings = current.Where(m => m.PrimaryDuration.HasValue).OrderByDescending(m => m.PrimaryDuration).Take(2).ToArray();
         Outer = rings.FirstOrDefault();
         Inner = rings.ElementAtOrDefault(1);
@@ -210,7 +209,7 @@ public sealed class QuotaSubscriptionDisplay
             return (StateTitle ?? Comment) is { } title ? [new(prefix + title, DetailReason)] : [];
         var hot = RowWindows.Where(m => m.Tone != PaceTone.Neutral).ToList();
         if (AdditionalAlert is { } extra && !hot.Contains(extra)) hot.Add(extra);
-        return hot.Select(m =>
+        var alerts = hot.Select(m =>
         {
             string name = $"{prefix}{m.Label} 额度";
             bool usedUp = m.Remaining == 0;
@@ -224,7 +223,9 @@ public sealed class QuotaSubscriptionDisplay
             if (!usedUp && m.Prediction?.RunsOutInSeconds is double seconds) parts.Add($"预计 {QuotaFormat.Roughly(seconds)}后用完");
             if (named && QuotaFormat.ResetText(m, usedUp, zone) is { } reset) parts.Add(reset);
             return new QuotaPopoverItem(title, parts.Count == 0 ? null : string.Join("，", parts));
-        }).ToArray();
+        });
+        // A folded row has no popover of its own to say how old its numbers are: after its alerts.
+        return named && FoldSaysAge ? [.. alerts, new(Provider.DisplayName(), SourceNote)] : [.. alerts];
     }
 
     /// <summary>What Narrator reads for the row (Mac <c>ModernQuotaRow.accessibilityLabel</c>).</summary>

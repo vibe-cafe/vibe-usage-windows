@@ -16,6 +16,16 @@ public static class QuotaDisplayModes
 
 public static class QuotaFormat
 {
+    /// <summary>「刚刚」, 「26 分钟前」, 「3 小时前」, 「2 天前」 (Mac <c>Formatters.formatRelativeTime</c>).</summary>
+    public static string Ago(DateTimeOffset date, DateTimeOffset now)
+    {
+        var seconds = (now - date).TotalSeconds;
+        if (seconds < 60) return "刚刚";
+        if (seconds < 3600) return $"{(int)(seconds / 60)} 分钟前";
+        if (seconds < 86400) return $"{(int)(seconds / 3600)} 小时前";
+        return $"{(int)(seconds / 86400)} 天前";
+    }
+
     internal static int Round(double value) => (int)Math.Round(value, MidpointRounding.AwayFromZero);
 
     /// <summary>

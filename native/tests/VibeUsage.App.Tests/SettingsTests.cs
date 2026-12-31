@@ -77,6 +77,10 @@ public class SettingsRulesTests
         Assert.Null(SettingsRules.WarningSnapshot(Provider.Codex, selected, cache with { Refreshing = true, Providers = [Provider.Codex] }));
         Assert.NotNull(SettingsRules.WarningSnapshot(Provider.Codex, selected, cache with { Refreshing = true, Providers = [Provider.Grok] }));
         Assert.Null(SettingsRules.WarningSnapshot(Provider.Codex, selected, cache with { Refreshing = true, Providers = [] }));
+        // Not read since the start (nobody opened the panel yet) is no problem to name.
+        Assert.Null(SettingsRules.WarningSnapshot(Provider.Codex, selected, new QuotaCache([Q(Provider.Codex, "noData", fetched: null)], false, [])));
+        Assert.NotNull(SettingsRules.WarningSnapshot(Provider.Codex, selected,
+            new QuotaCache([Q(Provider.Codex, "noData", "proxyNotDetected", fetched: null)], false, [])));
         // Numbers kept while the egress check pauses still warn.
         var paused = new QuotaCache([Q(Provider.Grok, "ok", "proxyNotDetected")], false, []);
         Assert.NotNull(SettingsRules.WarningSnapshot(Provider.Grok, selected, paused));

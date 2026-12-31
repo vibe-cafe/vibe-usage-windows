@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using VibeUsage.Display;
 
 namespace VibeUsage.App.Panel;
 
@@ -56,13 +57,6 @@ public abstract record SyncLabel
         }
     }
 
-    /// <summary>Mac <c>Formatters.formatRelativeTime</c>.</summary>
-    public static string Relative(DateTimeOffset date, DateTimeOffset now)
-    {
-        var seconds = (now - date).TotalSeconds;
-        if (seconds < 60) return "刚刚";
-        if (seconds < 3600) return $"{(int)(seconds / 60)} 分钟前";
-        if (seconds < 86400) return $"{(int)(seconds / 3600)} 小时前";
-        return $"{(int)(seconds / 86400)} 天前";
-    }
+    /// <summary><see cref="QuotaFormat.Ago"/>.</summary>
+    public static string Relative(DateTimeOffset date, DateTimeOffset now) => QuotaFormat.Ago(date, now);
 }

@@ -37,6 +37,7 @@ struct Fake {
     hold_quotas: AtomicBool,
     claude_user_refresh: AtomicBool,
     slow_quota: Mutex<Option<RateLimitProvider>>,
+    fail_quota: Mutex<Option<RateLimitProvider>>,
     finish_quotas: Notify,
     proxy: Notify,
     success: AtomicBool,
@@ -113,6 +114,10 @@ impl Network for Fake {
         let slow = *self.slow_quota.lock().unwrap();
         if self.hold_quotas.load(Ordering::SeqCst) && slow.is_none_or(|p| due.contains(&p)) {
             self.finish_quotas.notified().await;
+        }
+        // As `read_group` answers for a CLI run that failed.
+        if self.fail_quota.lock().unwrap().is_some_and(|p| due.contains(&p)) {
+            return due.iter().map(|p| ProviderRateLimit::empty(*p, RateLimitStatus::RetryableError)).collect();
         }
         due
             .iter()
@@ -283,6 +288,23 @@ impl Fixture {
         );
         app.start_network();
         app
+    }
+
+    /// The panel opens and its reads finish.
+    async fn open(&self) {
+        self.app.panel_opened(today(), Default::default());
+        settle().await;
+    }
+
+    fn quota_calls(&self) -> Vec<Vec<RateLimitProvider>> {
+        self.net
+            .take()
+            .into_iter()
+            .filter_map(|c| match c {
+                Call::Quotas(due) => Some(due),
+                _ => None,
+            })
+            .collect()
     }
 
     async fn advance(&self, seconds: u64) {
@@ -734,7 +756,7 @@ async fn completed_codex_quota_is_visible_while_the_reader_still_owes_claude() {
     let f = Fixture::new(false, false, vec![Codex, ClaudeCode]);
     f.net.hold_quotas.store(true, Ordering::SeqCst);
     *f.net.slow_quota.lock().unwrap() = Some(ClaudeCode);
-    settle().await;
+    f.open().await;
 
     let current = serde_json::to_value(commands::get_cached_rate_limits(f.app.clone())).unwrap();
     assert_eq!(f.host.quota_events.lock().unwrap().last(), Some(&current));
@@ -757,15 +779,54 @@ async fn completed_codex_quota_is_visible_while_the_reader_still_owes_claude() {
     assert!(f.net.take().is_empty());
 }
 
+/// Antigravity takes 4 to 20 s: the other CLI products are read before it, in
+/// a run of their own, and are done on the panel while it is still being read.
+#[tokio::test(start_paused = true)]
+async fn antigravity_is_read_last_and_alone_and_the_others_do_not_wait_for_it() {
+    use RateLimitProvider::{Antigravity, KimiCode};
+    for first_run_fails in [false, true] {
+        let f = Fixture::new(false, false, vec![Antigravity, KimiCode, Grok]);
+        f.net.hold_quotas.store(true, Ordering::SeqCst);
+        *f.net.slow_quota.lock().unwrap() = Some(Antigravity);
+        *f.net.fail_quota.lock().unwrap() = first_run_fails.then_some(KimiCode);
+        let kinds = |event: &Value| {
+            event["snapshots"].as_array().unwrap().iter()
+                .map(|row| row["status"]["kind"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        let others = if first_run_fails { "retryableError" } else { "ok" };
+        f.open().await;
+        assert_eq!(f.quota_calls(), [vec![KimiCode, Grok], vec![Antigravity]]);
+        let during = f.host.quota_events.lock().unwrap().last().unwrap().clone();
+        assert_eq!(during["refreshing"], true);
+        assert_eq!(during["providers"], serde_json::json!(["antigravity"]));
+        assert_eq!(kinds(&during), ["noData", others, others]);
+        f.net.finish_quotas.notify_one();
+        settle().await;
+        let after = f.host.quota_events.lock().unwrap().last().unwrap().clone();
+        assert_eq!(after["refreshing"], false);
+        assert_eq!(kinds(&after), ["ok", others, others]);
+    }
+    // Only one of the two due: one run.
+    let f = Fixture::new(false, false, vec![Antigravity, KimiCode]);
+    commands::refresh_quota(f.app.clone(), KimiCode).await;
+    assert_eq!(f.quota_calls(), [[KimiCode]]);
+    f.open().await;
+    assert_eq!(f.quota_calls(), [[Antigravity]]);
+    f.advance(31).await;
+    commands::refresh_quota(f.app.clone(), Antigravity).await;
+    f.net.take();
+    f.advance(30).await;
+    f.open().await;
+    assert_eq!(f.quota_calls(), [[KimiCode]]);
+}
+
 /// The readers are told whether the user asked for this read: Claude Code is
 /// left alone for a while after some answers, but not then (`claude_usage`).
 #[tokio::test(start_paused = true)]
 async fn only_a_user_refresh_can_bypass_claudes_wait() {
     use RateLimitProvider::ClaudeCode;
     let f = Fixture::new(false, false, vec![ClaudeCode, Grok]);
-    settle().await;
     let manual = || f.net.claude_user_refresh.load(Ordering::SeqCst);
-    assert!(!manual(), "the read at launch");
     commands::refresh_quota(f.app.clone(), ClaudeCode).await;
     assert!(manual());
     f.advance(65).await;
@@ -773,13 +834,7 @@ async fn only_a_user_refresh_can_bypass_claudes_wait() {
     assert!(!manual(), "the panel opened");
     commands::get_rate_limits(f.app.clone(), true, None).await;
     assert!(manual());
-
-    // The shared entry after changing ZCode's region, saving or clearing its
-    // key. Even fresh cards are read again, without asking Claude Code early.
     f.net.take();
-    rate_limits::after_settings_change(&f.app, None).await;
-    assert_eq!(f.net.take(), [Call::Quotas(vec![ClaudeCode]), Call::Quotas(vec![Grok])]);
-    assert!(!manual(), "ZCode settings changed");
     commands::refresh_quota(f.app.clone(), Grok).await;
     assert_eq!(f.net.take(), [Call::Quotas(vec![Grok])]);
 
@@ -852,8 +907,8 @@ async fn enabling_during_a_round_waits_and_reads_only_the_new_card() {
     let f = Fixture::new(false, false, vec![Codex, Grok]);
     f.net.hold_quotas.store(true, Ordering::SeqCst);
     *f.net.slow_quota.lock().unwrap() = Some(Codex);
-    settle().await;
-    assert!(f.net.take().contains(&Call::Quotas(vec![Codex])));
+    f.open().await;
+    assert_eq!(f.quota_calls(), [vec![Codex]]);
     let enable = tokio::spawn(commands::set_quota_product_selected(f.app.clone(), Cursor, true));
     settle().await;
     assert!(f.net.take().is_empty());
@@ -870,9 +925,11 @@ async fn enabling_during_a_round_waits_and_reads_only_the_new_card() {
 #[tokio::test(start_paused = true)]
 async fn reopening_an_in_flight_card_discards_its_old_answer_and_reads_it_once() {
     let f = Fixture::new(false, false, vec![Cursor, Grok]);
-    settle().await;
+    f.open().await;
+    f.advance(31).await;
+    commands::refresh_quota(f.app.clone(), Grok).await;
     f.net.take();
-    f.advance(61).await;
+    f.advance(30).await;
     f.net.hold_quotas.store(true, Ordering::SeqCst);
     let reading = tokio::spawn(commands::get_rate_limits(f.app.clone(), false, None));
     settle().await;
@@ -895,10 +952,13 @@ async fn reopening_an_in_flight_card_discards_its_old_answer_and_reads_it_once()
 #[tokio::test(start_paused = true)]
 async fn refresh_events_name_only_the_products_due_in_this_read() {
     let f = Fixture::new(false, false, vec![Cursor, Grok]);
+    f.open().await;
+    f.advance(31).await;
+    commands::refresh_quota(f.app.clone(), Grok).await;
     settle().await;
     f.host.quota_events.lock().unwrap().clear();
-    // Cursor's one-minute cache expires while Grok's five-minute cache is fresh.
-    f.advance(61).await;
+    // Cursor was read a minute ago, Grok's own refresh half a minute ago.
+    f.advance(30).await;
     f.net.hold_quotas.store(true, Ordering::SeqCst);
     let read = tokio::spawn(commands::get_rate_limits(f.app.clone(), false, None));
     settle().await;
@@ -1018,24 +1078,25 @@ async fn classic_reads_only_selected_usage_at_start_open_selection_and_sync() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn startup_reads_once_and_only_panel_opening_checks_product_intervals() {
+async fn startup_reads_usage_once_and_only_panel_opening_reads_quotas() {
     let f = Fixture::new(false, true, vec![Cursor, Grok]);
     settle().await;
     let mut calls = f.net.take();
     calls.retain(|c| !matches!(c, Call::Update(_)));
-    assert_eq!(calls.len(), 4);
+    assert_eq!(calls.len(), 3);
     assert!(calls.contains(&Call::Sync) && calls.contains(&Call::Usage(start())));
-    assert!(calls.contains(&Call::Quotas(vec![Cursor, Grok])));
     f.app.panel_opened(start(), Default::default());
     settle().await;
-    assert_eq!(f.net.take().len(), 8);
+    let calls = f.net.take();
+    assert_eq!(calls.len(), 9);
+    assert!(calls.contains(&Call::Quotas(vec![Cursor, Grok])));
     f.advance(61).await;
     assert!(f.net.take().is_empty());
     f.app.panel_opened(start(), Default::default());
     settle().await;
     let calls = f.net.take();
     assert_eq!(calls.len(), 3);
-    assert!(calls.contains(&Call::Usage(start())) && calls.contains(&Call::Quotas(vec![Cursor])));
+    assert!(calls.contains(&Call::Usage(start())) && calls.contains(&Call::Quotas(vec![Cursor, Grok])));
     f.advance(1738).await;
     assert!(f.net.take().is_empty());
     f.advance(1).await;
@@ -1043,6 +1104,86 @@ async fn startup_reads_once_and_only_panel_opening_checks_product_intervals() {
     f.app.panel_opened(start(), Default::default());
     settle().await;
     assert!(f.net.take().contains(&Call::Quotas(vec![Cursor, Grok])));
+}
+
+/// One rule for every product (maintainer, 2026-12-31): opening the panel
+/// reads, a click reads, nothing reads while nobody looks.
+#[tokio::test(start_paused = true)]
+async fn a_start_into_the_tray_reads_no_quota_until_the_panel_opens() {
+    use RateLimitProvider::*;
+    let all = [vec![Codex], vec![ClaudeCode], vec![Cursor, KimiCode, ZCode, Grok, OpenCodeGo], vec![Antigravity]];
+    let f = Fixture::new(true, true, all.concat());
+    f.net.proxy.notify_one();
+    settle().await;
+    f.advance(1).await;
+    assert!(f.app.ctx().launch_network_ready());
+    // Hours in the tray: the scheduled syncs run, no quota is read, and the host is not told one is.
+    for _ in 0..4 {
+        f.advance(1800).await;
+        assert!(f.net.calls.lock().unwrap().contains(&Call::Sync));
+        assert!(f.quota_calls().is_empty());
+    }
+    assert!(f.host.quota_events.lock().unwrap().is_empty());
+    let state = || serde_json::to_value(commands::get_cached_rate_limits(f.app.clone())).unwrap();
+    assert_eq!(state()["refreshing"], false);
+
+    f.open().await;
+    assert_eq!(f.quota_calls(), all, "the first open");
+    assert_eq!(state()["refreshing"], false);
+    f.advance(59).await;
+    f.open().await;
+    assert!(f.quota_calls().is_empty(), "opened again within the minute");
+    commands::get_rate_limits(f.app.clone(), true, None).await;
+    assert_eq!(f.quota_calls(), all, "clicked right after");
+    commands::refresh_quota(f.app.clone(), Antigravity).await;
+    assert_eq!(f.quota_calls(), [[Antigravity]]);
+    // The panel left open reads nothing by itself.
+    f.advance(600).await;
+    assert!(f.quota_calls().is_empty());
+    f.open().await;
+    assert_eq!(f.quota_calls(), all, "opened later");
+}
+
+#[tokio::test(start_paused = true)]
+async fn opening_before_the_proxy_is_ready_loads_the_cards_and_reads_once() {
+    let f = Fixture::new(true, false, vec![Cursor, Grok]);
+    let state = || serde_json::to_value(commands::get_cached_rate_limits(f.app.clone())).unwrap();
+    settle().await;
+    assert_eq!(state()["refreshing"], false, "nobody asked yet");
+    f.open().await;
+    assert_eq!(f.host.quota_events.lock().unwrap().as_slice(), [state()]);
+    assert_eq!(state()["refreshing"], true);
+    assert_eq!(state()["providers"], serde_json::json!([]));
+    // Closed and opened again, and a click: they wait for the same read.
+    f.open().await;
+    let click = tokio::spawn(commands::get_rate_limits(f.app.clone(), true, None));
+    f.advance(60).await;
+    assert_eq!(f.net.take().iter().filter(|c| !matches!(c, Call::Update(_))).collect::<Vec<_>>(), [&Call::Proxy]);
+    f.net.proxy.notify_one();
+    assert!(click.await.unwrap().iter().all(|row| row.five_hour.is_some()));
+    settle().await;
+    assert_eq!(f.quota_calls(), [[Cursor, Grok]]);
+    assert_eq!(state()["refreshing"], false);
+    assert_eq!(f.host.quota_events.lock().unwrap().last().unwrap()["refreshing"], false);
+}
+
+/// A card turned on in Settings, or one card's retry, is still being read when
+/// the panel opens: that read joins it, then the others are read.
+#[tokio::test(start_paused = true)]
+async fn opening_during_a_one_product_read_still_reads_the_others() {
+    let f = Fixture::new(false, false, vec![Grok]);
+    f.net.hold_quotas.store(true, Ordering::SeqCst);
+    let enable = tokio::spawn(commands::set_quota_product_selected(f.app.clone(), Cursor, true));
+    settle().await;
+    assert_eq!(f.quota_calls(), [[Cursor]]);
+    f.open().await;
+    f.open().await;
+    assert!(f.quota_calls().is_empty());
+    f.net.hold_quotas.store(false, Ordering::SeqCst);
+    f.net.finish_quotas.notify_one();
+    enable.await.unwrap().unwrap();
+    settle().await;
+    assert_eq!(f.quota_calls(), [[Grok]]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1069,11 +1210,11 @@ async fn resume_after_a_missed_interval_syncs_once_at_the_next_heartbeat() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn clicks_during_startup_join_the_read_without_another_round() {
+async fn clicks_while_the_panel_reads_join_the_read_without_another_round() {
     let f = Fixture::new(false, false, vec![Cursor]);
     f.net.hold_quotas.store(true, Ordering::SeqCst);
-    settle().await;
-    assert!(f.net.take().contains(&Call::Quotas(vec![Cursor])));
+    f.open().await;
+    assert_eq!(f.quota_calls(), [vec![Cursor]]);
     let first = tokio::spawn(commands::get_rate_limits(f.app.clone(), true, None));
     let second = tokio::spawn(commands::refresh_quota(f.app.clone(), Cursor));
     settle().await;
@@ -1090,7 +1231,7 @@ async fn clicks_during_startup_join_the_read_without_another_round() {
 #[tokio::test(start_paused = true)]
 async fn detail_reads_only_its_provider_and_overview_still_reads_all() {
     let f = Fixture::new(false, false, vec![Cursor, Grok]);
-    settle().await;
+    f.open().await;
     f.net.take();
     f.host.quota_events.lock().unwrap().clear();
     let cursor_time = || f.app.ctx().rate_limits.lock().unwrap().snapshots[&Cursor].1;
@@ -1103,7 +1244,6 @@ async fn detail_reads_only_its_provider_and_overview_still_reads_all() {
     let current = serde_json::to_value(commands::get_cached_rate_limits(f.app.clone())).unwrap();
     let other = tokio::spawn(commands::refresh_quota(f.app.clone(), Cursor));
     let all = tokio::spawn(commands::get_rate_limits(f.app.clone(), true, None));
-    f.app.panel_opened(today(), Default::default());
     settle().await;
     f.net.hold_quotas.store(false, Ordering::SeqCst);
     f.net.finish_quotas.notify_one();
@@ -1333,24 +1473,100 @@ async fn changed_egress_selection_and_cursor_login_refresh_selected_cards() {
 #[tokio::test(start_paused = true)]
 async fn cursor_sign_in_ending_during_its_detail_read_does_not_read_another_stale_card() {
     let f = Fixture::new(false, false, vec![Cursor, Grok]);
-    settle().await;
+    f.open().await;
     f.net.take();
     f.advance(301).await;
     f.net.hold_quotas.store(true, Ordering::SeqCst);
     let read = tokio::spawn(commands::refresh_quota(f.app.clone(), Cursor));
     settle().await;
     assert_eq!(f.net.take(), [Call::Quotas(vec![Cursor])]);
-    cursor_login::after_change(&f.app, LoginStatus {
+    let expired = || cursor_login::after_end(&f.app, LoginStatus {
         state: LoginState::Expired,
         email: None,
         error: None,
         supported: Some(true),
     });
+    expired();
     f.net.hold_quotas.store(false, Ordering::SeqCst);
     f.net.finish_quotas.notify_one();
     read.await.unwrap();
     settle().await;
     assert_eq!(f.net.take(), [Call::Quotas(vec![Cursor])]);
+    // Found by a background sync: nobody is looking. The old numbers go, and
+    // the next open reads, within the minute as well.
+    expired();
+    settle().await;
+    assert!(f.net.take().is_empty());
+    let shown = f.host.quota_events.lock().unwrap().last().unwrap().clone();
+    assert_eq!(shown["snapshots"][0]["status"]["kind"], "noData");
+    assert_eq!(shown["snapshots"][1]["status"]["kind"], "ok");
+    f.advance(301).await;
+    f.open().await;
+    assert_eq!(f.net.take(), [Call::Quotas(vec![Cursor, Grok])]);
+    expired();
+    f.open().await;
+    assert_eq!(f.net.take(), [Call::Quotas(vec![Cursor])]);
+}
+
+/// Antigravity can hold a round for 20 s: the numbers of an account signed out
+/// of or replaced meanwhile do not stay on the panel, nor Settings waiting,
+/// until it is done. Then only the changed product is read again.
+#[tokio::test(start_paused = true)]
+async fn an_account_changed_during_a_round_clears_its_card_at_once() {
+    use RateLimitProvider::{Antigravity, ZCode};
+    let f = Fixture::new(false, false, vec![Cursor, ZCode, Antigravity]);
+    f.net.hold_quotas.store(true, Ordering::SeqCst);
+    *f.net.slow_quota.lock().unwrap() = Some(Antigravity);
+    let shown = || {
+        let event = f.host.quota_events.lock().unwrap().last().unwrap().clone();
+        assert_eq!((&event["refreshing"], &event["providers"]), (&true.into(), &serde_json::json!(["antigravity"])));
+        event["snapshots"].as_array().unwrap().iter().map(|row| row["status"]["kind"] == "ok").collect::<Vec<_>>()
+    };
+    f.open().await;
+    assert_eq!(shown(), [true, true, false]);
+    cursor_login::after_change(&f.app, LoginStatus {
+        state: LoginState::SignedOut, email: None, error: None, supported: Some(true),
+    });
+    settle().await;
+    assert_eq!(shown(), [false, true, false]);
+    f.app.ctx().rate_limits.lock().unwrap().invalidate_zcode();
+    assert!(rate_limits::after_zcode_change(&f.app)[1].five_hour.is_none());
+    settle().await;
+    assert_eq!(shown(), [false, false, false]);
+    assert_eq!(f.quota_calls(), [vec![Cursor, ZCode], vec![Antigravity]]);
+    f.net.finish_quotas.notify_one();
+    settle().await;
+    assert_eq!(f.quota_calls(), [[Cursor], [ZCode]]);
+    let done = f.host.quota_events.lock().unwrap().last().unwrap().clone();
+    assert_eq!(done["refreshing"], false);
+    assert!(done["snapshots"].as_array().unwrap().iter().all(|row| row["status"]["kind"] == "ok"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_zcode_key_reads_zcode_alone_and_again_after_a_read_with_the_old_one() {
+    use RateLimitProvider::{Codex, ZCode};
+    let f = Fixture::new(false, false, vec![Codex, Grok, ZCode]);
+    f.open().await;
+    f.advance(301).await;
+    f.net.take();
+    let change = || {
+        f.app.ctx().rate_limits.lock().unwrap().invalidate_zcode();
+        rate_limits::after_zcode_change(&f.app);
+    };
+    change();
+    settle().await;
+    assert_eq!(f.quota_calls(), [[ZCode]]);
+    // Once more while that key is being read: its answer is dropped.
+    f.net.hold_quotas.store(true, Ordering::SeqCst);
+    change();
+    settle().await;
+    assert_eq!(f.quota_calls(), [[ZCode]]);
+    change();
+    f.net.hold_quotas.store(false, Ordering::SeqCst);
+    f.net.finish_quotas.notify_one();
+    settle().await;
+    assert_eq!(f.quota_calls(), [[ZCode]]);
+    assert!(f.app.ctx().rate_limits.lock().unwrap().snapshots.contains_key(&ZCode));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1385,6 +1601,88 @@ async fn hiding_the_quota_section_is_local_and_survives_restart() {
     assert!(!f.reload().settings.lock().unwrap().show_quota_section);
     settle().await;
     assert!(f.net.take().is_empty());
+}
+
+/// 「显示订阅配额」 off: no panel shows a quota, so opening and refreshing read
+/// none. Settings still answers the one card changed there.
+#[tokio::test(start_paused = true)]
+async fn hidden_quotas_are_not_read_until_they_are_shown_and_the_panel_opens() {
+    use RateLimitProvider::{Codex, ZCode};
+    let f = Fixture::new(false, false, vec![Codex, Cursor, Grok]);
+    let all = [vec![Codex], vec![Cursor, Grok]];
+    let state = || serde_json::to_value(commands::get_cached_rate_limits(f.app.clone())).unwrap();
+    let kinds = || {
+        state()["snapshots"].as_array().unwrap().iter()
+            .map(|row| row["status"]["kind"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+    };
+    let show = |on| commands::update_setting(f.app.clone(), Setting::ShowQuotaSection(on)).unwrap();
+    let egress = |mode| commands::update_setting(f.app.clone(), Setting::EgressMode(mode)).unwrap();
+    f.open().await;
+    assert_eq!(f.quota_calls(), all);
+    show(false);
+    settle().await;
+    // Settings names no earlier result: nothing will correct it now.
+    assert_eq!(kinds(), ["noData"; 3]);
+    assert_eq!(f.host.quota_events.lock().unwrap().last(), Some(&state()));
+    f.host.quota_events.lock().unwrap().clear();
+    f.advance(301).await;
+    f.open().await;
+    commands::get_rate_limits(f.app.clone(), true, None).await;
+    assert!(f.quota_calls().is_empty(), "opened and refreshed");
+    assert!(f.host.quota_events.lock().unwrap().is_empty(), "the host is told of no read");
+    assert_eq!(state()["refreshing"], false);
+
+    // One card changed in Settings, and only it.
+    commands::set_quota_product_selected(f.app.clone(), ZCode, true).await.unwrap();
+    assert_eq!(f.quota_calls(), [[ZCode]]);
+    cursor_login::after_change(&f.app, LoginStatus {
+        state: LoginState::SignedOut, email: None, error: None, supported: Some(true),
+    });
+    settle().await;
+    assert_eq!(f.quota_calls(), [[Cursor]]);
+    // Two results stand in the status column; a new egress choice outdates them.
+    assert_eq!(kinds().iter().filter(|kind| *kind == "ok").count(), 2);
+    egress(crate::EgressMode::Pause);
+    settle().await;
+    assert!(f.quota_calls().is_empty());
+    assert_eq!(kinds(), ["noData"; 4]);
+
+    f.app.ctx().rate_limits.lock().unwrap().invalidate_zcode();
+    rate_limits::after_zcode_change(&f.app);
+    settle().await;
+    assert_eq!(f.quota_calls(), [[ZCode]]);
+
+    commands::set_quota_product_selected(f.app.clone(), ZCode, false).await.unwrap();
+    show(true);
+    settle().await;
+    assert!(f.quota_calls().is_empty(), "Settings has no panel open");
+    f.open().await;
+    assert_eq!(f.quota_calls(), all);
+}
+
+#[tokio::test(start_paused = true)]
+async fn hiding_quotas_stops_a_round_and_a_wait_for_the_proxy() {
+    use RateLimitProvider::Codex;
+    let hide = |f: &Fixture| commands::update_setting(f.app.clone(), Setting::ShowQuotaSection(false)).unwrap();
+    let refreshing = |f: &Fixture| f.host.quota_events.lock().unwrap().last().unwrap()["refreshing"].clone();
+    let f = Fixture::new(false, false, vec![Codex, Cursor]);
+    f.net.hold_quotas.store(true, Ordering::SeqCst);
+    f.open().await;
+    hide(&f);
+    f.net.finish_quotas.notify_one();
+    settle().await;
+    assert_eq!(f.quota_calls(), [[Codex]]);
+    assert_eq!(refreshing(&f), false);
+
+    let f = Fixture::new(true, false, vec![Codex, Cursor]);
+    f.open().await;
+    assert_eq!(refreshing(&f), true);
+    hide(&f);
+    f.net.proxy.notify_one();
+    settle().await;
+    assert!(f.quota_calls().is_empty());
+    assert_eq!(refreshing(&f), false);
+    assert!(f.app.ctx().rate_limits.lock().unwrap().snapshots.is_empty());
 }
 
 #[tokio::test(start_paused = true)]

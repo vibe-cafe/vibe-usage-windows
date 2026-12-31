@@ -38,8 +38,9 @@ pub struct AppSettings {
     pub quota_selected_tab_id: Option<RateLimitProvider>,
     #[serde(deserialize_with = "stored_quota_display_mode")]
     pub quota_display_mode: QuotaDisplayMode,
-    /// 「显示订阅配额」: off hides the 订阅配额 card in both panels; quotas
-    /// are still read (Mac `AppState.showQuotaSection`).
+    /// 「显示订阅配额」 (Mac `AppState.showQuotaSection`): off hides the 订阅配额
+    /// card in both panels, and opening or refreshing the panel reads no quota
+    /// (maintainer, 2026-12-31: nothing reads while nobody looks).
     #[serde(deserialize_with = "stored_show_quota_section")]
     pub show_quota_section: bool,
     #[serde(deserialize_with = "stored_recent_usage_metric")]
@@ -210,7 +211,6 @@ pub struct RateLimitCache {
     pub refresh_scope: Option<RateLimitProvider>,
     pub refreshing_providers: Vec<RateLimitProvider>,
     pub active_group: Vec<RateLimitProvider>,
-    pub completed_forced_reads: u64,
     pub snapshots: HashMap<RateLimitProvider, (ProviderRateLimit, Instant)>,
     last_claude_models: Option<LiveModelHistory>,
     claude_generation: u64,

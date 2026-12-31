@@ -441,8 +441,9 @@ internal sealed partial class PanelWindow
     /// <summary>
     /// Mac <c>ModernCornerBadge</c>: a pale yellow dot with a dark 「!」 when an
     /// allowance needs a look; grey with a pause mark when reading is paused,
-    /// grey with 「!」 when the numbers are an older reading. A ring of the
-    /// card's tone cuts it out of the tile.
+    /// grey with 「!」 when the numbers are an older reading, also half an hour or
+    /// more after a read that failed. A ring of the card's tone cuts it out of
+    /// the tile.
     /// </summary>
     private static Grid CornerBadge(QuotaAttention attention, Brush ring)
     {
@@ -1144,12 +1145,10 @@ internal sealed partial class PanelWindow
             stack.Children.Add(PopoverRule());
             stack.Children.Add(AllowanceTable(row, zone));
         }
-        var note = row.SourceNote;
-        var recordTime = row.RecordTimeText(zone, CultureInfo.GetCultureInfo("zh-CN"));
-        foreach (var line in new[] { note, recordTime }.OfType<string>())
+        if (row.SourceNote is { } note)
         {
-            var t = PopoverText(line, 11, Wt.Regular, Theme.Secondary);
-            t.Margin = new Thickness(0, line == note ? 8 : 0, 0, 0);
+            var t = PopoverText(note, 11, Wt.Regular, Theme.Secondary);
+            t.Margin = new Thickness(0, 8, 0, 0);
             stack.Children.Add(t);
         }
         return PopoverBlock(stack);
@@ -1212,7 +1211,6 @@ internal sealed partial class PanelWindow
         for (int i = 0; i <= slots; i++) grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         double height = Math.Max(Theme.LineHeight(12, Face.Mono), TextLine(12));
         double baseline = Theme.BaselineIn(height, (12, Face.Text), (12, Face.Mono), (11, Face.Mono));
-        var culture = CultureInfo.GetCultureInfo("zh-CN");
         foreach (var row in fold.HiddenRows)
         {
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -1238,14 +1236,12 @@ internal sealed partial class PanelWindow
                     Add(PopoverLine(Theme.T(row.Comment ?? row.StateTitle ?? "", 11, Face.Text, Wt.Regular, Theme.Secondary), height, baseline), 1);
                 }
             }
-            if (row.FoldSource(zone, culture) is { } source)
+            if (row.FoldSource is { } source)
             {
-                var lines = new StackPanel();
-                lines.Children.Add(PopoverText(source.Title, 11, Wt.Regular, Theme.Secondary));
-                if (source.Detail is { } time) lines.Children.Add(PopoverText(time, 11, Wt.Regular, Theme.Secondary));
+                var line = PopoverText(source, 11, Wt.Regular, Theme.Secondary);
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                Grid.SetColumnSpan(lines, slots + 1);
-                Add(lines, 0);
+                Grid.SetColumnSpan(line, slots + 1);
+                Add(line, 0);
             }
         }
         stack.Children.Add(grid);

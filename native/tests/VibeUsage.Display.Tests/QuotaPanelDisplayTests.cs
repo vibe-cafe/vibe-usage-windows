@@ -470,11 +470,93 @@ public class QuotaPanelDisplayTests
     public void keptNumbersNameTheirSourceAndAnyReason(QuotaSource source, string name)
     {
         var s = Fixtures[0] with { Source = source };
-        Assert.Equal(source is QuotaSource.Live or QuotaSource.DesktopRecord ? null : "来源：" + name, Card(s).SourceNote);
+        Assert.Equal(source == QuotaSource.Live ? null : "来源：" + name, Card(s).SourceNote);
         var kept = Card(s with { LiveFailure = Failure.EndpointTimedOut });
         Assert.Equal("来源：" + name + " · 读取超时", kept.SourceNote);
         Assert.Equal((ReadState.Normal, QuotaAttention.Alert, false), (kept.ReadState, kept.Attention, kept.KeepsStateBesideMeters));
         Assert.Equal(12, kept.TightestRemaining);
+    }
+
+    /// <summary>Numbers that are not from the read just made say how old they are, on hover in the new panel only (Mac <c>thePopoverSaysHowOldAKeptReadingIs</c>).</summary>
+    [Theory]
+    [InlineData(0.0, "刚刚")]
+    [InlineData(59.0, "刚刚")]
+    [InlineData(12.5 * 60, "12 分钟前")]
+    [InlineData(3.9 * 3600, "3 小时前")]
+    [InlineData(49.0 * 3600, "2 天前")]
+    [InlineData(null, null)]
+    public void thePopoverSaysHowOldAKeptReadingIs(double? age, string? text)
+    {
+        var s = Fixtures[0] with { DataAsOf = age is { } seconds ? Now.AddSeconds(-seconds) : null };
+        string? Note(QuotaSource source, Failure? failure = null) => Card(s with { Source = source, LiveFailure = failure }).SourceNote;
+        Assert.Null(Note(QuotaSource.Live));
+        // An earlier read of our own: when it was; unknown, as before.
+        var own = text == null ? null : text + "读取";
+        Assert.Equal(own ?? "来源：缓存", Note(QuotaSource.Cache));
+        Assert.Equal((own ?? "来源：缓存") + " · 没有返回额度", Note(QuotaSource.Cache, Failure.ProgramNoAnswer));
+        Assert.Equal((own ?? "来源：上次实时读取") + " · 没有返回额度", Note(QuotaSource.Live, Failure.ProgramNoAnswer));
+        // Paused: the reason is already the popover's first line.
+        Assert.Equal(own ?? "来源：上次实时读取", Note(QuotaSource.Live, Failure.EgressUnconfirmed));
+        // Any other source keeps its name.
+        var aged = text == null ? "" : " · " + text;
+        Assert.Equal("来源：Claude 桌面端记录" + aged, Note(QuotaSource.DesktopRecord));
+        Assert.Equal($"来源：本地日志{aged} · 读取超时", Note(QuotaSource.LocalLog, Failure.EndpointTimedOut));
+        // The classic card's line stays as it was.
+        Assert.Equal("来源：缓存 · 没有返回额度", ClassicQuota.Source(s with { Source = QuotaSource.Cache, LiveFailure = Failure.ProgramNoAnswer }));
+    }
+
+    /// <summary>A failed read that leaves numbers of half an hour ago or more marks the row; a pace alert, a pause and the policy's own badge come first.</summary>
+    [Fact]
+    public void aFailedReadMarksNumbersThatAreAtLeastHalfAnHourOld()
+    {
+        QuotaSnapshot Reading(double? minutesAgo, Failure? failure = Failure.ProgramNoAnswer, QuotaSource source = QuotaSource.Cache,
+            Provider provider = Grok, double used = 20, double resetsInHours = 100) => new(provider)
+            {
+                SevenDay = new(used, Now.AddHours(resetsInHours), 168 * 3600), FetchedAt = Now, Source = source, LiveFailure = failure,
+                DataAsOf = minutesAgo is { } ago ? Now.AddMinutes(-ago) : null,
+            };
+        (QuotaSnapshot Snapshot, QuotaAttention? Badge)[] examples = [
+            (Reading(29), null), (Reading(30), QuotaAttention.Stale),
+            (Reading(120, source: QuotaSource.Live), QuotaAttention.Stale),
+            (Reading(29, source: QuotaSource.LocalLog), null), (Reading(120, source: QuotaSource.LocalLog), QuotaAttention.Stale),
+            (Reading(120, source: QuotaSource.DesktopRecord, provider: ClaudeCode), QuotaAttention.Stale),
+            // Nothing failed, or the age is not known.
+            (Reading(120, null), null), (Reading(null), null),
+            // Every window has reset: no number is left to mistake for a current one.
+            (Reading(120, resetsInHours: -1), null),
+            (Reading(120, used: 95), QuotaAttention.Alert), (Reading(120, used: 100), QuotaAttention.Alert),
+            (Reading(120, Failure.EgressUnconfirmed), QuotaAttention.Paused)];
+        foreach (var (s, badge) in examples)
+        {
+            var row = Card(s);
+            Assert.Equal((badge, badge), (row.Attention, row.TileAttention));
+            Assert.Equal(badge == QuotaAttention.Stale, row.AccessibilityLabel(TimeZoneInfo.Utc).Contains("显示上次读取的额度"));
+            // The bars stay as bright as any: the numbers are the last ones known, not a stopped reading.
+            Assert.Equal(badge == QuotaAttention.Paused, row.KeepsStateBesideMeters);
+        }
+        var own = Card(Reading(120));
+        Assert.Empty(own.PopoverAlerts(TimeZoneInfo.Utc));
+        Assert.EndsWith("，显示上次读取的额度，2 小时前读取 · 没有返回额度", own.AccessibilityLabel(TimeZoneInfo.Utc));
+
+        // Folded: 「其余 N 个」 carries the badge and its popover names the row and the age.
+        foreach (var (used, badge, title) in new (double, QuotaAttention, string?)[] { (20, QuotaAttention.Stale, null), (100, QuotaAttention.Alert, "Kimi Code 7d 额度已用完") })
+        {
+            var kimi = Reading(0, null, QuotaSource.Live, KimiCode, used);
+            var fold = new QuotaPanelDisplay([Reading(120), kimi], [ClaudeCode, Codex, Cursor, Grok, KimiCode], null, Now).Overview.Remainder!;
+            Assert.Equal(badge, fold.BadgeAttention);
+            Assert.Contains("其中有显示上次读取额度的", fold.AccessibilityLabel);
+            var alerts = fold.PopoverAlerts(TimeZoneInfo.Utc);
+            Assert.Equal(new[] { "Grok", title }.OfType<string>(), alerts.Select(a => a.Title));
+            Assert.Equal("2 小时前读取 · 没有返回额度", alerts[0].Detail);
+        }
+        // Running fast as well: the pale yellow badge and the alert first, then the age; the row's own popover says it once, on its last line.
+        var fast = new QuotaPanelDisplay([Reading(120, used: 95)], [ClaudeCode, Codex, Cursor, KimiCode, Grok], null, Now).Overview.Remainder!;
+        Assert.Equal(QuotaAttention.Alert, fast.BadgeAttention);
+        Assert.Equal([new("Grok 7d 额度快用完了", "预计 4 小时后用完，4 天后重置"), new("Grok", "2 小时前读取 · 没有返回额度")], fast.PopoverAlerts(TimeZoneInfo.Utc));
+        Assert.Equal("7d 额度快用完了", Assert.Single(fast.HiddenRows[1].PopoverAlerts(TimeZoneInfo.Utc)).Title);
+        // Read just now, or not old enough yet: the alert alone.
+        foreach (var fresh in new[] { Reading(0, null, QuotaSource.Live, used: 95), Reading(29, used: 95) })
+            Assert.Equal("Grok 7d 额度快用完了", Assert.Single(Card(fresh).PopoverAlerts(TimeZoneInfo.Utc, named: true)).Title);
     }
 
     [Fact]
