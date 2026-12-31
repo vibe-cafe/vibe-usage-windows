@@ -55,7 +55,7 @@
 | 设置「关于」→「诊断信息」：「复制诊断信息」最小本机摘要 + App 本机保留最近 10 次同步摘要（一键诊断 1b；维护者 2026-11-09 在架构审批门批准方案修订二：「可以开工，你派活吧。 1、2、3我都同意。」） | `services/diagnostics.rs`（白名单结构化字段）+ `services/cli_doctor.rs`（并入 CLI 的 `doctor --json`，方案 2′）+ `services/sync_history.rs`（`sync-history.json`）+ `services/diagnostics.rs` 的 `text` 和 `scrub`（排版与脱敏）；字段、脱敏和存放位置见 `docs/DIAGNOSTICS.md`。macOS 同一功能由 vibe-usage-app 按同一方案实现（并入 `doctor --json` 那一步 macOS 尚未做） |
 | `MenuBarController` | `Shell/TrayIcon.cs`、`Shell/FlyoutController.cs` 和 `Shell/PanelPlacement.cs` |
 | Sparkle | `services/updater.rs`（所选通道清单 + SHA-256 + NSIS 被动模式覆盖升级，见 `docs/WINDOWS_UPDATE.md`） |
-| `SMAppService`（登录项） | `services/auto_launch.rs`（HKCU Run 注册表键，值为 `"<完整路径>" --autostart`，引号覆盖含空格的安装路径）。开机自启只进托盘，点图标再打开面板（G02）。已链接账号或启用了配额卡时，面板用量（也供托盘统计）、配额和同步（含手动同步）共用一次启动等待。应用代理变量或系统路由（含 PAC）指定的代理端口能连上就放行，PAC 暂时取不到也会等，上限约 2 分钟。等待期间托盘提示先显示「Vibe Usage」，面板用量显示「加载中」，配额卡显示「正在读取」。放行后用当前账号和服务器读用量，已解绑就不发请求。没设代理时首轮检查即放行，四家厂商的读取仍由出口检测把关。手动启动直接读取。本安装的旧注册值在启动时补上路径引号和缺少的参数，保留任务管理器的启用开关。 |
+| `SMAppService`（登录项） | `services/auto_launch.rs`（HKCU Run 注册表键，值为 `"<完整路径>" --autostart`，引号覆盖含空格的安装路径）。开机自启只进托盘，点图标再打开面板（G02）。已链接账号或启用了配额卡时，面板用量（也供托盘统计）、同步（含手动同步）和等待期间打开面板要读的配额共用一次启动等待。应用代理变量或系统路由（含 PAC）指定的代理端口能连上就放行，PAC 暂时取不到也会等，上限约 2 分钟。等待期间托盘提示先显示「Vibe Usage」，打开面板时用量显示「加载中」，配额卡显示「正在读取」。放行后用当前账号和服务器读用量，已解绑就不发请求。没设代理时首轮检查即放行，四家厂商的读取仍由出口检测把关。手动启动不等。配额只在打开面板时读，启动本身不读（维护者 2026-12-31，见 [SUBSCRIPTION_QUOTAS.md](SUBSCRIPTION_QUOTAS.md#什么时候读八家同一条规则)）。本安装的旧注册值在启动时补上路径引号和缺少的参数，保留任务管理器的启用开关。 |
 | `EgressCheck` | `crates/backend/src/egress_check.rs` 的 `check_codex`、`check_claude` 判断实际路线。`GetAdaptersAddresses` 用于计算网卡摘要。设置 → 订阅配额 → 隐私保护 → 没检测到代理时的选项保存为 `egressMode`，`cli_environment` 通过 `VIBE_USAGE_EGRESS_CHECK` 和 `VIBE_USAGE_REQUIRE_PROXY` 传给 CLI。 |
 | `SystemProxy`（按网址解析系统代理，PAC 由系统求值，交给 CLI、Claude Code 和厂商请求） | `crates/backend/src/system_proxy.rs` 的 `live_route`、`proxy_variables`（注册表手动代理含按协议分开的写法和例外列表、PAC 由 WinHTTP 求值；没有可识别的代理地址时请求失败，不直连，SOCKS 没写端口按 1080（vibe-usage-windows#206）；CLI 的主机清单含 `cursor.com`（用量、额度后备、邮箱）和 `api2.cursor.sh`（额度、套餐名、登录轮询、续期）；reqwest 每次请求现解析；CLI 和 Claude 探测按同一份系统代理拿变量，Claude Code 只拿 HTTP 代理；系统把 Claude 的主机交给 SOCKS、Claude Code 又拿不到 HTTP 代理时，两端都用本机中转照常读取：Mac 是 `ClaudeSOCKSRelay`，Windows 原生版是 `crates/backend/src/claude_relay.rs`（vibe-usage-windows#134；只有 `ALL_PROXY` 写了 SOCKS5 时也用，Mac 见 vibe-usage-app#174；和 Mac 不同，它自己从不直连）） |
 
@@ -99,9 +99,9 @@ Windows 契约测试使用启动器解析的 CLI。同步时 `crates/backend/src
 
 `crates/backend` 供原生宿主调用。启动时传入漫游配置目录、本地数据目录、资源目录、版本、自启标志和回调。设置及最近十次同步记录使用漫游配置目录，同步日志使用本地数据目录下的 `logs`。CLI 继续使用与本机 CLI 共用的账号和状态目录。
 
-两种原生面板都在启动、打开面板、切换周期、设备链接成功和同步成功后读取当前周期的用量。打开面板可复用最近 60 秒的结果，已选额度按各产品的缓存间隔读取。面板持续打开不会触发每分钟轮询。新版单独读取活跃时长，经典从用量回复中的会话计算时长。
+两种原生面板都在启动、打开面板、切换周期、设备链接成功和同步成功后读取当前周期的用量。打开面板时读取已选额度，用量和额度都可复用最近 60 秒的结果，八家产品间隔相同；启动时不读额度。面板持续打开不会触发每分钟轮询。新版单独读取活跃时长，经典从用量回复中的会话计算时长。
 
-后台同步间隔为 30 分钟。开机自启时，启动用量、已选额度、手动和定时同步共用代理等待。自动检查更新开启时，启动和每 24 小时独立检查更新，外测构建禁用。在原生设置的「订阅配额」页显示时才发 `settings_shown` 检查 Cursor CLI 登录支持。
+后台同步间隔为 30 分钟。开机自启时，启动用量、手动和定时同步，以及这时打开面板要读的额度共用代理等待。自动检查更新开启时，启动和每 24 小时独立检查更新，外测构建禁用。在原生设置的「订阅配额」页显示时才发 `settings_shown` 检查 Cursor CLI 登录支持。
 
 原生设置支持按项修改，记录 `quotaProductOrder`、`quotaSelectedTabId` 和上次成功同步的毫秒时间戳 `lastSuccessfulSyncAt`。旧设置缺少这些字段时使用默认值，重置账号会清除同步时间。
 
@@ -121,7 +121,7 @@ Windows 契约测试使用启动器解析的 CLI。同步时 `crates/backend/src
 
 与 Mac 0.9.3（#178）一致，可切换「订阅额度显示」；和 Mac 0.10.0 一样放在「外观」页的「面板」卡里，同一张卡还有「样式」（新版 / 经典）和「显示订阅配额」。新装、Tauri 升级和外测均默认「已用」。两种面板共用原生应用 `settings.json` 中的 `quotaDisplayMode`（`used` / `remaining`），缺失或未知值按「已用」。切换后立即重绘数字、填充、时间标记和标签。最紧窗口、排序、告警和用完预测仍取实际额度。
 
-「显示订阅配额」照 Mac（#177）：关掉后两种面板都不画订阅配额（新版不画订阅配额卡，经典连配额区下面的分隔线一起不画，登录说明不再提「上方订阅配额」），已选的订阅随之取消，额度照常读取，不增减任何请求。存在原生 `settings.json` 的 `showQuotaSection`，缺省或不是布尔值时按显示。CI 的 `win-quotas-hidden`、`classic-quotas-hidden` 两个场景截两种面板关掉后的样子。
+「显示订阅配额」照 Mac（#177）：关掉后两种面板都不画订阅配额（新版不画订阅配额卡，经典连配额区下面的分隔线一起不画，登录说明不再提「上方订阅配额」），已选的订阅随之取消。关掉后打开面板不读额度，「更新数据」只同步用量；经典没登录时它没有可做的事，和 Mac 一样留在原位、变淡（0.48）不可点。重新打开后下次打开面板时读（维护者 2026-12-31：没人看就不读，此前是照常读取）。存在原生 `settings.json` 的 `showQuotaSection`，缺省或不是布尔值时按显示。CI 的 `win-quotas-hidden`、`classic-quotas-hidden` 两个场景截两种面板关掉后的样子，`classic-quotas-hidden-signed-out` 截经典没登录时的样子。
 
 已用达到 99.5% 且尚未用完时，两种面板都显示「>99%」。新版将不足 1% 的剩余额度写成「<1%」，经典保留一位小数，正值不足 0.05% 时写成「<0.1%」。经典的时间条和额度条同方向，悬停分项始终显示用量，在「剩余」模式下前缀为「已使用」。经典进度条的悬停提示和 Mac `QuotaTooltipPlacement` 一样挂在这一行下方，不挡卡片标题和标签，下方放不下时由 WinUI 翻到上方。水平位置不同：Mac 左边和这一行对齐、不出面板；Windows 由系统按鼠标位置居中摆放，靠左的卡片上提示会伸出面板左边一点，因为 WinUI 用鼠标打开的提示不接受自定义的水平位置（#179 试过放置矩形，只改动了竖直位置）。CI 用同一份 Codex 数据截取新版的 `09`（已用）和 `win-remaining`（剩余）。`win-agy` 和 Mac 的同名样例一样使用「已用」。
 

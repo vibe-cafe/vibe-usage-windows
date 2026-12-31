@@ -347,8 +347,7 @@ internal sealed partial class PanelWindow
             if (model.IsConfigured) model.TriggerSync();
             model.RefreshQuotas(null);
         });
-        // Waits enabled, so the keyboard stays on it and never lands on 「关闭」 (SetSyncWaiting).
-        SetSyncWaiting(refresh, busy, dim: false);
+        SetClassicUpdate(refresh, busy);
         classicSyncText = ClassicText(sync, 11, Classic.Caption);
         classicSyncLine = Across(6, Icons.ClassicSyncMark(busy, failed, Classic), classicSyncText);
         classicSyncMark = (busy, failed);
@@ -481,7 +480,19 @@ internal sealed partial class PanelWindow
             line.Children.Insert(0, Icons.ClassicSyncMark(busy, failed, Classic));
             classicSyncMark = (busy, failed);
         }
+        SetClassicUpdate(refresh, busy);
+    }
+
+    /// <summary>
+    /// While syncing 「更新数据」 waits enabled, so the keyboard stays on it and never lands on 「关闭」
+    /// (<see cref="SetSyncWaiting"/>). With nothing to update (<see cref="AppModel.HasDataToUpdate"/>) it is
+    /// disabled and as dim as the new panel's; that changes only with the whole panel, not under the keyboard.
+    /// </summary>
+    private void SetClassicUpdate(Button refresh, bool busy)
+    {
         SetSyncWaiting(refresh, busy, dim: false);
+        refresh.IsEnabled = model.HasDataToUpdate;
+        refresh.Opacity = refresh.IsEnabled ? 1 : 0.48;
     }
 
     private FrameworkElement StyleBanner(bool invite)

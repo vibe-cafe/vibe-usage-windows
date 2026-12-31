@@ -232,6 +232,13 @@ pub fn get_zcode_credential_status() -> Result<zcode_credentials::ZCodeCredentia
     zcode_credentials::status()
 }
 
+/// A changed region or key reads every card again, or ZCode's alone while no
+/// panel shows the others (「显示订阅配额」 off).
+pub(crate) async fn after_zcode_change(app: &Backend) -> Vec<ProviderRateLimit> {
+    let shown = app.ctx().settings.lock().unwrap().show_quota_section;
+    rate_limits::after_settings_change(app, (!shown).then_some(RateLimitProvider::ZCode)).await
+}
+
 pub async fn set_zcode_quota_region(
     app: Backend,
     region: ZCodeQuotaRegion,
@@ -268,7 +275,7 @@ pub async fn set_zcode_quota_region(
         }
         publish_settings(&app);
     }
-    Ok(rate_limits::after_settings_change(&app, None).await)
+    Ok(after_zcode_change(&app).await)
 }
 
 pub async fn set_zcode_api_key(
@@ -310,7 +317,7 @@ pub async fn set_zcode_api_key(
         }
         publish_settings(&app);
     }
-    Ok(rate_limits::after_settings_change(&app, None).await)
+    Ok(after_zcode_change(&app).await)
 }
 
 // -- Cursor sign-in (`services::cursor_login`) ------------------------------------
@@ -414,6 +421,7 @@ pub enum Setting {
 pub fn update_setting(app: Backend, change: Setting) -> Result<SettingsSnapshot, String> {
     let ctx = app.ctx();
     let mut egress_changed = false;
+    let mut hidden = false;
     match change {
         Setting::UpdateChannel(channel) => {
             return set_update_preferences(&app, |p| p.update_channel = channel)
@@ -437,14 +445,18 @@ pub fn update_setting(app: Backend, change: Setting) -> Result<SettingsSnapshot,
         }
         Setting::QuotaDisplayMode(mode) => ctx.update_settings(|s| s.quota_display_mode = mode)?,
         Setting::ShowQuotaSection(value) => {
-            ctx.update_settings(|s| s.show_quota_section = value)?
+            ctx.update_settings(|s| s.show_quota_section = value)?;
+            hidden = !value;
         }
         Setting::RecentUsageMetric(metric) => {
             ctx.update_settings(|s| s.recent_usage_metric = metric)?
         }
     };
     let snapshot = publish_settings(&app);
-    if egress_changed {
+    // Shown again, the quotas are read when the panel next opens.
+    if hidden || egress_changed && !snapshot.settings.show_quota_section {
+        rate_limits::forget(&app);
+    } else if egress_changed {
         app.refresh_quotas_after_change(None);
     }
     Ok(snapshot)

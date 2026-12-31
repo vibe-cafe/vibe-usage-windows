@@ -425,6 +425,32 @@ public class DemoSceneTests
         Assert.Null(model.Panel.SelectedSubscription);
     }
 
+    /// <summary>The first open after a start into the tray: loading from the first frame, until the backend's reading, or as before when the open could not be sent.</summary>
+    [Theory]
+    [InlineData(false, "Cursor 登录已失效")]
+    [InlineData(true, "尚未读取")]
+    public async Task ACardNeverReadLoadsAsThePanelOpens(bool fails, string after)
+    {
+        ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
+        var backend = DemoBackend.Create(new DemoScenario("win-never-read"), new Inline());
+        var answer = backend.Respond!;
+        var open = new TaskCompletionSource<System.Text.Json.JsonElement>();
+        backend.Respond = (name, args) => name == "panel_opened" ? open.Task : answer(name, args);
+        using var model = new AppModel(backend);
+        await model.StartAsync();
+        string? Cursor() => model.QuotaDisplay(DemoUsage.FixedNow(TimeZoneInfo.Local)).Subscriptions
+            .Single(s => s.Provider == D.Provider.Cursor).DetailTitle;
+        Assert.Equal("尚未读取", Cursor());
+        model.PanelOpening();
+        Assert.Equal("正在读取…", Cursor());
+        Assert.True(model.QuotasBusy);
+        if (fails) open.SetException(new BackendException(new("backend", "fixture")));
+        else backend.Publish(new BackendEvent.QuotasChanged(new(
+            [new(B.Provider.Cursor, new("noData"), SignIn: "expired")], false, [B.Provider.Cursor])));
+        SettingsModelTests.WaitFor(() => Cursor() == after);
+        Assert.False(model.QuotasBusy);
+    }
+
     [Fact]
     public async Task CodexFailureOffersRetryAndOnlyTheClickRequestsOneCodexRead()
     {
@@ -471,6 +497,44 @@ public class DemoSceneTests
         await model.StartAsync();
         model.RefreshQuotas(provider, classicRetry: true);
         Assert.Equal((command, rowId), Assert.Single(reads));
+    }
+
+    /// <summary>「显示订阅配额」 off: no quota read follows an open, so nothing loads, and 「更新数据」 only syncs.</summary>
+    [Fact]
+    public async Task HiddenQuotasNeitherLoadNorRefresh()
+    {
+        ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
+        var backend = DemoBackend.Create(new DemoScenario("win-never-read"), new Inline());
+        var answer = backend.Respond!;
+        var calls = new List<string>();
+        backend.Respond = (name, args) =>
+        {
+            if (name is "trigger_sync" or "get_rate_limits" or "refresh_quota" or "panel_opened") calls.Add(name);
+            return name == "panel_opened" ? new TaskCompletionSource<System.Text.Json.JsonElement>().Task : answer(name, args);
+        };
+        using var model = new AppModel(backend);
+        await model.StartAsync();
+        backend.Publish(new BackendEvent.SettingsChanged(model.Settings! with { ShowQuotaSection = false }));
+        model.PanelOpening();
+        SettingsModelTests.WaitFor(() => calls.Contains("panel_opened"));
+        Assert.False(model.QuotasBusy);
+        model.UpdatePanelData();
+        Assert.Equal(new[] { "panel_opened", "trigger_sync" }, calls);
+    }
+
+    /// <summary>The classic footer's 「更新数据」 is disabled only when it would neither sync nor read a quota.</summary>
+    [Theory]
+    [InlineData("classic", true, true)]
+    [InlineData("classic-quotas-hidden", true, true)]
+    [InlineData("136j", false, true)]
+    [InlineData("classic-quotas-hidden-signed-out", false, false)]
+    public async Task UpdateDataIsDisabledOnlyWithNothingToUpdate(string id, bool linked, bool enabled)
+    {
+        ShellLog.UseDirectory(System.IO.Path.Combine(System.IO.Path.GetTempPath(), "vu-app-tests"));
+        using var model = new AppModel(DemoBackend.Create(new DemoScenario(id), new Inline()), style: new(true));
+        await model.StartAsync();
+        Assert.Equal(linked, model.IsConfigured);
+        Assert.Equal(enabled, model.HasDataToUpdate);
     }
 
     [Fact]
@@ -566,5 +630,19 @@ public class QuotaRefreshTests
         Assert.Null(QuotaRefresh.Reading(new QuotaCache([], false, [B.Provider.Codex]), Enabled));
         Assert.Equal([B.Provider.Codex], QuotaRefresh.Reading(new QuotaCache([], true, [B.Provider.Codex]), Enabled)!.ToArray());
         Assert.Equal(Enabled.ToHashSet(), QuotaRefresh.Reading(new QuotaCache([], true, []), Enabled));
+    }
+
+    /// <summary>The app started into the tray and read nothing: opening the panel loads the cards never read, the others keep what they show.</summary>
+    [Fact]
+    public void OpeningLoadsOnlyTheCardsNeverRead()
+    {
+        Quota unread = new(B.Provider.Grok, new("noData")), read = new(B.Provider.Codex, new("ok"), FetchedAt: 1),
+            failed = new(B.Provider.Cursor, new("noData"), SignIn: "required");
+        var opening = QuotaRefresh.Opening(new([read, unread, failed], false, []))!;
+        Assert.True(QuotaRefresh.Busy(opening));
+        Assert.Equal([B.Provider.Grok], QuotaRefresh.Reading(opening, Enabled)!.ToArray());
+        // Nothing to load, or the backend already said what it reads: as it stands.
+        foreach (var cache in new QuotaCache?[] { null, new([read, failed], false, []), new([unread], true, []), new([unread], true, [B.Provider.Codex]) })
+            Assert.Same(cache, QuotaRefresh.Opening(cache));
     }
 }

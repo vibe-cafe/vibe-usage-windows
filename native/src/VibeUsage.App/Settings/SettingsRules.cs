@@ -171,13 +171,14 @@ public static class SettingsRules
     /// The snapshot that replaces a row's usual status: enabled, not being
     /// read, and settled on anything but a plain ok (numbers kept while the
     /// egress check pauses still warn) (Mac <c>AppState.quotaWarningSnapshot</c>).
+    /// Not read since the start is no problem: the panel's open reads it.
     /// </summary>
     public static Quota? WarningSnapshot(Provider provider, IReadOnlyCollection<Provider> selected, QuotaCache? cache)
     {
         if (!selected.Contains(provider) || cache == null) return null;
         if (cache.Refreshing && (cache.Providers.Length == 0 || cache.Providers.Contains(provider))) return null;
         var snapshot = cache.Snapshots.FirstOrDefault(q => q.Provider == provider);
-        if (snapshot == null) return null;
+        if (snapshot == null || QuotaRefresh.NeverRead(snapshot)) return null;
         bool pause = DisplayMapping.Failure(snapshot.LiveFailure?.Code) is { } f && IsNetworkPause(f);
         return snapshot.Status.Kind != "ok" || pause ? snapshot : null;
     }

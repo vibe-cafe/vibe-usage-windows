@@ -49,7 +49,7 @@ C# 外壳共用一个 `IBackend`。创建 `NativeBackend` 时传入界面线程�
 
 设置快照包含两种面板共用的 `quotaDisplayMode`（`used`、`remaining`）。缺省为 `used`。`{"change":{"quotaDisplayMode":"remaining"}}` 只修改 `settings.json` 中的这项设置。
 
-设置快照包含两种面板共用的 `showQuotaSection`（布尔值，「显示订阅配额」）。缺省为 `true`，存的不是布尔值也按 `true`。`{"change":{"showQuotaSection":false}}` 只修改 `settings.json` 中的这项设置；关掉只隐藏配额卡，额度照常读取。
+设置快照包含两种面板共用的 `showQuotaSection`（布尔值，「显示订阅配额」）。缺省为 `true`，存的不是布尔值也按 `true`。`{"change":{"showQuotaSection":false}}` 只修改 `settings.json` 中的这项设置；关掉后不画配额卡，`panel_opened` 和 `get_rate_limits` 不读额度、不发事件，已有的读数清空并发一次 `rate-limits-updated`；`refresh_quota` 和设置里只改一家的命令仍读那一家。
 
 设置快照包含新版面板的 `recentUsageMetric`（`cost`、`token`、`cached`、`activeTime`）。缺省为 `cost`。旧版读到不认识的值退回 `cost`，其他设置照常读取。`{"change":{"recentUsageMetric":"token"}}` 只修改 `settings.json` 中的这项设置。
 
@@ -62,9 +62,11 @@ using var quotas = await backend.WatchQuotasAsync(showQuotas);
 
 `get_rate_limits` 读所有已启用订阅，`force` 决定是否忽略缓存间隔。`refresh_quota` 接受一个 `provider`，强制读该订阅。已关闭的订阅只返回缓存。刷新期间再点任一范围会合并到当前读取。两个命令都返回全部已启用订阅的快照。
 
+启动时不读额度。`panel_opened` 读还没读过或距上次满 60 秒的订阅；已有一轮在读时先等它，再读它没包括的。
+
 经典面板点 Codex 以外的「重试」仍用 `get_rate_limits` 读全部，另传可选的 `retryProvider` 标明点了哪一家。重试其他产品时，Claude 仍遵守「没有订阅额度」后的 30 分钟等待。省略该字段的 `force: true` 仍表示用户手动刷新全部。
 
-`rate-limits-updated` 同一轮的 `scope` 相同（`null` 表示全部，产品 ID 表示单家），`snapshots` 包含所有已启用订阅。开始和进度事件的 `refreshing` 为真，`providers` 只列仍待读取结果的产品。结束事件的 `refreshing` 为假，`providers` 列出本轮实际读取的全部产品。`get_cached_rate_limits` 返回当前状态，空闲时 `scope` 为 `null`、`providers` 为空。开机等待代理时 `refreshing` 为真、产品列表为空。
+`rate-limits-updated` 同一轮的 `scope` 相同（`null` 表示全部，产品 ID 表示单家），`snapshots` 包含所有已启用订阅。开始和进度事件的 `refreshing` 为真，`providers` 只列仍待读取结果的产品。一轮依次读 Codex、Claude、其他经 CLI 读的几家、Antigravity，每读完一组发一次进度事件。结束事件的 `refreshing` 为假，`providers` 列出本轮实际读取的全部产品。`get_cached_rate_limits` 返回当前状态，空闲时 `scope` 为 `null`、`providers` 为空。开机自启、代理还没就绪时打开了面板，`refreshing` 为真、产品列表为空，就绪后开始读取；没人打开时 `refreshing` 为假。
 
 `get_sync_state` 和 `sync-state` 事件的 `status` 为 `error` 时，`message` 是要显示的整句。因为算不出系统代理的线路而没同步时多一个 `"paused": true`，其他情况不带这个字段；下一次同步开始时清除。
 

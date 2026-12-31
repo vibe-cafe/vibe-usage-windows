@@ -15,6 +15,19 @@
 - `rate_limits.rs`：刷新调度和短期内存缓存。Codex 和 Claude 由原生后端读取，其他已接入产品通过 `quota_cli.rs` 调用 CLI 的版本化 JSON 接口；CLI 结果里的可选 `emptyReason` 会映射到 `RateLimitEmptyReason`，缺失或未知取值保持 `None`（向前兼容）。每张卡片的快照另带 `source`（实际来源）和 `liveFailure`（固定失败原因），见下文「失败原因和来源（不放原文）」。
 - `native/src/VibeUsage.Display/` 负责额度展示规则。图标行、卡片与设置页共用 `native/src/VibeUsage.App/Panel/ProviderMarks.cs` 中的 Lobe Icons 单色路径。
 
+## 什么时候读（八家同一条规则）
+
+维护者 2026-12-31 批准（「用户都打开面板了，肯定得查呀，点刷新就更是了」），取代 2026-11-24 Antigravity 的「用过才问 Google」和 AGY、Grok 的 5 分钟间隔：
+
+- **打开面板就读。** 距上次读取不到 60 秒的不重读（`rate_limits.rs` 的 `MAX_AGE`，八家相同）；因网络出口暂停的由 `recheck_egress` 每次打开都重新判断。打开时正好在单读某一家，就等它读完，再读其余到期的。
+- **点刷新就读。**「刷新额度」「重试」「更新数据」不看间隔；已有一轮在读时合并到那一轮。
+- **没人看就不读。** 启动、开机自启、定时同步都不读额度，面板一直开着也不会定时重读。改了额度相关的设置之后照旧重读：打开一张卡只读这一家，Cursor 登录有变化（含后台同步发现它失效）只读 Cursor，改 ZCode 的区域或 Key 读全部，改「没检测到代理时」读到期的。
+- **关掉「显示订阅配额」就不读。** 面板上看不到额度，所以打开面板不读，「更新数据」只同步用量；重新打开开关后，下次打开面板时读。关掉时丢掉已有的读数（`rate_limits.rs` 的 `forget`），设置的状态列退回「已检测 / 未检测到」，不留着不会再更新的旧告警。这时在设置里打开一张卡、Cursor 登录有变化仍读那一家，改 ZCode 的区域或 Key 只读 ZCode，改「没检测到代理时」不读。
+- **第一次打开。** 启动后还没读过的卡片，面板首帧就是读取中（`QuotaRefresh.Opening`），Codex 有匹配的快照就先显示那份数字；开机自启、代理还没就绪时打开，读取中一直显示到代理就绪，就绪后只读一次。没读过的产品在设置里不算告警。
+- **例外。** Claude 在「没有订阅额度」后的 30 分钟等待照旧，见下一节。
+
+网络隐私原则逐条：启动的程序、代理、出口检测和暂停、遥测开关、单独关闭每一家都不变（第 1–4 条）；AGY 和 Grok 的读取变多，但只发生在打开面板或点刷新时，启动那次没人看的读取去掉了，隐私说明已同步（第 5 条）。
+
 ## Claude 探测约束（与 macOS 逐项一致）
 
 **读取顺序**（原生版，vibe-usage-windows#224，照 macOS `RateLimitCoordinator`）：先实时读，Claude 桌面端记录垫底。`crates/backend/src/services/claude_usage.rs` 的 `read` 依次是：
@@ -50,13 +63,13 @@
 
 ## Antigravity / AGY 探测约束（与 CLI 查找规则一致）
 
-2026-11-19 接入（vibe-cafe/vibe-usage-windows#54），对齐 macOS 0.7.4（vibe-cafe/vibe-usage-app#53）。读取全部由 CLI 完成（`quota fetch --product antigravity`）。2026-11-24 按 Hogan 批准的新办法改过（工作区《交接笔记/隐私修复/Antigravity额度读取-封号风险与新做法》）：
+2026-11-19 接入（vibe-cafe/vibe-usage-windows#54），对齐 macOS 0.7.4（vibe-cafe/vibe-usage-app#53）。读取全部由 CLI 完成（`quota fetch --product antigravity`）。2026-11-24 按 Hogan 批准的办法改过（工作区《交接笔记/隐私修复/Antigravity额度读取-封号风险与新做法》），其中「用过才问」2026-12-31 起取消：
 
-- **用过才问 Google。** CLI 比较本机三个对话库（`~\.gemini\antigravity`、`antigravity-cli`、`antigravity-ide` 下的 `conversations`）里 `.db` / `.db-wal` / `.pb` 的文件名、大小、修改时间，不读内容。本机一条对话都没有就不问；上次读完之后没变化也不问，显示上次读到的数（记录在 `~\.vibe-usage\antigravity-quota.json`，不含任何令牌或账号）。过了重置时间的窗口：期间没用过就显示用了 0%，用过就先不显示，等下次读。确认需要登录时丢掉旧数。两次问之间至少 5 分钟；读失败后按 5、10、20、40、60 分钟退避，退避期间点「重试」不会马上重读。
-- **问的顺序。** ① 官方的 `agy -p /usage --output-format json`（只给 1.1.11 及以后，版本检查结果按程序记住）；② 正在运行的桌面端自己的本机服务：一条 PowerShell 查本会话里路径带 antigravity 的 `language_server` 进程和它监听的端口，用它命令行里自己的本机 CSRF 令牌，只发到这个进程的 `127.0.0.1` 端口（桌面端 2.42.0 的命令行里不再有这个令牌，会跳过这一步）；③ 前两步都不行才临时启动桌面端自带的 `language_server`（agy 用完了这一轮的时间，就留到下一轮，下一轮不问 agy），版本号读安装目录 `resources\app\package.json`，没有就读 `resources\app.asar` 里的 `package.json`，读不到就不启动（不再写死 `2.33.0`）；按它日志里报的协议（2.42.0 是 HTTP，更早是 HTTPS）访问 `127.0.0.1`（vibe-cafe/vibe-usage#297）。
-- **agy 子进程。** 只在我们启动的 agy 里设 `AGY_CLI_DISABLE_AUTO_UPDATE=true`；它的 PATH 最前面放什么都不做的 `rundll32.bat`，`BROWSER` 指向 `browser.bat`，静默登录失败时 agy 想打开浏览器会先碰到它们，CLI 随即结束 agy。agy 若不经这两条路、直接调系统接口打开浏览器，这一层拦不住；CLI 会在 agy 报「需要登录」后停用 agy 这一步，直到 agy 自己的对话库有变化或 agy 换了版本；`/usage` 超时（交互登录会等一分钟）后，桌面端也读不到时才按退避再试，连续三次超时同样停用（vibe-cafe/vibe-usage#293）。2026-12-22 在 Windows 11 虚拟机里用 agy 1.6.1 验证过：未登录时 agy 经 PATH 调 `rundll32`，被替身拦下，没有打开浏览器。
-- **App 这边。** `rate_limits.rs` 的 `max_age` 对 AGY 和 Grok 使用 5 分钟缓存。面板持续打开不会定时重读。手动刷新可以跳过间隔，出口暂停由 `recheck_egress` 在下次刷新时重查。设置里 AGY 那一行不写「Google 表示不支持第三方读取额度」：维护者 2026-11-26 定从界面删掉（嫌防守性文字多），这个事实只写在 `PRIVACY.md`。
-- CLI 给这一轮最多 20 秒，在 App 30 秒的 CLI 总预算以内；它和 Kimi / ZCode / Grok / OpenCode Go 同一批读取，最慢的一个决定这一批什么时候回来（与 macOS 相同）。
+- **每次都问 Google**（vibe-cafe/vibe-usage#332）。CLI 每次 `quota fetch` 都真的去读，不再先看本机有没有用过。多久读一次只由 App 决定，见上文「什么时候读」。读失败时显示上次读到的数，标成缓存并写明原因，只留还没到重置时间的窗口，不猜数字；确认需要登录时丢掉旧数。上次的数记录在 `~\.vibe-usage\antigravity-quota.json`，不含任何令牌或账号。0.7.9 之前的 App 会每分钟轮询，CLI 对它们 5 分钟内最多真读一次，其间返回上次的结果，读失败或需要登录也一样。
+- **问的顺序。** ① 官方的 `agy -p /usage --output-format json`（只给 1.1.11 及以后，版本检查结果按程序记住）；② 正在运行的桌面端自己的本机服务：一条 PowerShell 查本会话里路径带 antigravity 的 `language_server` 进程和它监听的端口，用它命令行里自己的本机 CSRF 令牌，只发到这个进程的 `127.0.0.1` 端口（桌面端 2.42.0 的命令行里不再有这个令牌，会跳过这一步）；③ 前两步都不行才临时启动桌面端自带的 `language_server`（agy 用完了这一轮的时间，下一次先问桌面端，桌面端答不上来，剩下的时间再问 agy；桌面端一直答得上来就保持这个顺序，答不上来或 agy 换了版本才恢复），版本号读安装目录 `resources\app\package.json`，没有就读 `resources\app.asar` 里的 `package.json`，读不到就不启动（不再写死 `2.33.0`）；按它日志里报的协议（2.42.0 是 HTTP，更早是 HTTPS）访问 `127.0.0.1`（vibe-cafe/vibe-usage#297）。
+- **agy 子进程。** 只在我们启动的 agy 里设 `AGY_CLI_DISABLE_AUTO_UPDATE=true`；它的 PATH 最前面放什么都不做的 `rundll32.bat`，`BROWSER` 指向 `browser.bat`，静默登录失败时 agy 想打开浏览器会先碰到它们，CLI 随即结束 agy。agy 若不经这两条路、直接调系统接口打开浏览器，这一层拦不住。agy 报「需要登录」后不停用，下一次读取照样再问，由替身立即结束。2026-12-22 在 Windows 11 虚拟机里用 agy 1.6.1 验证过：未登录时 agy 经 PATH 调 `rundll32`，被替身拦下，没有打开浏览器。
+- **App 这边。** 和其他产品同一条规则，见上文「什么时候读」。设置里 AGY 那一行不写「Google 表示不支持第三方读取额度」：维护者 2026-11-26 定从界面删掉（嫌防守性文字多），这个事实只写在 `PRIVACY.md`。
+- **单独放在最后读。** CLI 给 AGY 最多 20 秒，平时也要几秒，而它现在每次打开都读。所以一轮的顺序是 Codex、Claude、其他经 CLI 读的（Kimi / ZCode / Grok / Cursor / OpenCode Go 同一次运行，最慢的一个决定这几家什么时候回来），最后单独为 AGY 再运行一次 CLI。前面几家先显示、先停转圈，它们整次失败也不影响 AGY；两次运行各有 30 秒预算。只有其中一边到期时只运行一次。macOS 同样处理（维护者 2026-12-31）。
 
 - CLI 找 `agy.exe` 的顺序：`ANTIGRAVITY_CLI_PATH`（测试用）→ `~\.local\bin\agy.exe` → PATH 上的 `agy.exe` → 官方安装位置 `%LOCALAPPDATA%\agy\bin\agy.exe`。最后一项由 vibe-cafe/vibe-usage#176 加入（要等它发到 npm 才生效）；官方文档（antigravity.google/docs/getting-started）和安装脚本 `install.ps1` / `install.cmd` 都装到这里，要等 `agy install` 改了用户环境变量才进 PATH，而开机自启、一直挂在托盘的 App 看不到之后改的 PATH（App 把自己启动时的 PATH 传给 CLI）。CLI 发版前，agy 不在 App 的 PATH 上时卡片会显示「请安装 agy 或 Antigravity」。
 - 代理（`crates/backend/src/system_proxy.rs` 的 `proxy_variables`）：每次 CLI 运行都按当下的系统代理（手动代理、按协议分开的写法、例外列表、PAC 由 WinHTTP 求值）给出 `HTTPS_PROXY` / `HTTP_PROXY` 和 `NODE_USE_ENV_PROXY=1`；只开 SOCKS 时传 `socks5://` 并把开关设为 `0`；PAC 求值失败时，系统里同时开着手动代理就用手动代理（和 Windows 自己一样），否则指向一个关闭的本机端口，让请求失败而不是直连（一批主机中只要有一个的 PAC 结果拿不准，PAC 没判为直连的主机这一轮都指向这个端口，不借用 PAC 给别的主机的代理，vibe-usage-windows#204）；App 自己的环境里已有代理变量（含 `ALL_PROXY`）时沿用它，不注入系统代理。Node 22.21+/24 在这种环境下连 `127.0.0.1` 也会交给代理，代理不在本机或 Clash 走全局模式时就读不到额度，所以 `NO_PROXY` 总会并进 `localhost,127.0.0.1,::1`（大小写两种写法合并，保留用户原有的条目，`*` 保持原样），同步、配额、诊断都经过 `sync_engine::cli_command` 这一处；CLI 发往 agy 的请求自己也不走代理（vibe-cafe/vibe-usage#176）。
@@ -71,7 +84,7 @@
 - CLI 找到官方 `grok.exe`（`%USERPROFILE%\.grok\bin`、PATH；不认 `.cmd` / `.bat`）后，先过出口检测，再启动 `grok agent --no-leader stdio`，只发 `initialize` 和 `_x.ai/billing` 两条消息问当前账期，拿到就结束进程，整次最多 10 秒。不建会话、不发提示词、不耗额度；Grok 用它自己的登录问 xAI，App 和 CLI 都不读 Grok 的登录文件。子进程里设 `GROK_DISABLE_AUTOUPDATER=1`，去掉 ZCode 的两个 Key 变量，代理变量原样继承（`system_proxy.rs` 给 CLI 的那一套）。
 - 结果：问到当前账期 → `source: live`；没登录 → `unauthorized` + `credentialsMissing`，不显示旧数；用 xAI API Key 登录 → 「当前登录方式不含订阅额度」；其他失败（账单服务出错、Grok 太旧、超时、没装）→ 照旧读 Grok 日志末尾里它上次查到的数（`source: local`），并带 `failureReason`（`programNoAnswer` / `programOutdated` / `timedOut` / `programNotFound`），来源行写明原因。本周还没用过时 Grok 不写百分比，按 0% 显示（和 Grok 自己的界面一致）。
 - 出口检测：Grok 在 CLI 的 `EGRESS_GATED_PRODUCTS` 里，检测主机是 `cli-chat-proxy.grok.com` 自己。暂停时不启动 Grok：日志里有本账期的数就照常显示（CLI 结果是 `ok` + `source: local`，另带 `pauseReason`，来源行写明暂停原因），没有就是 `unsupported` + `pauseReason`，卡片一行原因，和 Antigravity 一样。
-- App 这边：打开面板时 Grok 的常规缓存间隔为 5 分钟（`rate_limits.rs` 的 `SLOW_MAX_AGE`），手动刷新照样读。出口检测暂停时例外，下一次刷新就重读（`recheck_egress`，见下节），暂停期间 CLI 不启动 Grok，只重新判断出口。
+- App 这边：和其他产品同一条规则，见上文「什么时候读」。出口检测暂停时，下一次刷新就重读（`recheck_egress`，见下节），暂停期间 CLI 不启动 Grok，只重新判断出口。
 - **真机待测**：`grok.exe` 的实际安装位置、能否直接启动、超时后进程树收尾（`taskkill /T /F`）。
 
 ## Cursor 探测约束（单独登录：2026-11-25 Hogan 批准，工作区《Cursor-加密凭据-方案》）
@@ -95,7 +108,7 @@
 - **卡片。** 账期额度带时间进度条，通常显示 `Month`，约一周的账期显示 `7d`。按需额度显示为「额外」。Cursor 模型 / 第三方模型各用了多少只放在账期额度的悬停提示里（CLI 的 `breakdown`，标签映射 `quota_cli.rs:display_label`，与 macOS `QuotaCLIBridge.displayLabel` 相同）。套餐名在标题旁。悬停提示与 macOS `TooltipView` 一致：标题把 `5h` / `7d` / `Month` 写成「5 小时窗口 / 7 天窗口 / 月度窗口」，每行带「Token 用量」「时间」或「重置」小标签（对所有产品生效，PARITY 第 7 条）。
 - **登录状态。** CLI 的 `signIn` 为 `required` 时显示「需要登录 Cursor」，为 `expired` 时显示「Cursor 登录已失效」。设置状态列对应「需登录 / 已失效」。新版面板点「去登录」，经典面板点登录提示卡片，都会通过 `SettingsDestination.Quotas` 定位 Cursor 行。`SettingsModel` 等待 CLI 支持检查结束，可配置时展开该行。
 - **其他结果。** 缺少登录信息或登录被拒时，新版面板引导用户去登录，经典面板提供重试。凭据加密和续期失败分别显示「登录信息已加密，暂时读不了」「登录续期失败」。`retryable_error` 可重试。CLI 返回同账号缓存时按来源和失败原因标注。缓存按用户编号的单向哈希分开，续期不影响复用。
-- **刷新。** Cursor、Kimi、ZCode 和 OpenCode Go 的常规缓存间隔为 60 秒。登录、退出或判定失效后，App 丢掉 Cursor 卡片的内存快照并通知面板重读；登录成功后马上同步一次，CLI 从上次成功同步的那周起往回补被跳过的用量（前提是 cursor.com 还留着记录）。首次启动且本机检测到 Cursor 时默认勾选（维护者 2026-11-08 定，见 CLI `AGENTS.md`）；已经初始化过选择的老用户不会被自动加上。
+- **刷新。** 间隔见上文「什么时候读」。登录、退出或判定失效后，App 丢掉 Cursor 卡片的内存快照并只重读 Cursor；登录成功后马上同步一次，CLI 从上次成功同步的那周起往回补被跳过的用量（前提是 cursor.com 还留着记录）。首次启动且本机检测到 Cursor 时默认勾选（维护者 2026-11-08 定，见 CLI `AGENTS.md`）；已经初始化过选择的老用户不会被自动加上。
 - **撤回。** CLI 撤掉单独登录时，新版 CLI 必须继续接受 `--cursor-login-stdin`（忽略内容即可）：App 有单独登录时每次都带这个参数，旧版 CLI 不认识它会让整次 `quota fetch` 失败（其他产品的卡片一起报错），`sync` 则会忽略它、改读 Cursor 本机登录。同样的情况也出现在登录后用户把 npm 源换成还停在 0.15.9 的镜像时（极少见，没有为它加检查）。App 撤回时隐藏登录行即可，凭据管理器里的条目留着无害。
 
 ## 出口检测（网络隐私最高原则第 3 条，2026-11-24）
@@ -146,13 +159,13 @@ Claude 实时读取失败时（2026-12-08 起，照 macOS `RateLimitCoordinator`
 
 面板和设置共用原生应用状态。后端 `rate-limits-updated` 事件带上全部已启用订阅的快照和本轮范围。开始和进度事件的 `providers` 列出尚未完成的产品，结束事件列出本轮实际读取的产品。`get_cached_rate_limits` 只读内存缓存。详见[宿主契约](../native/contract/README.md)。
 
-`native/src/VibeUsage.App/Settings/SettingsRules.cs` 的 `QuotaStatus` 优先显示已启用、刷新已结束的订阅告警。没有更优先的告警时，即使卡片关闭，ZCode 当前区域缺少 Key 也显示「需 Key」，Cursor 单独登录失效也显示「已失效」。其他已接入产品显示「已检测 / 未检测到」。
+`native/src/VibeUsage.App/Settings/SettingsRules.cs` 的 `QuotaStatus` 优先显示已启用、刷新已结束的订阅告警。启动后还没读过的不算告警。没有更优先的告警时，即使卡片关闭，ZCode 当前区域缺少 Key 也显示「需 Key」，Cursor 单独登录失效也显示「已失效」。其他已接入产品显示「已检测 / 未检测到」。
 
 ## 缓存和失败处理
 
 ZCode 区域或 Key 改变后立即清除该产品内存快照，并递增请求代次。旧代次的请求即使后来成功，也不能写回缓存。修改凭据和取得请求上下文采用相同的 settings → cache 加锁顺序。通用设置入口改变区域时也会使缓存失效。
 
-CLI 产品由 CLI 管理持久缓存。`rate_limits.rs` 的 `after_call_failure` 在暂停且当前快照成功时保留数字并标明原因，其他调用失败使用本次失败快照。常规缓存间隔是 60 秒，AGY 和 Grok 为 5 分钟。外部工具切换账号需等下次实际读取才能感知。
+CLI 产品由 CLI 管理持久缓存。`rate_limits.rs` 的 `after_call_failure` 在暂停且当前快照成功时保留数字并标明原因，其他调用失败使用本次失败快照。常规缓存间隔八家都是 60 秒。外部工具切换账号需等下次实际读取才能感知。
 
 ZCode 的 Credential Manager 读取失败只影响 ZCode，其他产品仍可请求。CLI 响应必须完整对应请求集合；缺项、重复、意外产品、未知协议版本均不能作为成功响应缓存。UI 丢弃已被新设置或新刷新取代的异步返回值。
 
@@ -161,8 +174,9 @@ ZCode 的 Credential Manager 读取失败只影响 ZCode，其他产品仍可请
 1. 在两种区域都已配置的测试环境中，先读到 BigModel 配额，再切到 Z.ai 并模拟请求失败；不得显示 BigModel 数据。同一区域替换、删除 Key 也需复测。
 2. 在旧请求尚未结束时切换区域/Key，确认旧返回不覆盖新上下文；同时验证设置窗与托盘面板的显示一致性。
 3. 模拟 ZCode 凭据库读取失败，确认另一个已选产品仍能返回；验证失败后不会继续把过期配额显示为成功。
-4. 使用启动器解析的 CLI 验证 Kimi/ZCode/Grok/OpenCode Go 的正常、无数据和失败状态，以及旧设置迁移、首次推荐、空选择和「选择第三项后仍保留前两项」；OpenCode Go 另需用没有 Go 订阅的 Key 复测 403 对应的未订阅空态。Antigravity / AGY 另需复测：agy 只装在默认位置 `%LOCALAPPDATA%\agy\bin`、不在 App 的 PATH 上时仍能读到 5h / 7d；agy 和桌面端都没装时显示「请安装 agy 或 Antigravity」，登录被拒时显示「请在 Antigravity 中登录」。2026-11-24 起另需复测：只装桌面端、桌面端开着时能读（第二步）；桌面端关着时能读（第三步，确认 `resources\app\package.json` 或 `resources\app.asar` 存在，否则这一步不会启动）；agy 登录失效时不弹浏览器；不用 Antigravity 时窗口一直开着，5 分钟后 `~\.vibe-usage\antigravity-quota.json` 的 `attemptAt` 不变。
+4. 使用启动器解析的 CLI 验证 Kimi/ZCode/Grok/OpenCode Go 的正常、无数据和失败状态，以及旧设置迁移、首次推荐、空选择和「选择第三项后仍保留前两项」；OpenCode Go 另需用没有 Go 订阅的 Key 复测 403 对应的未订阅空态。Antigravity / AGY 另需复测：agy 只装在默认位置 `%LOCALAPPDATA%\agy\bin`、不在 App 的 PATH 上时仍能读到 5h / 7d；agy 和桌面端都没装时显示「请安装 agy 或 Antigravity」，登录被拒时显示「请在 Antigravity 中登录」。2026-11-24 起另需复测：只装桌面端、桌面端开着时能读（第二步）；桌面端关着时能读（第三步，确认 `resources\app\package.json` 或 `resources\app.asar` 存在，否则这一步不会启动）；agy 登录失效时不弹浏览器；2026-12-31 起另需复测：没用过 Antigravity 时，关掉面板满 1 分钟再打开也会重读（`~\.vibe-usage\antigravity-quota.json` 里 `reading` 的 `readAt` 变新），面板一直开着 5 分钟则不变；agy 登录后第一次读取就有数（要用带 vibe-cafe/vibe-usage#332 的 CLI）。
 5. Cursor：登录了 Cursor（明文凭据）时能读到当前账期额度，悬停能看到 Cursor 模型 / 第三方模型；退出 Cursor 登录后卡片显示「请先登录 Cursor」、不显示旧额度；换账号后不显示前一个账号的数；凭据已加密（`cursor-safe-storage:`）时显示「登录信息已加密，暂时读不了」、没有重试按钮（要用带 vibe-cafe/vibe-usage#205、#207 的 CLI）；系统代理开着时请求走代理。2026-11-26 起另需复测单独登录（CLI 0.15.10 起支持，真实账号由维护者当次同意）：见 `docs/WINDOWS_ACCEPTANCE.md`「Cursor 单独登录」。
-6. 重跑生命周期准入测试：关闭准入前子进程可运行，关闭后确有 Job 限额拒绝；继续验证取消、退出、无关 Node 存活、忙时立即卸载和升级。
+6. 开机自启后先不开面板，过一会儿看防火墙或代理日志：没有发往厂商的请求，设置的「订阅配额」不把没读过的产品标成告警。第一次打开面板时卡片是读取中，随后出数；1 分钟内再打开不重读，点「刷新额度」立即读。开着 AGY 和另一家经 CLI 读的产品时，另一家先出数、先停转圈，AGY 随后。关掉「显示订阅配额」后打开面板、点「更新数据」，日志里没有发往厂商的请求，设置的状态列没有旧告警。
+7. 重跑生命周期准入测试：关闭准入前子进程可运行，关闭后确有 Job 限额拒绝；继续验证取消、退出、无关 Node 存活、忙时立即卸载和升级。
 
 本地 Rust 测试覆盖缓存失效、旧请求回写、请求/响应集合校验及凭据错误隔离；Mac 的通过不替代以上 Windows 实测。账户条件不满足记为 BLOCKED；ZCode Key 由用户在 GUI 输入。

@@ -152,9 +152,7 @@ impl Backend {
         if linked {
             self.refresh_usage(false);
         }
-        if quotas {
-            self.refresh_quotas();
-        }
+        // Quotas are read when the panel opens, never for a start into the tray.
     }
 
     // Closing or preloading a window, showing About and reading settings

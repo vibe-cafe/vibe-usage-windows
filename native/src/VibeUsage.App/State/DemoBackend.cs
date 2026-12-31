@@ -174,6 +174,8 @@ internal sealed class DemoData
             return ++installStarts == 1
                 ? Task.FromException<JsonElement>(new BackendException(new("backend", "安装包校验失败")))
                 : new TaskCompletionSource<JsonElement>().Task;
+        // The real backend says on every open what it reads.
+        if (name == "panel_opened") Publish(fake, CurrentQuotas());
         if (name is "fetch_usage" or "select_period" or "panel_opened")
         {
             if (!linked) return name == "panel_opened" ? Task.FromResult(Element(null))
@@ -255,12 +257,7 @@ internal sealed class DemoData
             case "get_settings":
                 return Element(Settings());
             case "get_cached_rate_limits":
-                lock (gate)
-                {
-                    if (readingProviders != null) return Element(Cache(readingProviders, scope: refreshScope));
-                    // The start-up wait: refreshing, no providers named yet.
-                    return Element(scene.StartupWait ? Cache([], refreshingFlag: true) : Cache(scene.Refreshing));
-                }
+                return Element(CurrentQuotas());
             case "get_rate_limits":
             case "refresh_quota":
                 StartRefresh(fake, name == "refresh_quota" ? args.GetProperty("provider").GetString() : null);
@@ -304,6 +301,16 @@ internal sealed class DemoData
         ["providers"] = Strings(reading),
         ["scope"] = scope,
     };
+
+    private JsonObject CurrentQuotas()
+    {
+        lock (gate)
+        {
+            if (readingProviders != null) return Cache(readingProviders, scope: refreshScope);
+            // The start-up wait: refreshing, no providers named yet.
+            return scene.StartupWait ? Cache([], refreshingFlag: true) : Cache(scene.Refreshing);
+        }
+    }
 
     private void StartRefresh(FakeBackend fake, string? scope)
     {

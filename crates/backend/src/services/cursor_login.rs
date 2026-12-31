@@ -386,18 +386,13 @@ fn emit_status(app: &Backend) {
 }
 
 /// The sign-in changed: the Cursor card is read again (with the new state),
-/// and both windows hear of it.
+/// and both windows hear of it. Other vendors' cards are not: a background
+/// sync can find the sign-in expired while the panel is closed.
 pub(crate) fn after_change(app: &Backend, current: LoginStatus) {
-    let scope = {
-        let mut cache = app.ctx().rate_limits.lock().unwrap();
-        cache.invalidate_cursor();
-        // The Cursor reader can itself discover an expired sign-in. Its
-        // replacement snapshot must not pull stale cards from other vendors.
-        cache.refresh_scope.filter(|p| *p == vibe_core::RateLimitProvider::Cursor)
-    };
+    app.ctx().rate_limits.lock().unwrap().invalidate_cursor();
     let _ = app.emit(EVENT, current);
     let _ = app.emit(CHANGED_EVENT, ());
-    app.refresh_quotas_after_change(scope);
+    app.refresh_quotas_after_change(Some(vibe_core::RateLimitProvider::Cursor));
 }
 
 // --- What a CLI run gets ----------------------------------------------------------

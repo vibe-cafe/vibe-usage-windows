@@ -473,10 +473,13 @@ internal sealed partial class AppModel
     /// On a real open: check the account (local), then tell the backend
     /// with the selected period and effective filters. The backend sends
     /// results as events. Its local bucket snapshot also covers a result
-    /// available before the event reached this window.
+    /// available before the event reached this window. The backend reads the
+    /// quotas that are due as well (<see cref="QuotaRefresh.Opening"/>), unless they are hidden.
     /// </summary>
     private async void ReadOnOpen()
     {
+        var quotas = Quotas;
+        var opening = Quotas = ShowQuotaSection ? QuotaRefresh.Opening(quotas) : quotas;
         accountChecks++;
         try
         {
@@ -502,7 +505,12 @@ internal sealed partial class AppModel
         catch (Exception ex)
         {
             ShellLog.Write($"panel_opened failed: {(ex is BackendException b ? b.Code : ex.GetType().Name)}");
-            Set(() => { if (pendingActivity == activityKey) pendingActivity = null; if (waits) Fail(read, ActionError(ex)); });
+            Set(() =>
+            {
+                if (pendingActivity == activityKey) pendingActivity = null;
+                if (waits) Fail(read, ActionError(ex));
+                if (ReferenceEquals(Quotas, opening)) Quotas = quotas; // no read follows
+            });
             return;
         }
         if (!waits || pendingRead?.Key != read.Key) return;

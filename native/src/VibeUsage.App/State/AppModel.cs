@@ -263,7 +263,7 @@ internal sealed partial class AppModel : IDisposable
         }
     }
 
-    /// <summary>「显示订阅配额」: both panels draw the 订阅配额 card (quotas are read either way). On until the settings say otherwise.</summary>
+    /// <summary>「显示订阅配额」: both panels draw the 订阅配额 card, and only then are quotas read for them. On until the settings say otherwise.</summary>
     public bool ShowQuotaSection => Settings?.ShowQuotaSection ?? true;
 
     public Display.QuotaDisplayMode QuotaMode => Settings?.QuotaDisplayMode == VibeUsage.Backend.QuotaDisplayMode.Remaining
@@ -328,9 +328,15 @@ internal sealed partial class AppModel : IDisposable
     /// Null reads every enabled subscription: the new panel's 「刷新额度」,
     /// whichever row is picked (Mac #258). 「重试」 reads that row alone,
     /// except on classic where all but Codex still refresh every card.
+    /// With 「显示订阅配额」 off there is nothing to refresh: 「更新数据」 only syncs.
     /// </summary>
     public void RefreshQuotas(DisplayProvider? target, bool classicRetry = false)
     {
+        if (!ShowQuotaSection)
+        {
+            ShellLog.Write("quota refresh skipped: the quotas are hidden");
+            return;
+        }
         if (QuotasBusy)
         {
             ShellLog.Write("quota refresh ignored: a read is in flight");
@@ -346,8 +352,14 @@ internal sealed partial class AppModel : IDisposable
     }
 
     /// <summary>
+    /// 「更新数据」 has something to do. Signed out it only reads quotas (the classic footer), so with
+    /// 「显示订阅配额」 off nothing is left, and the button stays in its place, disabled (as on the Mac).
+    /// </summary>
+    public bool HasDataToUpdate => IsConfigured || ShowQuotaSection;
+
+    /// <summary>
     /// The footer's 「更新数据」 (Mac #258 <c>updatePanelData</c>): the usage sync and a
-    /// refresh of every enabled quota together, the requests 「立即同步」 and 「刷新额度」
+    /// refresh of every enabled quota shown together, the requests 「立即同步」 and 「刷新额度」
     /// already send. A quota read in flight is not asked twice.
     /// </summary>
     public void UpdatePanelData()
