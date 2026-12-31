@@ -97,13 +97,14 @@ public class WindowsDisplayTests
 
         var desktop = claude with { Source = QuotaSource.DesktopRecord, SourceLabel = null, DataAsOf = Now.AddMinutes(-12) };
         Assert.Equal("来源：Claude 桌面端记录 · 12 分钟前 · 读取超时", Source(desktop));
-        // Old enough for the badge: said once, among the alerts, unless an allowance takes that place.
+        // Old enough for the badge: said once, among the alerts.
         var old = desktop with { DataAsOf = Now.AddHours(-1) };
         Assert.Null(Source(old));
         Assert.Equal(new QuotaPopoverItem("Claude", "来源：Claude 桌面端记录 · 1 小时前 · 读取超时"), Assert.Single(Card(old).PopoverAlerts(zone, named: true)));
         var fast = old with { FiveHour = new(95) };
-        Assert.Equal("来源：Claude 桌面端记录 · 1 小时前 · 读取超时", Source(fast));
-        Assert.Equal("Claude 5h 额度快用完了", Assert.Single(Card(fast).PopoverAlerts(zone, named: true)).Title);
+        Assert.Null(Source(fast));
+        Assert.Equal([new("Claude 5h 额度快用完了", null), new("Claude", "来源：Claude 桌面端记录 · 1 小时前 · 读取超时")],
+            Card(fast).PopoverAlerts(zone, named: true));
         var paused = Card(old with { LiveFailure = Failure.EgressUnconfirmed });
         Assert.Equal("来源：Claude 桌面端记录 · 1 小时前", paused.FoldSource);
         Assert.Equal("Claude 无法确认网络出口，已暂停读取", Assert.Single(paused.PopoverAlerts(zone, named: true)).Title);

@@ -332,7 +332,7 @@ try {
         $logged = $codexTunnel.Count -gt 0 -and $codexReads.Count -gt 0
         if (!$logged) { Pump 250 }
     } while (!$logged -and (Get-Date) -lt $deadline)
-    Add-Result "T2 打开面板才读额度，带厂商账号的 Codex 请求走代理：主程序 CONNECT chatgpt.com $($codexTunnel.Count) 次，额度端点收到 $($codexReads.Count) 次，都经代理进程、带认证头和账号头" ($codexTunnel.Count -gt 0 -and $codexReads.Count -gt 0 -and @($codexReads | Where-Object { $_.process -notmatch '^python' -or -not $_.authorization -or -not $_.account }).Count -eq 0)
+    Add-Result "T2 打开面板才读额度，正好一次，带厂商账号的 Codex 请求走代理：主程序 CONNECT chatgpt.com $($codexTunnel.Count) 次，额度端点收到 $($codexReads.Count) 次，都经代理进程、带认证头和账号头" ($codexTunnel.Count -eq 1 -and $codexReads.Count -eq 1 -and @($codexReads | Where-Object { $_.process -notmatch '^python' -or -not $_.authorization -or -not $_.account }).Count -eq 0)
     Add-Result 'P1a 近期消耗显示假服务返回的活跃时长（37 分钟写 0.6h）' ('0.6 h' -cin $texts)
     $readsOnOpen = @(Read-Jsonl $fakeLog $openedAt)
     $prefetch = @($readsOnOpen | Where-Object period -ne '1')

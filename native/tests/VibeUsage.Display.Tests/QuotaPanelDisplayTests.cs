@@ -549,6 +549,14 @@ public class QuotaPanelDisplayTests
             Assert.Equal(new[] { "Grok", title }.OfType<string>(), alerts.Select(a => a.Title));
             Assert.Equal("2 小时前读取 · 没有返回额度", alerts[0].Detail);
         }
+        // Running fast as well: the pale yellow badge and the alert first, then the age; the row's own popover says it once, on its last line.
+        var fast = new QuotaPanelDisplay([Reading(120, used: 95)], [ClaudeCode, Codex, Cursor, KimiCode, Grok], null, Now).Overview.Remainder!;
+        Assert.Equal(QuotaAttention.Alert, fast.BadgeAttention);
+        Assert.Equal([new("Grok 7d 额度快用完了", "预计 4 小时后用完，4 天后重置"), new("Grok", "2 小时前读取 · 没有返回额度")], fast.PopoverAlerts(TimeZoneInfo.Utc));
+        Assert.Equal("7d 额度快用完了", Assert.Single(fast.HiddenRows[1].PopoverAlerts(TimeZoneInfo.Utc)).Title);
+        // Read just now, or not old enough yet: the alert alone.
+        foreach (var fresh in new[] { Reading(0, null, QuotaSource.Live, used: 95), Reading(29, used: 95) })
+            Assert.Equal("Grok 7d 额度快用完了", Assert.Single(Card(fresh).PopoverAlerts(TimeZoneInfo.Utc, named: true)).Title);
     }
 
     [Fact]

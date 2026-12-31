@@ -395,7 +395,7 @@ $synced = Wait-Ui $proc.Id { param($ui)
     $row = FindButton $ui '^Codex，'
     $refresh = FindButton $ui '^刷新额度$'
     [bool]($ui | Where-Object { $_.Type -eq 'Text' -and $_.Name -eq '上次同步 刚刚' }) -and $row -and $row.Name -match '5h 已用 93%' -and
-    (Percents $ui '93%') -ge $n88 -and
+    (Percents $ui '93%') -ge $n88 -and (Percents $ui '88%') -eq 0 -and
     $refresh -and $refresh.Enabled -and -not $refresh.Status -and [bool]($ui | Where-Object { $_.Focused -and $_.Name -eq '更新数据' }) }
 $updateLines = @(Read-LogUntil { param($l) (Any $l 'sync: success') -and (Any $l 'quotas: refreshing=False') })
 $focusSynced = $synced | Where-Object { $_.Focused } | Select-Object -First 1

@@ -49,15 +49,15 @@ public sealed class QuotaSubscriptionDisplay
     /// without the row's 「!」 they would look current (Mac <c>showsOldNumbers</c>).
     /// </summary>
     private readonly bool showsOldNumbers;
-    /// <summary>「其余 N 个」 names the row and its numbers' age among its alerts, unless an allowance has more to say.</summary>
-    private bool AlertsToOldNumbers => showsOldNumbers && ReadState == ReadState.Normal && Tone == PaceTone.Neutral;
+    /// <summary>「其余 N 个」 names the row and its numbers' age among its alerts.</summary>
+    private bool FoldSaysAge => showsOldNumbers && ReadState == ReadState.Normal;
 
     /// <summary>
     /// Under Claude's numbers in 「其余 N 个」, identify the account or saved reading just as in its own popover,
     /// when the alerts above do not say it already.
     /// </summary>
     public string? FoldSource =>
-        Provider == Provider.ClaudeCode && RowWindows.Count > 0 && !AlertsToOldNumbers ? SourceNote : null;
+        Provider == Provider.ClaudeCode && RowWindows.Count > 0 && !FoldSaysAge ? SourceNote : null;
 
     /// <summary>The row's name: 「OpenCode」 for OpenCode Go; the popover title keeps the full name.</summary>
     public string RowName => Provider.RowName();
@@ -209,9 +209,7 @@ public sealed class QuotaSubscriptionDisplay
             return (StateTitle ?? Comment) is { } title ? [new(prefix + title, DetailReason)] : [];
         var hot = RowWindows.Where(m => m.Tone != PaceTone.Neutral).ToList();
         if (AdditionalAlert is { } extra && !hot.Contains(extra)) hot.Add(extra);
-        // A folded row has no popover of its own to say how old its numbers are.
-        if (named && AlertsToOldNumbers) return [new(Provider.DisplayName(), SourceNote)];
-        return hot.Select(m =>
+        var alerts = hot.Select(m =>
         {
             string name = $"{prefix}{m.Label} 额度";
             bool usedUp = m.Remaining == 0;
@@ -225,7 +223,9 @@ public sealed class QuotaSubscriptionDisplay
             if (!usedUp && m.Prediction?.RunsOutInSeconds is double seconds) parts.Add($"预计 {QuotaFormat.Roughly(seconds)}后用完");
             if (named && QuotaFormat.ResetText(m, usedUp, zone) is { } reset) parts.Add(reset);
             return new QuotaPopoverItem(title, parts.Count == 0 ? null : string.Join("，", parts));
-        }).ToArray();
+        });
+        // A folded row has no popover of its own to say how old its numbers are: after its alerts.
+        return named && FoldSaysAge ? [.. alerts, new(Provider.DisplayName(), SourceNote)] : [.. alerts];
     }
 
     /// <summary>What Narrator reads for the row (Mac <c>ModernQuotaRow.accessibilityLabel</c>).</summary>
